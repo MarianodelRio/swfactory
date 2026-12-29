@@ -142,6 +142,8 @@ TASK_CASES: list[tuple[str, dict[str, Any], str, str, str]] = [
      "ci_failed", "person", "PR #7: CI failed."),
     ("ci_running", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "ci_state": "pending"},
      "ci_running", "ci", "PR #7: CI is still running."),
+    ("ci_unreadable", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "ci_error": "gh: not logged in"},
+     "ci_unreadable", "person", "PR #7: CI could not be read: gh: not logged in"),
     ("scanning_blocked", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "scanning_blocked_count": 2},
      "scanning_blocked", "person", "2 new code scanning alerts on PR #7."),
     ("scanning_pending", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "scanning_pending": True},

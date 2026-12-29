@@ -279,6 +279,7 @@ def build_task_facts(
 
     ci_checked = False
     ci_state = None
+    ci_error = None
     scanning_blocked_count = 0
     scanning_pending = False
     if state == "to_merge" and record is not None:
@@ -289,6 +290,8 @@ def build_task_facts(
             raw_ci = ci.get("status")
             if raw_ci in ("failed", "pending", "passed"):
                 ci_state = str(raw_ci)
+            elif raw_ci == "unreadable":
+                ci_error = str(ci.get("error") or "")
         elif ask_ci:
             ci_checked = True
         if scanning is None and ask_ci and record.get("published_at") and pr and not pr.get("closed"):
@@ -361,6 +364,7 @@ def build_task_facts(
         landing_since=landing.get("started_at") if landing and landing.get("task") == task_id else None,
         ci_checked=ci_checked,
         ci_state=ci_state,
+        ci_error=ci_error,
         scanning_blocked_count=scanning_blocked_count,
         scanning_pending=scanning_pending,
         merge_wait_error=merge_wait_error,

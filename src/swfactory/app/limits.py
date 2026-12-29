@@ -203,7 +203,7 @@ def _refresh(task_id: str, ctx: Context, home: Path | None = None,
     try:
         return _apply(task_id, record, ctx, home or Path.home(), run_index=run_index)
     except Exception as exc:  # noqa: BLE001 - looking at a task must work whatever the transcripts hold
-        report_error(f"limits.refresh {task_id}: {type(exc).__name__}: {exc}")
+        report_error("limits.refresh", f"{type(exc).__name__}: {exc}", task=task_id)
         return record, None
 
 

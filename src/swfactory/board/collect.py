@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import time
 import zlib
@@ -94,7 +95,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
     run_index = runs.by_subject(ctx.store.root)
     stamps, records = {}, {}
-    with capture_errors(lambda msg: board_audit.log_failure(ctx.store.root, msg)):
+    with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
         for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
             stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
             records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
@@ -276,7 +277,7 @@ def _quick_items(state_dir: Path) -> list[dict[str, Any]]:
     try:
         entries = [e for e in reversed(quick_records.read(state_dir)["entries"]) if isinstance(e, dict)]
     except FactoryError as exc:
-        board_audit.log_failure(state_dir, f"quick_records.read: {exc.message}")
+        board_audit.log_failure(state_dir, "quick_records.read", exc.message)
         return []
     recent = iso(time.time() - QUICK_OPEN_DAYS * 86400)  # an older open one was forgotten
     active = [e for e in entries if e.get("state") == "published"
@@ -408,7 +409,7 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
             return cached[3]
         found = task_approvals.sensitive_state(record, base, cwd, cfg)
     except FactoryError as exc:  # the board shows the task anyway
-        board_audit.log_failure(ctx.store.root, f"sensitive {task_id}: {exc.message}")
+        board_audit.log_failure(ctx.store.root, "sensitive", exc.message, task=task_id)
         return []
     _sensitive_cache[cache_key] = (key, pending, time.monotonic(), found)
     return found

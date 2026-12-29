@@ -22,6 +22,7 @@ BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 900)  # 1, 5, 15 minutes before hol
 DEFAULT_QUOTA_THRESHOLD = 90
 _WAITING_MERGE_CODES = frozenset({
     "ci_running",
+    "ci_unreadable",
     "scanning_pending",
     "ready_to_merge",
     "merging",
@@ -31,7 +32,7 @@ _WAITING_MERGE_CODES = frozenset({
     "incoming_review_needed",
 })
 _MERGE_CODES = frozenset({"ready_to_merge", "not_published", "pushed_no_pr", "incoming_review_needed",
-                          "finished"})
+                          "finished", "ci_unreadable"})
 # A requested merge stops here: only the person can go on, so the request is dropped.
 REQUEST_BLOCKERS = frozenset({"ci_failed", "pr_closed", "incoming_findings", "scanning_blocked", "reviewer_ended",
                               "design_changed", "merge_failed"})
