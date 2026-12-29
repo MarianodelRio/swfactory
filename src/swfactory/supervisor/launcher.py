@@ -279,6 +279,19 @@ class Supervisor:
         if self.child is None:
             return False
         if self.child.poll() is None:
+            if sys.platform != "win32":
+                try:
+                    pid, status = os.waitpid(self.child.pid, os.WNOHANG | os.WUNTRACED)
+                except ChildProcessError:
+                    pid, status = 0, 0
+                if pid:
+                    if os.WIFSTOPPED(status):
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(self.child.pid, signal.SIGCONT)
+                        return True
+                    self.child.returncode = os.waitstatus_to_exitcode(status)
+                    self.kill_leftovers()
+                    return False
             return True
         self.kill_leftovers()
         return False
@@ -538,6 +551,8 @@ class Supervisor:
         command, env = self.fresh_setup(hook)
         self.out(f"[swfactory] setup: {mask_secrets(command)}\n")
         code: int | None = None
+        main = threading.current_thread() is threading.main_thread()  # only it may set a signal handler
+        previous = signal.signal(signal.SIGINT, lambda *_: self.terminated.set()) if main else None
         try:
             process = subprocess.Popen(workspaces.shell_command(command), cwd=self.cwd,
                                        env={**os.environ, **env}, stdin=subprocess.DEVNULL,
@@ -557,6 +572,9 @@ class Supervisor:
         except OSError as exc:
             self.out(f"[swfactory] the setup hook could not be started: {mask_secrets(str(exc))}\n")
             code = 127
+        finally:
+            if main:
+                signal.signal(signal.SIGINT, previous)
         done: records.RunSetup = {**hook, "exit_code": code, "at": runs.now()}
         if code == 0:
             self.patch(setup=done)

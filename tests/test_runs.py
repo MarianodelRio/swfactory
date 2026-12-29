@@ -471,3 +471,13 @@ def test_is_idle_checks_liveness_agent_state_and_subagents(tmp_path):
     # A finished run is not alive, so is_idle is False
     set_liveness(tmp_path, run["id"], "finished")
     assert runs.is_idle(runs.read(tmp_path, run["id"])) is False
+
+
+def test_session_start_updates_session_id_after_clear(tmp_path):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(session_id="first"))
+    runs.record_event(tmp_path, run["id"], "SessionStart", {"session_id": "first", "source": "startup"})
+    runs.record_event(tmp_path, run["id"], "SessionStart",
+                      {"session_id": "after-clear", "source": "clear", "transcript_path": "/x/after-clear.jsonl"})
+    now = runs.read(tmp_path, run["id"])
+    assert (now["session_id"], now["transcript_path"]) == ("after-clear", "/x/after-clear.jsonl")

@@ -1,6 +1,7 @@
 """The launcher in a real pseudo-terminal: the agent owns the terminal, Ctrl+C reaches it and not the
 wrapper, and closing the terminal ends it. POSIX only: Windows has no pty."""
 
+import json
 import os
 import select
 import signal
@@ -238,3 +239,29 @@ def test_killing_the_wrapper_stops_the_agent(terminal):
     done = wait_for_status(state, run_id, "finished")
     assert done["end_reason"] == "wrapper_terminated"
     assert not system.process_alive(record["child"]["pid"], record["child"]["start"])
+
+
+def test_ctrl_z_does_not_freeze_the_terminal(terminal, tmp_path):
+    agent = tmp_path / "agent.py"
+    agent.write_text("import time\nprint('UP', flush=True)\ntime.sleep(1.5)\nprint('DONE', flush=True)\n")
+    term, *_ = terminal(SWFACTORY_CLAUDE=json.dumps([sys.executable, str(agent)]))
+    term.read("UP")
+    term.type(b"\x1a")
+    screen = term.read("DONE", timeout=8)
+    assert "DONE" in screen
+
+
+def test_ctrl_c_ends_a_hung_setup(tmp_path):
+    state = tmp_path / "state"
+    setup = {"command": "echo HOOK; sleep 30", "env": {}, "exit_code": None, "at": None}
+    run = make_run(state, tmp_path, setup=setup)
+    term = Terminal(state, run["id"])
+    try:
+        term.read("HOOK\r\n")
+        time.sleep(0.5)
+        term.type(b"\x03")
+        screen = term.read("setup failed", timeout=8)
+        assert "setup failed" in screen
+        assert wait_for_status(state, run["id"], "finished")["end_reason"] == "setup_failed"
+    finally:
+        term.reap()
