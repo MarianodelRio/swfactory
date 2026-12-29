@@ -9,6 +9,7 @@ from typing import Any
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_CONFLICT, FactoryError, mask_secrets
 from swfactory.store import config
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
 
 # The starts the board is running (in memory, so every tab and a reload see them) and the last one that
@@ -33,7 +34,7 @@ def begin_start(state_dir: Path, task_id: str, agent: str | None, ctx: Context) 
     with _starts_lock:
         if (_starts.get(key) or {}).get("since"):
             raise FactoryError("start_running", f"{task_id} is already starting", EXIT_CONFLICT)
-        _starts[key] = {"since": now(), "agent": agent or config.load_config(
+        _starts[key] = {"since": now(), "agent": agent or store_pilot.read(state_dir)["lead"] or config.load_config(
             ctx.main_checkout / ".factory" / "config.toml")["agents"]["lead"] or None}
     return task_id
 

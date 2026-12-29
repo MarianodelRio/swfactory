@@ -66,7 +66,8 @@ The engine lives in the board's process: **if the board is stopped, nothing happ
 `pilot status` says so. The board never stops by itself;
 `swfactory board stop` stops both.
 
-Autopilot needs to know which agent starts the tasks: `[agents] lead` in `.factory/config.toml`. "Up to N
+Autopilot needs to know which agent starts the tasks: choose it in the board's ⚙ Config (this computer), or set
+`[agents] lead` in `.factory/config.toml`. "Up to N
 at once" comes from `[pilot] max_running`, which `/factory-init` proposes from your machine; `--max`
 changes it for this machine only.
 

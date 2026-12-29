@@ -26,6 +26,7 @@ _ORDERED: tuple[Action, ...] = (
     pilot.PILOT_MODE,
     pilot.PILOT_PAUSE,
     config.CONFIG_SET,
+    config.AGENTS_SET,
 )
 
 

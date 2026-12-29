@@ -34,7 +34,7 @@ def start(since: str | None, all_sessions: bool, agent: str | None,
         for run in runs.for_subject(ctx.store.root, SUBJECT["kind"], SUBJECT["id"]):
             if run.get("role") == ROLE and runs.liveness_of(ctx.store.root, run["id"]) != "finished":
                 raise FactoryError("improve_running", "an analysis is already running", EXIT_PRECONDITION)
-        chosen, warnings = reviewers.launch_choices(agent, None, ctx)
+        chosen, warnings = reviewers.launch_choices(agent, None, ctx, task=False)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         cfg = task_context.task_config(ctx)

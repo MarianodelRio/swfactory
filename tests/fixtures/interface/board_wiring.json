@@ -297,5 +297,16 @@
       ],
       "kwargs": {}
     }
+  ],
+  "config-agents": [
+    {
+      "fn": "store_pilot.set_agents",
+      "args": [
+        "<STATE>",
+        "codex",
+        null
+      ],
+      "kwargs": {}
+    }
   ]
 }

@@ -265,7 +265,8 @@ def set_mode(
             "lead_missing",
             "Autopilot needs to know which agent starts the tasks",
             EXIT_PRECONDITION,
-            next='set it in .factory/config.toml: [agents] lead = "claude" (or codex, antigravity)',
+            next='choose it in the board\'s ⚙ Config, or set .factory/config.toml: [agents] lead = "claude" '
+                 "(or codex, antigravity)",
         )
 
     broken = store_pilot.load(ctx.store.root)[1] if mode == "copilot" else None
