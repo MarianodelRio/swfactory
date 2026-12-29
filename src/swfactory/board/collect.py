@@ -39,6 +39,7 @@ from swfactory.board import changes as board_changes
 from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
 from swfactory.board import usage, watch
+from swfactory.core import system
 from swfactory.core.languages import say
 from swfactory.core.output import FactoryError, capture_errors, mask_secrets
 from swfactory.domain import card as domain_card
@@ -55,10 +56,16 @@ QUICK_OPEN_DAYS = 7
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
 
 
+def _age_offset(task_id: str, ttl: float) -> float:
+    """A fixed head start in [0, ttl/2) for a task's cached entry, so entries computed together
+    expire at different refreshes instead of all in one (an entry is never older than `ttl`)."""
+    return (zlib.crc32(task_id.encode()) % 1000) / 1000 * ttl / 2
+
+
 def _row_age_offset(task_id: str) -> float:
     """A fixed head start in [0, ROW_SECONDS/2) for a task's row, so rows that were computed together
     expire at different refreshes instead of all in one (a row is never older than ROW_SECONDS)."""
-    return (zlib.crc32(task_id.encode()) % 1000) / 1000 * ROW_SECONDS / 2
+    return _age_offset(task_id, ROW_SECONDS)
 SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when the git index is unchanged
 
 
@@ -69,6 +76,16 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately, and
     passes `fetch_remote=False` to show what its jobs last got from GitHub instead of asking."""
+    with system.caching_process_starts():
+        return _collect(ctx, home, antigravity_usage=antigravity_usage, fetch_antigravity=fetch_antigravity,
+                        orca_at=orca_at, local_usage=local_usage, active_action=active_action,
+                        fetch_remote=fetch_remote)
+
+
+def _collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
+             fetch_antigravity: bool = True, orca_at: str | None = None,
+             local_usage: dict[str, dict[str, Any]] | None = None,
+             active_action: tuple[str, str] | None = None, fetch_remote: bool = True) -> dict[str, Any]:
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
     base = ctx.base()
@@ -373,7 +390,8 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
     cached = _rows.get(cache_key)
     if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
         row = compute()
-        _rows[cache_key] = (key, time.monotonic() - _row_age_offset(task["id"]), row)
+        offset = _row_age_offset(task["id"]) if cached is None else 0.0
+        _rows[cache_key] = (key, time.monotonic() - offset, row)
         return dict(row)
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint")
@@ -432,7 +450,8 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
     except FactoryError as exc:  # the board shows the task anyway
         board_audit.log_failure(ctx.store.root, "sensitive", exc.message, task=task_id)
         return []
-    _sensitive_cache[cache_key] = (key, pending, time.monotonic(), found)
+    offset = _age_offset(task_id, SENSITIVE_SECONDS) if cached is None else 0.0
+    _sensitive_cache[cache_key] = (key, pending, time.monotonic() - offset, found)
     return found
 
 
