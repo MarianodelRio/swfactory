@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +186,74 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     return plan
 
 
+def _write_plan_files(
+    root: Path,
+    state_dir: Path,
+    plan: init_plan.Plan,
+    created: list[str],
+    modified: list[str],
+    deleted: list[str],
+) -> Path:
+    backup = init_apply.backup_dir(state_dir)
+    for path in modified + deleted:
+        target = backup / "files" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / path, target)
+    manifest = {"created": created, "modified": modified, "deleted": deleted}
+    (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    def write(path: str) -> None:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(plan.writes[path], encoding="utf-8", newline="\n")  # LF on every OS
+
+    for path in created + modified:
+        if path != init_config.CONFIG_PATH:
+            write(path)
+    for path in deleted:
+        (root / path).unlink()
+        init_files.remove_empty_parents(root, Path(path).parent)
+    if init_config.CONFIG_PATH in created + modified:  # last: it records the version once everything else is written
+        write(init_config.CONFIG_PATH)
+    return backup
+
+
+@dataclass(frozen=True)
+class _ExternalActions:
+    results: list[dict[str, Any]]
+    trusted: list[dict[str, Any]]
+    allowed: list[dict[str, Any]]
+    updated: list[dict[str, Any]]
+    warnings: list[str]
+
+
+def _apply_external_actions(
+    plan: init_plan.Plan,
+    excluded: Callable[[str], bool],
+    root: Path,
+    main_checkout: Path,
+) -> _ExternalActions:
+    results = []
+    # The plan's own notes stay; what the doctor found is read again, so it does not list what was just fixed.
+    warnings = [w for w in plan.warnings if w not in plan.report["warnings"]]
+    for action in plan.orca:
+        if excluded(action["id"]):
+            continue
+        try:
+            command = action["command"]
+            orca.run_plain(command) if command[0] == "skills" else orca.run(command)
+            results.append({"id": action["id"], "ok": True})
+        except FactoryError as exc:
+            results.append({"id": action["id"], "ok": False, "error": exc.message})
+            warnings.append(f"Orca action {action['id']} failed: {exc.message}")
+    trusted, more = init_apply.apply_trust(plan, excluded)
+    warnings += more
+    allowed, more = init_apply.apply_rules(plan, excluded)
+    warnings += more
+    updated, more = init_apply.update_workspaces(plan, excluded)
+    warnings += more + doctor(root, main_checkout)["warnings"]
+    return _ExternalActions(results=results, trusted=trusted, allowed=allowed, updated=updated, warnings=warnings)
+
+
 def apply_init(
     root: Path, main_checkout: Path, state_dir: Path, plan_id: str, deletes: list[tuple[str, str]], excludes: list[str]
 ) -> tuple[dict[str, Any], list[str]]:
@@ -225,51 +295,13 @@ def apply_init(
     created = [init_files.safe_path(root, i["path"]) for i in plan.create if not excluded(i["path"])]
     modified = [init_files.safe_path(root, i["path"]) for i in plan.modify if not excluded(i["path"])]
     deleted = [init_files.safe_path(root, i["path"]) for i in plan.delete if not excluded(i["path"])]
-    backup = init_apply.backup_dir(state_dir)
-    for path in modified + deleted:
-        target = backup / "files" / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / path, target)
-    manifest = {"created": created, "modified": modified, "deleted": deleted}
-    (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-    def write(path: str) -> None:
-        (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text(plan.writes[path], encoding="utf-8", newline="\n")  # LF on every OS
-
-    for path in created + modified:
-        if path != init_config.CONFIG_PATH:
-            write(path)
-    for path in deleted:
-        (root / path).unlink()
-        init_files.remove_empty_parents(root, Path(path).parent)
-    if init_config.CONFIG_PATH in created + modified:  # last: it records the version once everything else is written
-        write(init_config.CONFIG_PATH)
-
-    results = []
-    # The plan's own notes stay; what the doctor found is read again, so it does not list what was just fixed.
-    warnings = [w for w in plan.warnings if w not in plan.report["warnings"]]
-    for action in plan.orca:
-        if excluded(action["id"]):
-            continue
-        try:
-            command = action["command"]
-            orca.run_plain(command) if command[0] == "skills" else orca.run(command)
-            results.append({"id": action["id"], "ok": True})
-        except FactoryError as exc:
-            results.append({"id": action["id"], "ok": False, "error": exc.message})
-            warnings.append(f"Orca action {action['id']} failed: {exc.message}")
-    trusted, more = init_apply.apply_trust(plan, excluded)
-    warnings += more
-    allowed, more = init_apply.apply_rules(plan, excluded)
-    warnings += more
-    updated, more = init_apply.update_workspaces(plan, excluded)
-    warnings += more + doctor(root, main_checkout)["warnings"]
+    backup = _write_plan_files(root, state_dir, plan, created, modified, deleted)
+    ext = _apply_external_actions(plan, excluded, root, main_checkout)
     data = {"backup": backup.name, "created": created, "modified": modified, "deleted": deleted,
-            "customized": [c["path"] for c in plan.customized], "orca": results, "trust": trusted,
-            "permissions": allowed,
-            "workspaces": updated}
-    return data, warnings
+            "customized": [c["path"] for c in plan.customized], "orca": ext.results, "trust": ext.trusted,
+            "permissions": ext.allowed,
+            "workspaces": ext.updated}
+    return data, ext.warnings
 
 
 def restore(root: Path, state_dir: Path, name: str) -> dict[str, Any]:

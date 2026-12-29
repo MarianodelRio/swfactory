@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from swfactory.adapters import names
@@ -105,6 +105,139 @@ def _with_holds(own: TaskExtras | None, parent: TaskExtras) -> TaskExtras | None
     return replace(own, pilot_held=parent.pilot_held) if own is not None else TaskExtras(pilot_held=parent.pilot_held)
 
 
+def _dependency_facts(
+    task_id: str,
+    state: str,
+    depends_on: tuple[str, ...],
+    ctx: Context,
+    repo: RepoSnapshot,
+    extras: TaskExtras,
+    ask_base: bool,
+    facts_cache: dict[str, TaskFacts] | None,
+    task_extras: Mapping[str, TaskExtras] | None,
+    at: str | None,
+    visited: frozenset[str],
+) -> tuple[dict[str, str], dict[str, TaskFacts], bool]:
+    dep_states: dict[str, str] = {}
+    dep_facts: dict[str, TaskFacts] = {}
+    cycle_hit = False
+    if state in ("pending", "ready") and depends_on:
+        next_visited = visited | {task_id}
+        for dep_id in depends_on:
+            dep_rec = repo.records.get(dep_id)
+            dep_task = repo.catalog.get(dep_id)
+            dep_states[dep_id] = task_views.task_state(dep_task, dep_rec, repo.records) if dep_task else (
+                str(dep_rec["state"]) if dep_rec else "pending")
+            if dep_task and dep_states[dep_id] != "done":
+                if dep_id in next_visited:
+                    cycle_hit = True
+                elif facts_cache is not None and dep_id in facts_cache:
+                    dep_facts[dep_id] = facts_cache[dep_id]
+                else:
+                    dep_facts[dep_id] = build_task_facts(
+                        dep_task, dep_rec, ctx, repo, extras=_with_holds((task_extras or {}).get(dep_id), extras),
+                        ask_ci=False, ask_base=ask_base, _visited=next_visited,
+                        facts_cache=facts_cache, task_extras=task_extras, at=at,
+                    )
+    return dep_states, dep_facts, cycle_hit
+
+
+@dataclass(frozen=True)
+class _LimitFields:
+    limit_name: str | None = None
+    limit_until: str | None = None
+    limit_resets_at: str | None = None
+    limit_seen_at: str | None = None
+    limit_can_resume: bool | None = None
+
+
+def _limit_fields(record: State | None, accounts: dict[str, Any] | None) -> _LimitFields:
+    limit_data = record.get("limit") if record else None
+    if not limit_data:
+        return _LimitFields()
+    provider = str(limit_data.get("provider") or "")
+    limit_resets_at = limit_data.get("resets_at")
+    return _LimitFields(
+        limit_name=names.NAMES.get(provider, provider or "Agent"),
+        limit_until=limit_text.format_reset_time(limit_resets_at),
+        limit_resets_at=limit_resets_at,
+        limit_seen_at=limit_data.get("seen_at"),
+        limit_can_resume=limits.can_resume(record, accounts) if accounts is not None and record is not None else None,
+    )
+
+
+def _sensitive_fields(
+    record: State | None,
+    state: str,
+    sensitive: Sequence[Mapping[str, Any]] | None,
+    ctx: Context,
+) -> tuple[str | None, str | None]:
+    sensitive_waiting = None
+    sensitive_expired = None
+    if record is not None and state in task_views.ACTIVE and (sensitive is not None or record.get("workspace")):
+        sens = sensitive if sensitive is not None else task_approvals.sensitive_shown(record, ctx)
+        if record.get("approval_wait"):
+            waiting_item = next((c for c in sens if c.get("state") != "approved"), None)
+            if waiting_item:
+                sensitive_waiting = str(waiting_item["category"])
+        expired_item = next((c for c in sens if c.get("state") == "outdated"), None)
+        if expired_item:
+            sensitive_expired = str(expired_item["category"])
+    return sensitive_waiting, sensitive_expired
+
+
+@dataclass(frozen=True)
+class _RemoteCheckFields:
+    ci_checked: bool = False
+    ci_state: str | None = None
+    ci_error: str | None = None
+    scanning_blocked_count: int = 0
+    scanning_pending: bool = False
+
+
+def _remote_check_fields(
+    record: State | None,
+    state: str,
+    ci: Mapping[str, Any] | None,
+    scanning: Mapping[str, Any] | None,
+    ask_ci: bool,
+    ctx: Context,
+) -> _RemoteCheckFields:
+    ci_checked = False
+    ci_state = None
+    ci_error = None
+    scanning_blocked_count = 0
+    scanning_pending = False
+    if state == "to_merge" and record is not None:
+        pr = record.get("pull_request")
+        should_ask = bool(ask_ci and record.get("published_at") and pr and not pr.get("closed"))
+        if ci is None and should_ask:
+            ci = task_remote_checks.ci_status(record, ctx)
+        if ci is not None:
+            ci_checked = True
+            raw_ci = ci.get("status")
+            if raw_ci in ("failed", "pending", "passed"):
+                ci_state = str(raw_ci)
+            elif raw_ci == "unreadable":
+                ci_error = str(ci.get("error") or "")
+        elif ask_ci:
+            ci_checked = True
+        if scanning is None and should_ask:
+            scanning = task_remote_checks.code_scanning_status(record, ctx)
+        if scanning is not None:
+            if scanning.get("blocked"):
+                scanning_blocked_count = int(scanning.get("count") or 0)
+            if scanning.get("mode") == "block" and scanning.get("status") == "pending":
+                scanning_pending = True
+    return _RemoteCheckFields(
+        ci_checked=ci_checked,
+        ci_state=ci_state,
+        ci_error=ci_error,
+        scanning_blocked_count=scanning_blocked_count,
+        scanning_pending=scanning_pending,
+    )
+
+
 def build_task_facts(
     task: Mapping[str, Any],
     record: State | None,
@@ -126,70 +259,29 @@ def build_task_facts(
     cfg, records, run_index, planning_doc = repo.cfg, repo.records, repo.run_index, repo.planning_doc
     accounts, landing = repo.accounts, repo.landing
     liveness, broken, statuses, sensitive = extras.liveness, extras.broken, extras.statuses, extras.sensitive
-    ci, scanning = extras.ci, extras.scanning
     state = task_views.task_state(task, record, records)
     depends_on = tuple(str(d) for d in (task.get("depends_on") or ()))
-    dep_states: dict[str, str] = {}
-    dep_facts: dict[str, TaskFacts] = {}
-    cycle_hit = False
-    if state in ("pending", "ready") and depends_on:
-        next_visited = _visited | {task_id}
-        for dep_id in depends_on:
-            dep_rec = records.get(dep_id)
-            dep_task = repo.catalog.get(dep_id)
-            dep_states[dep_id] = task_views.task_state(dep_task, dep_rec, records) if dep_task else (
-                str(dep_rec["state"]) if dep_rec else "pending")
-            if dep_task and dep_states[dep_id] != "done":
-                if dep_id in next_visited:
-                    cycle_hit = True
-                elif facts_cache is not None and dep_id in facts_cache:
-                    dep_facts[dep_id] = facts_cache[dep_id]
-                else:
-                    dep_facts[dep_id] = build_task_facts(
-                        dep_task, dep_rec, ctx, repo, extras=_with_holds((task_extras or {}).get(dep_id), extras),
-                        ask_ci=False, ask_base=ask_base, _visited=next_visited,
-                        facts_cache=facts_cache, task_extras=task_extras, at=at,
-                    )
+    dep_states, dep_facts, cycle_hit = _dependency_facts(
+        task_id, state, depends_on, ctx, repo, extras, ask_base, facts_cache, task_extras, at, _visited,
+    )
 
     entered_at = ctx.store.entered_at(task_id) if record is not None and state != "done" else None
     todo = set(planning_doc.get("todo") or [])
     lead_run, reviewer_run = _task_runs(task_id, record, run_index, at=at)
     if liveness is None and record is not None and state in task_states.WORKING:
         run_id = record["attempts"][-1].get("run") if record.get("attempts") else None
-        liveness = runs.liveness_of(ctx.store.root, run_id)
+        liveness = (lead_run.liveness if lead_run is not None and lead_run.id == run_id
+                    else runs.liveness_of(ctx.store.root, run_id))
     if broken is None and record is not None:
         broken = bool(task_views.broken_link(record))
 
-    limit_data = record.get("limit") if record else None
-    limit_name = None
-    limit_until = None
-    limit_resets_at = None
-    limit_seen_at = None
-    limit_can_resume = None
-    if limit_data:
-        provider = str(limit_data.get("provider") or "")
-        limit_name = names.NAMES.get(provider, provider or "Agent")
-        limit_resets_at = limit_data.get("resets_at")
-        limit_until = limit_text.format_reset_time(limit_resets_at)
-        limit_seen_at = limit_data.get("seen_at")
-        if accounts is not None and record is not None:
-            limit_can_resume = limits.can_resume(record, accounts)
+    lim = _limit_fields(record, accounts)
 
     busy = False
     if state == "blocked" and record and record.get("blocked_reason") == task_states.DESIGN_CHANGE_REQUESTED:
         busy = designer_busy(_change_designer(run_index, str(task["change"]), planning_doc, at=at))
 
-    sensitive_waiting = None
-    sensitive_expired = None
-    if record is not None and state in task_views.ACTIVE and (sensitive is not None or record.get("workspace")):
-        sens = sensitive if sensitive is not None else task_approvals.sensitive_shown(record, ctx)
-        if record.get("approval_wait"):
-            waiting_item = next((c for c in sens if c.get("state") != "approved"), None)
-            if waiting_item:
-                sensitive_waiting = str(waiting_item["category"])
-        expired_item = next((c for c in sens if c.get("state") == "outdated"), None)
-        if expired_item:
-            sensitive_expired = str(expired_item["category"])
+    sensitive_waiting, sensitive_expired = _sensitive_fields(record, state, sensitive, ctx)
 
     place = repo.verify_places.get(task_id) or {}
     pause_note = next(
@@ -222,30 +314,7 @@ def build_task_facts(
     attempt = task_cards.last_attempt(record)
     pr = record.get("pull_request") if record else None
 
-    ci_checked = False
-    ci_state = None
-    ci_error = None
-    scanning_blocked_count = 0
-    scanning_pending = False
-    if state == "to_merge" and record is not None:
-        if ci is None and ask_ci and record.get("published_at") and pr and not pr.get("closed"):
-            ci = task_remote_checks.ci_status(record, ctx)
-        if ci is not None:
-            ci_checked = True
-            raw_ci = ci.get("status")
-            if raw_ci in ("failed", "pending", "passed"):
-                ci_state = str(raw_ci)
-            elif raw_ci == "unreadable":
-                ci_error = str(ci.get("error") or "")
-        elif ask_ci:
-            ci_checked = True
-        if scanning is None and ask_ci and record.get("published_at") and pr and not pr.get("closed"):
-            scanning = task_remote_checks.code_scanning_status(record, ctx)
-        if scanning is not None:
-            if scanning.get("blocked"):
-                scanning_blocked_count = int(scanning.get("count") or 0)
-            if scanning.get("mode") == "block" and scanning.get("status") == "pending":
-                scanning_pending = True
+    remote = _remote_check_fields(record, state, extras.ci, extras.scanning, ask_ci, ctx)
 
     held = extras.pilot_held
     held_entry = held.get(task_id) if isinstance(held, Mapping) else None
@@ -267,11 +336,11 @@ def build_task_facts(
         blocked_reason=record.get("blocked_reason") if record else None,
         blocked_suggestion=record.get("blocked_suggestion") if record else None,
         designer_busy=busy,
-        limit_name=limit_name,
-        limit_until=limit_until,
-        limit_resets_at=limit_resets_at,
-        limit_seen_at=limit_seen_at,
-        limit_can_resume=limit_can_resume,
+        limit_name=lim.limit_name,
+        limit_until=lim.limit_until,
+        limit_resets_at=lim.limit_resets_at,
+        limit_seen_at=lim.limit_seen_at,
+        limit_can_resume=lim.limit_can_resume,
         liveness=liveness,
         lead_run=lead_run,
         reviewer_run=reviewer_run,
@@ -308,11 +377,11 @@ def build_task_facts(
         pr_number=pr.get("number") if pr else None,
         pr_closed=bool(pr.get("closed")) if pr else False,
         landing_since=landing.get("started_at") if landing and landing.get("task") == task_id else None,
-        ci_checked=ci_checked,
-        ci_state=ci_state,
-        ci_error=ci_error,
-        scanning_blocked_count=scanning_blocked_count,
-        scanning_pending=scanning_pending,
+        ci_checked=remote.ci_checked,
+        ci_state=remote.ci_state,
+        ci_error=remote.ci_error,
+        scanning_blocked_count=remote.scanning_blocked_count,
+        scanning_pending=remote.scanning_pending,
         merge_wait_error=extras.merge_wait_error,
         merge_wait_checked_at=extras.merge_wait_checked_at,
         merge_failed=_merge_failed(record),
