@@ -24,6 +24,7 @@ from swfactory.app import (
     init_warnings,
     memory,
     models,
+    trial,
     trust,
 )
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
@@ -101,6 +102,8 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += init_warnings.verify_ready_warning(root)
     warnings += init_warnings.check_command_warnings(root)
     warnings += init_warnings.skill_drift_warnings(root)
+    if configured is not None:
+        warnings += trial.record_warnings(root, main_checkout, configured)
     report["problems"] = problems
     report["warnings"] = warnings
     return report
