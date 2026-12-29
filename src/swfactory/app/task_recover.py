@@ -176,7 +176,7 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
     try:
         previous = record["attempts"][-1]
         updated = ctx.store.update_task(task_id, apply, "rework")
-    except Exception:
+    except BaseException:  # also Ctrl-C and SIGTERM: no claim left half done
         ctx.store.release_claim(task_id)
         raise
     if ci:

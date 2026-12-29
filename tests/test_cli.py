@@ -255,3 +255,8 @@ def test_importing_dispatch_leaves_the_app_layer_and_yaml_unloaded():
             "print(sorted(m for m in sys.modules if m == 'yaml' or m.startswith('swfactory.app.')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
+
+
+def test_pilot_retry_takes_a_short_task_id():
+    args = dispatch.build_parser().parse_args(["pilot", "retry", "1.1"])
+    assert args.task == "CHG-1.1"

@@ -412,7 +412,7 @@ def _read(path: Path) -> dict[str, Any] | None:
     atomic) counts as no lock rather than blocking every task forever."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 

@@ -389,13 +389,15 @@ def changed_by_branch_since(commit: str, base: str, cwd: Path) -> list[str]:
                                    f"{commit}..HEAD", f"^{ref}"], cwd).splitlines() if p})
 
 
-def incoming_files(since: str, base_ref: str, cwd: Path) -> list[str]:
-    """Files of the commits that reached the checked-out branch from `base_ref` after `since`: reachable
-    from both `HEAD` and `base_ref` (what the base has and the branch already merged) but not from
+def incoming_files(since: str, base: str, cwd: Path) -> list[str]:
+    """Files of the commits that reached the checked-out branch from `base` after `since`: reachable
+    from both `HEAD` and `base` (what the base has and the branch already merged) but not from
     `since`. A base commit the branch has not merged yet is not incoming."""
     try:
-        tip = run(["merge-base", base_ref, "HEAD"], cwd)
-    except FactoryError:
+        tip = run(["merge-base", base, "HEAD"], cwd)
+    except FactoryError as exc:
+        if exc.code != "git_failed":
+            raise
         return []
     return sorted({p for p in run(["log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
                                    f"{since}..{tip}"], cwd).splitlines() if p})

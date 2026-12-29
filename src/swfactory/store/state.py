@@ -238,7 +238,7 @@ class TaskStore:
         """Create the claim with its content in one step: a hard link fails if the claim exists."""
         claim = self._claim(task_id)
         self.root.mkdir(parents=True, exist_ok=True)
-        tmp = system.temp_file(self.root, json.dumps({"attempt": attempt, "at": now()}))
+        tmp = system.temp_file(self.root, mask_secrets(json.dumps({"attempt": attempt, "at": now()})))
         try:
             os.link(tmp, claim)
         except FileExistsError as exc:
@@ -282,7 +282,7 @@ class TaskStore:
             if not self._claim(task_id).exists():
                 raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
                                    next=f"swfactory task show {task_id}")
-            system.write_atomic(self._claim(task_id), json.dumps({"attempt": attempt, "at": now()}))
+            system.write_atomic(self._claim(task_id), mask_secrets(json.dumps({"attempt": attempt, "at": now()})))
 
     def _load(self, task_id: str) -> State:
         try:

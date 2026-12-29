@@ -417,3 +417,19 @@ def test_after_update_ci_never_keeps_ci_check_on_overlap(ctx, tmp_path, working,
     assert verified["data"]["ran"] == ["check:test-full", "ac:AC-01"]
     assert counter.read_text() == "2"
 
+
+
+@pytest.mark.integration
+def test_incoming_files_hide_only_a_git_failure(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git("init", "-q", cwd=root)
+    assert gitmod.incoming_files("HEAD", "nothing-here", root) == []  # git_failed: no such ref
+
+    def unavailable(*args, **kwargs):
+        raise gitmod.FactoryError("git_unavailable", "no git", 1)
+
+    monkeypatch.setattr(gitmod, "run", unavailable)
+    with pytest.raises(gitmod.FactoryError) as caught:
+        gitmod.incoming_files("HEAD", "main", root)
+    assert caught.value.code == "git_unavailable"

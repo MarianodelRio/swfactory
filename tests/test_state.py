@@ -238,3 +238,16 @@ def test_corrupted_claim_lock_raises_state_corrupted(tmp_path, raw):
     assert str(lock_file) in exc.value.message
     assert exc.value.next
 
+
+
+def test_claims_are_written_masked(tmp_path, monkeypatch):
+    from swfactory.core.output import MASK
+    from swfactory.store import state as state_module
+
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    monkeypatch.setattr(state_module, "now", lambda: secret)
+    store = TaskStore(tmp_path)
+    store.create_claim(TASK, 1)
+    assert secret not in store._claim(TASK).read_text() and MASK in store._claim(TASK).read_text()
+    store.reassign_claim(TASK, 2)
+    assert secret not in store._claim(TASK).read_text() and MASK in store._claim(TASK).read_text()

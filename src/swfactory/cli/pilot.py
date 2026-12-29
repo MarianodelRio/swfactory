@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from swfactory.cli.spec import Command, Group, Result, arg, task_context
+from swfactory.cli.spec import Command, Group, Result, arg, task_context, task_id
 from swfactory.core.output import Compact
 from swfactory.store import paths
 
@@ -156,7 +156,7 @@ PILOT = Group(
         Command(
             name="pilot retry",
             help="try again a task that Pilot set aside",
-            args=(arg("task", help="task id, e.g. CHG-0001-01"),),
+            args=(arg("task", type=task_id, help="task id, e.g. CHG-0001-01"),),
             handler=pilot_retry,
             markdown=_retry_message,
             examples=(("CHG-0001-01",),),

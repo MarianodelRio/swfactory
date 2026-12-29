@@ -375,3 +375,13 @@ def test_provider_init_and_warning_methods(tmp_path: Path) -> None:
     assert len(a_plan.writes) == 1
     assert a_plan.writes[0][0] == ".agents/hooks.json"
     assert "swfactory-approvals" in a_plan.writes[0][1]
+
+
+def test_codex_has_sessions_in_an_account_home(tmp_path):
+    from swfactory.adapters.agents import get
+
+    accounts = {"codex": {"accounts": [{"home": str(tmp_path / "acc")}]}}
+    assert get("codex").has_sessions(tmp_path / "home", accounts) is False
+    (tmp_path / "acc" / "sessions").mkdir(parents=True)
+    assert get("codex").has_sessions(tmp_path / "home", accounts) is True
+    assert get("codex").has_sessions(tmp_path / "home") is False

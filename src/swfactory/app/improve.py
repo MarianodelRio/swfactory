@@ -45,9 +45,9 @@ RULE_FILES = ("AGENTS.md", "docs/conventions.md")
 RULE_MAX_CHARS = 200
 
 
-EmptyEvidence: dict[str, Any] = {
-    "sessions": 0, "tool_calls": {}, "repeated_failing_commands": [], "tokens": {}, "subagents": 0,
-}
+def empty_evidence() -> dict[str, Any]:
+    """A fresh evidence of no sessions: each provider gets its own, nothing shared."""
+    return {"sessions": 0, "tool_calls": {}, "repeated_failing_commands": [], "tokens": {}, "subagents": 0}
 
 
 # --- extract --------------------------------------------------------------------------------------
@@ -170,9 +170,9 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
     workspace = _workspace_path(record)
     if workspace is None:
         gaps.append("no workspace recorded for this task")
-        claude: dict[str, Any] = dict(EmptyEvidence)
-        codex: dict[str, Any] = dict(EmptyEvidence)
-        antigravity: dict[str, Any] = dict(EmptyEvidence)
+        claude: dict[str, Any] = empty_evidence()
+        codex: dict[str, Any] = empty_evidence()
+        antigravity: dict[str, Any] = empty_evidence()
     else:
         registered = record.get("sessions", [])
         claude = sessions.claude_evidence(home, workspace, gaps, registered, folders)

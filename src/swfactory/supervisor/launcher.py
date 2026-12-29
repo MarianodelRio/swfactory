@@ -391,7 +391,7 @@ class Supervisor:
         self.after_child()
 
         def starting(current: runs.Run) -> None:
-            cast(dict[str, Any], current).update(restarts=int(run.get("restarts") or 0) + 1,
+            cast(dict[str, Any], current).update(restarts=int(current.get("restarts") or 0) + 1,
                                                  agent_state="starting", error=None)
             if reply:
                 runs.note_reply(current, ask.kind, ask.by, ask.prompt or "", "resumed")

@@ -185,3 +185,11 @@ def test_a_lock_missing_its_heartbeat_or_ttl_is_stale_and_can_be_taken(tmp_path,
     assert locks.status(tmp_path, "dev-stack")["stale"] is True
     assert locks.acquire(tmp_path, "dev-stack", "CHG-2.1")
     assert locks.status(tmp_path, "dev-stack")["holder_task_id"] == "CHG-2.1"
+
+
+def test_an_unreadable_lock_file_counts_as_no_lock(tmp_path):
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / "dev-stack.json").write_bytes(b"\xff\xfe not utf-8")
+    (tmp_path / "locks" / "landing.holder").mkdir()  # reading a folder is an OSError
+    assert locks.status(tmp_path, "dev-stack") is None
+    assert locks.landing_holder(tmp_path) is None

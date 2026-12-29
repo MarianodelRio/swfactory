@@ -84,7 +84,10 @@ def _table_header(table: str) -> re.Pattern[str]:
 def _move_review_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
     """`body` with `review.quality` / `review.conformance` replaced by the `review.mode` they mean
     (one already set wins). Written in a way this cannot edit safely, they stay."""
-    data = tomllib.loads(body)
+    try:
+        data = tomllib.loads(body)
+    except tomllib.TOMLDecodeError:
+        return body, []
     review = data.get("review", {})
     old = {key: review[key] for key in config.OLD_REVIEW_KEYS if key in review}
     if not old:
