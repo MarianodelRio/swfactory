@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from test_board import home, live, post  # noqa: F401 (fixtures)
+from test_board import home, live, post, working  # noqa: F401 (fixtures)
 
 from swfactory.app import limits, planning, quick_records, sync, task_merges, task_remote_checks
 from swfactory.app.task_context import Context
@@ -282,3 +282,203 @@ def test_a_job_without_its_own_sentence_is_still_logged(tmp_path):
     assert "some.new_job: boom" in (tmp_path / "board.log").read_text()
     entry = store_pilot.read_log(tmp_path)[-1]
     assert "boom" in entry["text"] and "some.new_job" not in entry["text"]
+
+
+def test_sensitive_category_appears_after_an_edit_in_an_already_dirty_file(working, home, monkeypatch):  # noqa: F811
+    from test_board import collect, task_in
+
+    from swfactory.app import task_approvals, task_context
+
+    (working.root / ".factory" / "config.toml").write_text(
+        '[approvals.categories.money]\npaths = ["src/**"]\ncontent_patterns = ["charge_card"]\n')
+    ctx = Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    workspace = task_context.workspace_path(ctx.store.read_task("CHG-0012-01"))
+    target = workspace / "src" / "pay.py"
+    target.parent.mkdir(exist_ok=True)
+    target.write_text("x = 1\n")
+    assert task_in(collect(working, home))["sensitive"] == []
+    target.write_text("x = 1\ncharge_card()\n")
+    monkeypatch.setattr(board_collect, "SENSITIVE_SECONDS", 0.0)
+    truth = task_approvals.sensitive_shown("CHG-0012-01", ctx.store.read_task("CHG-0012-01"), ctx)
+    assert [c["category"] for c in truth] == ["money"]
+    assert [c["category"] for c in task_in(collect(working, home))["sensitive"]] == ["money"]
+
+
+def test_board_and_snapshot_mask_design_titles(project, home, tmp_path):  # noqa: F811
+    from conftest import DESIGN
+    from test_board import collect
+
+    from swfactory.board import page as board_page
+
+    folder = project.root / ".factory" / "changes" / "CHG-0013-leak"
+    folder.mkdir()
+    text = DESIGN.replace("CHG-0012", "CHG-0013")
+    lines = text.split("\n")
+    at = next(i for i, line in enumerate(lines) if line.startswith("# "))
+    lines[at] = f"{lines[at]} {TOKEN_LIKE}"
+    (folder / "design.md").write_text("\n".join(lines))
+    board = json.dumps(collect(project, home))
+    out = tmp_path / "snap.html"
+    board_page.snapshot(Context(project.root, TaskStore(project.root / ".factory" / "state")), home, out)
+    assert TOKEN_LIKE not in board, "/api/board carries the unmasked title"
+    assert TOKEN_LIKE not in out.read_text(encoding="utf-8")
+
+
+def test_a_design_that_is_not_utf8_does_not_take_the_board_down(project, home):  # noqa: F811
+    from test_board import collect
+
+    folder = project.root / ".factory" / "changes" / "CHG-0013-latin"
+    folder.mkdir()
+    (folder / "design.md").write_bytes("# CHG-0013 — Reservas de ma\u00f1ana\n".encode("cp1252"))
+    board = collect(project, home)
+    assert board["tasks"]
+    assert all(c["id"] != "CHG-0013" for c in board["changes"])
+    assert board["planning_error"] and "CHG-0013-latin" in board["planning_error"]
+
+
+def test_history_keeps_a_note_with_a_unicode_line_separator(working, home, capsys):  # noqa: F811
+    from conftest import TASK, cli
+
+    from swfactory.board import timeline
+
+    code, out = cli(capsys, "task", "note", TASK, "--text", "first\u2028second")
+    assert code == 0, out
+    result = timeline.task_timeline(working.root / ".factory" / "state", TASK)
+    assert any("first" in s["what"] for r in result["rounds"] for s in r["steps"]), result
+
+
+def test_stop_waits_for_running_action_bounded(project, home, monkeypatch, capsys):  # noqa: F811
+    import threading
+
+    state = project.root / ".factory" / "state"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_act(path, body, ctx):
+        entered.set()
+        release.wait(timeout=5)
+        return {"ok": True}, []
+
+    monkeypatch.setattr(board_server, "act", slow_act)
+    monkeypatch.setattr(board_server, "STOP_ACTION_WAIT_SECONDS", 2.0)
+
+    thread = threading.Thread(target=board_server.serve, args=(project.root, state, 0, home), daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        info = {}
+        while time.monotonic() < deadline:
+            info = daemon.read_info(state)
+            if info.get("port"):
+                break
+            time.sleep(0.05)
+        assert info.get("port")
+        # Fetch the action token from the served HTML
+        with urllib.request.urlopen(info["url"], timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        token_line = next(line for line in html.splitlines() if line.startswith("const TOKEN = "))
+        action_token = json.loads(token_line.removeprefix("const TOKEN = ").split(";")[0])
+
+        # Start a locked action in a background thread
+        action_done = threading.Event()
+
+        def run_action():
+            req = urllib.request.Request(
+                f"{info['url']}api/tasks/todo",
+                data=json.dumps({"task": "CHG-0012-01"}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", daemon.TOKEN_HEADER: action_token},
+            )
+            try:
+                urllib.request.urlopen(req, timeout=5)
+            except OSError:
+                pass
+            finally:
+                action_done.set()
+
+        threading.Thread(target=run_action, daemon=True).start()
+        assert entered.wait(timeout=5)
+
+        # Send /stop while the action is running
+        stop_req = urllib.request.Request(
+            f"{info['url']}stop", data=b"", method="POST",
+            headers={daemon.TOKEN_HEADER: str(info["token"])},
+        )
+        with urllib.request.urlopen(stop_req, timeout=5) as resp:
+            assert resp.status == 200
+
+        # Server must enter _wait_for_acting, print the message, and stay alive while the action holds the lock
+        out = ""
+        wait_deadline = time.monotonic() + 3
+        while time.monotonic() < wait_deadline:
+            out += capsys.readouterr().out
+            if "waiting for a running action" in out:
+                break
+            time.sleep(0.05)
+        assert "waiting for a running action" in out
+        assert thread.is_alive()
+
+        # Release the action -> server finishes cleanly
+        release.set()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    finally:
+        release.set()
+
+
+def test_stop_does_not_hang_forever_if_action_is_stuck(project, home, monkeypatch):  # noqa: F811
+    import threading
+
+    state = project.root / ".factory" / "state"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def stuck_act(path, body, ctx):
+        entered.set()
+        release.wait(timeout=5)
+        return {"ok": True}, []
+
+    monkeypatch.setattr(board_server, "act", stuck_act)
+    monkeypatch.setattr(board_server, "STOP_ACTION_WAIT_SECONDS", 0.2)
+
+    thread = threading.Thread(target=board_server.serve, args=(project.root, state, 0, home), daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        info = {}
+        while time.monotonic() < deadline:
+            info = daemon.read_info(state)
+            if info.get("port"):
+                break
+            time.sleep(0.05)
+        with urllib.request.urlopen(info["url"], timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        token_line = next(line for line in html.splitlines() if line.startswith("const TOKEN = "))
+        action_token = json.loads(token_line.removeprefix("const TOKEN = ").split(";")[0])
+
+        def run_action():
+            req = urllib.request.Request(
+                f"{info['url']}api/tasks/todo",
+                data=json.dumps({"task": "CHG-0012-01"}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", daemon.TOKEN_HEADER: action_token},
+            )
+            try:
+                urllib.request.urlopen(req, timeout=5)
+            except OSError:
+                pass
+
+        threading.Thread(target=run_action, daemon=True).start()
+        assert entered.wait(timeout=5)
+
+        stop_req = urllib.request.Request(
+            f"{info['url']}stop", data=b"", method="POST",
+            headers={daemon.TOKEN_HEADER: str(info["token"])},
+        )
+        with urllib.request.urlopen(stop_req, timeout=5) as resp:
+            assert resp.status == 200
+
+        thread.join(timeout=3)
+        assert not thread.is_alive()
+    finally:
+        release.set()

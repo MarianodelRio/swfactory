@@ -7,6 +7,7 @@ from typing import Any
 
 from swfactory.app import task_cards, task_context, workspaces
 from swfactory.app.task_context import Context
+from swfactory.core.output import mask_secrets
 from swfactory.domain import task_states
 from swfactory.store import runs
 from swfactory.store.state import State, parse
@@ -27,7 +28,7 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
     workspace = record.get("workspace") if record else None
     return {
         "id": task["id"],
-        "title": task["title"],
+        "title": mask_secrets(str(task["title"])) if task.get("title") is not None else None,
         "change": task["change"],
         "state": state,
         "reason": reason,

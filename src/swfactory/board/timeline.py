@@ -282,7 +282,7 @@ def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     if path.is_file():
         try:
-            lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
         except (OSError, UnicodeError):
             lines = []
         if len(lines) > TIMELINE_EVENT_LIMIT:

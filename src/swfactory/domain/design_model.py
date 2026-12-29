@@ -10,6 +10,8 @@ from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+
 # A change is `CHG-12` (`CHG-0012` before 2.0, still accepted). Its folder is the id, or the id and a
 # slug (`CHG-12-weekly-recurrence`). Its tasks are `CHG-12.1`, `CHG-12.2` (`CHG-0012-01` before).
 CHANGE_ID = re.compile(r"^CHG-(\d+)$")
@@ -59,6 +61,14 @@ def load_yaml(text: str) -> Any:
 
 def normalize(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_design(path: Path) -> str:
+    """Read a design file as UTF-8, turning encoding errors into a structured FactoryError naming the file."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeError as exc:
+        raise FactoryError("design_invalid", f"{path} is not valid UTF-8: {exc}", EXIT_PRECONDITION) from exc
 
 
 def digest(design_md: str) -> str:
