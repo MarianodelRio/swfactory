@@ -41,8 +41,10 @@ request.
    `references/reviews.md` for each task's verification, complexity and review. Give every task a
    `brief` (2-6 lines: goal, what to read first, pattern to copy, what to avoid).
 7. **Validate**: `swfactory design register <id> --json`; fix every error and warning and repeat
-   until it is clean.
-8. **Self-review** with a subagent playing `references/roles/design_critic.md`: one round, and a
+   until it is clean. A command warning that must stay (such as `bash -c` in a repository used on
+   Windows) is told to the person.
+8. **Self-review** with a subagent playing `references/roles/design_critic.md`, given the
+   `command_warnings` of the last validation: one round, and a
    second only to confirm the fix of a blocker. Record it (approving is refused while the review runs,
    and warns if it found blockers): `swfactory design critique start <id> --json` just before
    launching the critic, and when it answers `swfactory design critique result <id> --verdict
