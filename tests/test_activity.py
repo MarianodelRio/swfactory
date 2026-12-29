@@ -160,3 +160,28 @@ def test_claude_roots_dedupes_symlinked_projects_dir(tmp_path):
         pytest.skip("symlinks not supported on this platform")
     roots = claude_adapter.roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
     assert roots == [target]
+
+
+def test_task_runs_prefers_attempt_run_over_newer_lead(tmp_path):
+    state = tmp_path / "state"
+    attempt_lead = make(state, attempt=1, agent_state="working")
+    newer_lead = make(state, attempt=1, agent_state="idle")
+    found = activity.task_runs("CHG-0012-01", record(attempt_lead, 1), state)
+    assert [r["id"] for r in found] == [attempt_lead]
+    # Falls back to the newest lead run when the attempt has no recorded run.
+    fallback = activity.task_runs("CHG-0012-01", record(None, 1), state)
+    assert [r["id"] for r in fallback] == [newer_lead]
+
+
+def test_designer_prefers_change_designer_over_idea_designer(tmp_path):
+    state = tmp_path / "state"
+    idea_run = runs.create(state, {"kind": "idea", "id": "I-1"}, "designer", "claude", "p", str(tmp_path), "idea")
+    change_run = runs.create(
+        state, {"kind": "change", "id": "CHG-0012"}, "designer", "codex", "p", str(tmp_path), "change"
+    )
+    index = runs.by_subject(state)
+    both = activity.designer(index, "I-1", "CHG-0012")
+    assert both is not None and both["run"] == change_run["id"]
+    only_idea = activity.designer(index, "I-1", "CHG-9999")
+    assert only_idea is not None and only_idea["run"] == idea_run["id"]
+    assert activity.designer(index, "I-9999", "CHG-9999") is None

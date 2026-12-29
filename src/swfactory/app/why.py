@@ -53,15 +53,7 @@ def _run_fact(run: runs.Run | None, *, at: str | None = None) -> RunFact | None:
     if run is None:
         return None
     state = activity.run_state(run)
-    if state == "waiting":
-        detail = run.get("notification")
-    elif state == "asking":
-        detail = run.get("question") or run.get("last_message")
-    elif state in ("limited", "error", "setup_failed"):
-        detail = ((run.get("last_message") or run.get("error")) if run.get("error_kind") == "account"
-                  else (run.get("error") or run.get("last_message")))
-    else:
-        detail = run.get("last_message")
+    detail = activity.run_detail(run, state)
     subagent_running = runs.has_open_subagent(run, parse_time(at))
     return RunFact(
         id=run["id"],
@@ -91,27 +83,11 @@ def _task_runs(
 ) -> tuple[RunFact | None, RunFact | None]:
     mine = run_index.get(("task", task_id), [])
     attempt = record["attempts"][-1]["id"] if record and record.get("attempts") else None
-    run_id = record["attempts"][-1].get("run") if record and record.get("attempts") else None
-    lead = next((r for r in mine if r["id"] == run_id), None) if run_id else None
-    if lead is None:
-        leads = [r for r in mine if r["role"] == "lead"]
-        lead = leads[-1] if leads else None
+    lead = activity.lead_run(record, mine)
     reviewers = [r for r in mine if r["role"] == "reviewer"
                  and (r.get("attempt") == attempt or runs.liveness(r) == "alive")]
     reviewer = reviewers[-1] if reviewers else None
     return _run_fact(lead, at=at), _run_fact(reviewer, at=at)
-
-
-def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[str, State | None]) -> str:
-    if record is not None:
-        return str(record["state"])
-    if not task.get("approved"):
-        return "pending"
-    for dep_id in task.get("depends_on") or ():
-        dep_rec = records.get(dep_id)
-        if dep_rec is None or dep_rec["state"] != "done":
-            return "pending"
-    return "ready"
 
 
 def _merge_failed(record: State | None) -> Mapping[str, Any] | None:
@@ -181,7 +157,7 @@ def build_task_facts(
             sensitive = extra.get("sensitive")
         if unpublished is None:
             unpublished = extra.get("unpublished")
-    state = _task_state(task, record, records)
+    state = task_views.task_state(task, record, records)
     depends_on = tuple(str(d) for d in (task.get("depends_on") or ()))
     dep_states: dict[str, str] = {}
     dep_facts: dict[str, TaskFacts] = {}
@@ -191,7 +167,7 @@ def build_task_facts(
         for dep_id in depends_on:
             dep_rec = records.get(dep_id)
             dep_task = all_tasks.get(dep_id)
-            dep_states[dep_id] = _task_state(dep_task, dep_rec, records) if dep_task else (
+            dep_states[dep_id] = task_views.task_state(dep_task, dep_rec, records) if dep_task else (
                 str(dep_rec["state"]) if dep_rec else "pending")
             if dep_task and dep_states[dep_id] != "done":
                 if dep_id in next_visited:
@@ -258,8 +234,10 @@ def build_task_facts(
         statuses = review_status.gates(dict(task), record, cfg, ctx)
     rev_state = (statuses or {}).get(review_policy.REVIEW)
     # A lead that ended its turn while its review runs waits for the review: it neither finished nor asks.
-    if rev_state in task_states.UNFINISHED_RUNS and lead_run is not None and lead_run.state in ("idle", "asking"):
-        lead_run = replace(lead_run, state="waiting_review")
+    if rev_state in task_states.UNFINISHED_RUNS and lead_run is not None:
+        new_state = activity.waiting_review_state(lead_run.role, lead_run.state)
+        if new_state != lead_run.state:
+            lead_run = replace(lead_run, state=new_state)
     rev_runs = review_status.review_runs_of(record) if record else []
     last_rev = rev_runs[-1] if rev_runs else None
 
@@ -515,10 +493,7 @@ def _latest_designer(
     *,
     at: str | None = None,
 ) -> RunFact | None:
-    entries = list(run_index.get(("change", change_id), []))
-    if idea_id:
-        entries = list(run_index.get(("idea", idea_id), [])) + entries
-    return _run_fact(next((r for r in reversed(entries) if r["role"] == "designer"), None), at=at)
+    return _run_fact(activity.designer_run(run_index, idea_id=idea_id, change_id=change_id), at=at)
 
 
 def explain_change(
