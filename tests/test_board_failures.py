@@ -188,16 +188,15 @@ def test_cache_refresh_error_logged_once_per_distinct_error(tmp_path):
     assert TOKEN_LIKE not in "\n".join(board_log)
 
 
-def test_handle_error_masks_traceback(capsys):
+def test_handle_error_names_the_error_but_never_its_message(capsys):
     srv = board_server._Server.__new__(board_server._Server)
     try:
         raise ValueError(f"secret {TOKEN_LIKE}")
     except ValueError:
         srv.handle_error(None, ("127.0.0.1", 12345))
     err = capsys.readouterr().err
-    assert "Traceback" in err
-    assert TOKEN_LIKE not in err
-    assert "secret" in err
+    assert "ValueError" in err and "test_board_failures.py" in err
+    assert TOKEN_LIKE not in err and "secret" not in err
 
 
 def test_silent_read_failures_are_logged_masked(tmp_path, monkeypatch):

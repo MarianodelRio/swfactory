@@ -111,8 +111,11 @@ class _Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
-        tb = mask_secrets(traceback.format_exc())
-        print(f"{'-' * 40}\nException occurred during processing of request from {client_address}\n{tb}{'-' * 40}",
+        # Only the error's type and where it happened: its message could hold a secret.
+        kind, _, tb = sys.exc_info()
+        where = traceback.extract_tb(tb)[-1] if tb else None
+        place = f" at {Path(where.filename).name}:{where.lineno}" if where else ""
+        print(f"board: unexpected {kind.__name__ if kind else 'error'} while answering a request{place}",
               file=sys.stderr)
 
 
