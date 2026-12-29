@@ -49,8 +49,8 @@ from swfactory.store.planning import read as read
 from swfactory.store.planning import update as _update
 from swfactory.store.state import now
 
-IDEA_MAX = 1000
-IDEA_TITLE_MAX = 80
+IDEA_MAX = design_model.IDEA_MAX
+IDEA_TITLE_MAX = design_model.IDEA_TITLE_MAX
 GROUP_MAX = 60
 APPROVAL_CLOSE_GRACE = 300  # seconds after approval/last activity before an idle designer closes
 

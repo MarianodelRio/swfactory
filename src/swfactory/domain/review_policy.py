@@ -14,6 +14,7 @@ CAUSES = ("omitted_requirement", "incomplete_fix", "regression", "insufficient_e
           "unclear_contract", "review_workflow", "undetermined")
 # The one review, as runs and reports record it (3.x recorded `quality` and `conformance`).
 REVIEW = "review"
+WAIT_MAX_SECONDS = 3600  # the longest `task wait` waits
 
 
 def limit(cfg: dict[str, Any]) -> int:

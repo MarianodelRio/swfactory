@@ -8,28 +8,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import pilot as app_pilot
-from swfactory.app import (
-    planning,
-    reviews,
-    task_approvals,
-    task_blocks,
-    task_branch,
-    task_catalog,
-    task_claim,
-    task_cleanup,
-    task_finish,
-    task_launch,
-    task_merges,
-    task_publish,
-    task_recover,
-    task_remote_checks,
-    task_resume,
-)
-from swfactory.app import task_show as _task_show
-from swfactory.app import task_verify as _task_verify
 from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, task_context, task_id
 from swfactory.core.output import Compact
+from swfactory.domain import review_policy, task_states
 from swfactory.store import config, paths
 
 TASK_ARG = arg("task", type=task_id)
@@ -150,23 +131,29 @@ def _review_completed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def task_show(args: argparse.Namespace) -> Result:
-    show = _task_show.show_task if args.full else _task_show.brief_task
+    from swfactory.app import task_show as task_show_app
+
+    show = task_show_app.show_task if args.full else task_show_app.brief_task
     return show(args.task, task_context()), []
 
 
 def task_verify(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_verify as app_verify
+
     if args.refresh:
-        return _task_verify.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
+        return app_verify.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
     if args.manual:
-        return _task_verify.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
+        return app_verify.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
                                           args.by or "agent")
     only = None if args.only is None else _ids(args.only)
     if args.quick:
-        return _task_verify.verify_quick(args.task, task_context(), only)
-    return _task_verify.verify(args.task, task_context(), only, args.force, args.dirty)
+        return app_verify.verify_quick(args.task, task_context(), only)
+    return app_verify.verify(args.task, task_context(), only, args.force, args.dirty)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
+    from swfactory.app import reviews
+
     if args.file == "-":
         import tempfile
 
@@ -178,6 +165,7 @@ def review_complete(args: argparse.Namespace) -> Result:
 
 
 def task_merge(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
     from swfactory.board import daemon
 
     ctx = task_context()
@@ -189,6 +177,147 @@ def task_merge(args: argparse.Namespace) -> Result:
     return data, warnings
 
 
+def task_list_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_show as task_show_app
+
+    return task_show_app.list_tasks(task_context(), observe=args.full), []
+
+
+def task_claim_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_claim
+
+    return task_claim.claim(args.task, task_context())
+
+
+def task_unblock(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_blocks
+
+    return task_blocks.unblock(args.task, task_context())
+
+
+def task_update(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_branch
+
+    return task_branch.update(args.task, task_context())
+
+
+def task_merged(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_merges
+
+    return task_merges.mark_merged(args.task, task_context(), confirm=bool(args.confirm))
+
+
+def task_publish_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_publish
+
+    return task_publish.publish(args.task, task_context(), args.wait_ci)
+
+
+def task_todo(args: argparse.Namespace) -> Result:
+    from swfactory.app import planning
+
+    return planning.set_todo(args.task, args.remove, task_context())
+
+
+def task_launch_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_launch
+
+    return task_launch.launch(args.task, args.agent, args.reviewer, task_context())
+
+
+def task_checkpoint(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_blocks
+
+    return task_blocks.checkpoint(args.task, args.done, args.next, task_context())
+
+
+def task_note(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_catalog
+
+    return task_catalog.note(args.task, args.text, args.pause, task_context())
+
+
+def task_block(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_blocks
+
+    return task_blocks.block(args.task, args.reason, task_context(), suggest=args.suggest)
+
+
+def task_redesign(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_blocks
+
+    return task_blocks.redesign(args.task, args.reason, task_context())
+
+
+def review_start(args: argparse.Namespace) -> Result:
+    from swfactory.app import reviews
+
+    return reviews.start(args.task, args.agent, task_context(), args.allow_empty_diff, args.whole)
+
+
+def review_cancel(args: argparse.Namespace) -> Result:
+    from swfactory.app import reviews
+
+    return reviews.cancel(args.task, args.review, args.reason, task_context()), []
+
+
+def task_wait(args: argparse.Namespace) -> Result:
+    from swfactory.app import reviews, task_approvals
+
+    return (
+        task_approvals.wait_approval(args.task, args.timeout, task_context()) if args.approval
+        else reviews.wait(args.task, args.review, args.timeout, task_context()), []
+    )
+
+
+def task_finish_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_finish
+
+    return task_finish.finish(args.task, args.memory, task_context(), summary=args.summary)
+
+
+def task_check_deploy(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_remote_checks
+
+    return task_remote_checks.check_deploy(args.task, task_context())
+
+
+def task_approve_category(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_approvals
+
+    return task_approvals.approve_category(args.task, args.category, args.note, task_context())
+
+
+def task_cleanup_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_cleanup
+
+    return task_cleanup.cleanup(args.task, task_context(), args.keep, args.ignore_hook_failure)
+
+
+def task_setup(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_launch
+
+    return task_launch.setup(args.task, task_context())
+
+
+def task_recover_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_recover
+
+    return task_recover.recover(args.task, args.confirm, task_context(), args.replace)
+
+
+def task_resume_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_resume
+
+    return task_resume.resume(args.task, task_context(), args.relaunch)
+
+
+def task_rework(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_recover
+
+    return task_recover.rework(args.task, args.feedback or "", task_context(), ci=bool(args.ci))
+
+
 TASK = Group(
     name="task",
     help="task lifecycle",
@@ -196,7 +325,7 @@ TASK = Group(
         Command(
             name="task list",
             help="list tasks and their states",
-            handler=lambda a: (_task_show.list_tasks(task_context(), observe=a.full), []),
+            handler=task_list_command,
             compact=Compact(_task_list, ("tasks",)),
             examples=((),),
         ),
@@ -212,21 +341,21 @@ TASK = Group(
             name="task claim",
             help="claim a task and create its workspace",
             args=(TASK_ARG,),
-            handler=lambda a: task_claim.claim(a.task, task_context()),
+            handler=task_claim_command,
             examples=((TASK_ID,),),
         ),
         Command(
             name="task unblock",
             help="return a blocked task to its previous state",
             args=(TASK_ARG,),
-            handler=lambda a: task_blocks.unblock(a.task, task_context()),
+            handler=task_unblock,
             examples=((TASK_ID,),),
         ),
         Command(
             name="task update",
             help="merge the base branch into the task branch",
             args=(TASK_ARG,),
-            handler=lambda a: task_branch.update(a.task, task_context()),
+            handler=task_update,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -237,7 +366,7 @@ TASK = Group(
                 arg("--confirm", action="store_true",
                     help="confirm it is merged when neither git nor GitHub shows it"),
             ),
-            handler=lambda a: task_merges.mark_merged(a.task, task_context(), confirm=bool(a.confirm)),
+            handler=task_merged,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -248,7 +377,7 @@ TASK = Group(
                 arg("--wait-ci", type=int, default=0, metavar="MINUTES",
                     help="wait up to this long for the PR's CI and report it"),
             ),
-            handler=lambda a: task_publish.publish(a.task, task_context(), a.wait_ci),
+            handler=task_publish_command,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -266,7 +395,7 @@ TASK = Group(
                 TASK_ARG,
                 arg("--remove", action="store_true", help="take it off the list"),
             ),
-            handler=lambda a: planning.set_todo(a.task, a.remove, task_context()),
+            handler=task_todo,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -277,7 +406,7 @@ TASK = Group(
                 arg("--agent", choices=config.AGENT_NAMES, help="default: the last attempt's, else agents.lead"),
                 arg("--reviewer", choices=config.AGENT_NAMES, help="default: agents.reviewer, else the lead"),
             ),
-            handler=lambda a: task_launch.launch(a.task, a.agent, a.reviewer, task_context()),
+            handler=task_launch_command,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -288,7 +417,7 @@ TASK = Group(
                 arg("--done", required=True),
                 arg("--next", required=True),
             ),
-            handler=lambda a: task_blocks.checkpoint(a.task, a.done, a.next, task_context()),
+            handler=task_checkpoint,
             compact=Compact(payload=("notes",)),
             examples=((TASK_ID, "--done", "d", "--next", "n"),),
         ),
@@ -300,7 +429,7 @@ TASK = Group(
                 arg("--text", required=True),
                 arg("--pause", action="store_true", help="ask the agent to pause"),
             ),
-            handler=lambda a: task_catalog.note(a.task, a.text, a.pause, task_context()),
+            handler=task_note,
             examples=((TASK_ID, "--text", "t"),),
         ),
         Command(
@@ -309,10 +438,10 @@ TASK = Group(
             args=(
                 TASK_ARG,
                 arg("--reason", required=True),
-                arg("--suggest", choices=task_blocks.BLOCK_SUGGESTIONS,
+                arg("--suggest", choices=task_states.BLOCK_SUGGESTIONS,
                     help="optional suggestion for the person: continue, set_aside, or change_design"),
             ),
-            handler=lambda a: task_blocks.block(a.task, a.reason, task_context(), suggest=a.suggest),
+            handler=task_block,
             examples=((TASK_ID, "--reason", "r"),),
         ),
         Command(
@@ -322,7 +451,7 @@ TASK = Group(
                 TASK_ARG,
                 arg("--reason", required=True),
             ),
-            handler=lambda a: task_blocks.redesign(a.task, a.reason, task_context()),
+            handler=task_redesign,
             examples=((TASK_ID, "--reason", "r"),),
         ),
         Command(
@@ -382,7 +511,7 @@ TASK = Group(
                 arg("--whole", action="store_true",
                     help="review the whole task diff when only the change since the last review is due"),
             ),
-            handler=lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
+            handler=review_start,
             compact=Compact(_review_started, ("findings", "notes")),
             examples=((TASK_ID,),),
         ),
@@ -406,7 +535,7 @@ TASK = Group(
                 arg("--review", required=True, help="review id returned at launch"),
                 arg("--reason", required=True),
             ),
-            handler=lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
+            handler=review_cancel,
             examples=((TASK_ID, "--review", "r", "--reason", "r"),),
         ),
         Command(
@@ -417,14 +546,13 @@ TASK = Group(
                 arg("--review", help="review id; default: the newest unfinished review"),
                 arg("--approval", action="store_true",
                     help="wait for the person's approval of the sensitive categories the task touches"),
-                arg("--timeout", type=float, default=300, help=f"seconds, up to {reviews.WAIT_MAX_SECONDS}"),
+                arg("--timeout", type=float, default=300, help=f"seconds, up to {review_policy.WAIT_MAX_SECONDS}"),
             ),
             rules=(
-                Rule(lambda a: not 0 <= a.timeout <= reviews.WAIT_MAX_SECONDS,
-                     f"wait --timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds"),
+                Rule(lambda a: not 0 <= a.timeout <= review_policy.WAIT_MAX_SECONDS,
+                     f"wait --timeout must be between 0 and {review_policy.WAIT_MAX_SECONDS} seconds"),
             ),
-            handler=lambda a: (task_approvals.wait_approval(a.task, a.timeout, task_context()) if a.approval
-                               else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
+            handler=task_wait,
             compact=Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
             markdown=wait_line,
             markdown_unless_full=True,
@@ -439,7 +567,7 @@ TASK = Group(
                 arg("--summary", default="",
                     help="2-5 plain lines for a technical product manager: what changes and why"),
             ),
-            handler=lambda a: task_finish.finish(a.task, a.memory, task_context(), summary=a.summary),
+            handler=task_finish_command,
             compact=Compact(payload=("notes", "open_findings")),
             examples=((TASK_ID, "--memory", "none"),),
         ),
@@ -447,7 +575,7 @@ TASK = Group(
             name="task check-deploy",
             help="observe a merged task's deploys with each environment's deploy_check",
             args=(TASK_ARG,),
-            handler=lambda a: task_remote_checks.check_deploy(a.task, task_context()),
+            handler=task_check_deploy,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -458,7 +586,7 @@ TASK = Group(
                 arg("category", help="a name under [approvals.categories] in the config"),
                 arg("--note", required=True, help="the person's approval, in their words"),
             ),
-            handler=lambda a: task_approvals.approve_category(a.task, a.category, a.note, task_context()),
+            handler=task_approve_category,
             examples=((TASK_ID, "c", "--note", "n"),),
         ),
         Command(
@@ -472,14 +600,14 @@ TASK = Group(
                         help="remove them even if the repo's archive hook fails"),
                 )),
             ),
-            handler=lambda a: task_cleanup.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
+            handler=task_cleanup_command,
             examples=((TASK_ID,),),
         ),
         Command(
             name="task setup",
             help="run the task's workspace setup hook again",
             args=(TASK_ARG,),
-            handler=lambda a: task_launch.setup(a.task, task_context()),
+            handler=task_setup,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -491,7 +619,7 @@ TASK = Group(
                 arg("--replace", action="store_true",
                     help="the previous session is abandoned even if its terminal is open"),
             ),
-            handler=lambda a: task_recover.recover(a.task, a.confirm, task_context(), a.replace),
+            handler=task_recover_command,
             compact=Compact(payload=("reviews", "commits", "git_status")),
             examples=((TASK_ID,),),
         ),
@@ -503,7 +631,7 @@ TASK = Group(
                 arg("--relaunch", action="store_true",
                     help="close its agents and launch a new lead on the account active in Orca"),
             ),
-            handler=lambda a: task_resume.resume(a.task, task_context(), a.relaunch),
+            handler=task_resume_command,
             examples=((TASK_ID,),),
         ),
         Command(
@@ -519,7 +647,7 @@ TASK = Group(
                     required=True,
                 ),
             ),
-            handler=lambda a: task_recover.rework(a.task, a.feedback or "", task_context(), ci=bool(a.ci)),
+            handler=task_rework,
             examples=((TASK_ID, "--feedback", "f"),),
         ),
     ),

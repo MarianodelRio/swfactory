@@ -19,7 +19,7 @@ from swfactory.store import runs
 from swfactory.store.state import State, parse
 
 STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
-WAIT_MAX_SECONDS = 3600
+WAIT_MAX_SECONDS = review_policy.WAIT_MAX_SECONDS
 
 
 def digest(task: dict[str, Any], ctx: Context) -> str:

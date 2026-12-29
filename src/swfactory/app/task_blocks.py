@@ -21,7 +21,7 @@ from swfactory.domain import design_model, task_states
 from swfactory.domain.records import TaskBlockedSuggestion
 from swfactory.store.state import State, now
 
-BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
+BLOCK_SUGGESTIONS = task_states.BLOCK_SUGGESTIONS
 
 
 def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
