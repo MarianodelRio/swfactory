@@ -17,7 +17,7 @@ from swfactory.app.pilot_facts import RUNNING_STATES, collect_facts, effective_m
 from swfactory.app.snapshot import RepoSnapshot, TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.core import clock
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states
@@ -226,7 +226,7 @@ def set_mode(
 
     broken = store_pilot.load(ctx.store.root)[1] if mode == "copilot" else None
     settings_only = False
-    changed: list[tuple[str, dict[str, Any]]] = []
+    changed: list[tuple[str, Said]] = []
 
     def apply(state: dict[str, Any]) -> dict[str, Any]:
         nonlocal settings_only
@@ -347,7 +347,7 @@ def request_merge(ctx: Context, task_id: str, *, changed_by: str = "cli") -> tup
     return {"task": task_id, "state": "to_merge", "merge_requested": True}, []
 
 
-def _said_fields(said: dict[str, Any]) -> dict[str, Any]:
+def _said_fields(said: Said) -> dict[str, Any]:
     return {"text": said["text"], "msg": said["msg"]}
 
 
@@ -362,7 +362,7 @@ def _write_paused(
     paused: bool,
     *,
     changed_by: str,
-    said: dict[str, Any],
+    said: Said,
 ) -> dict[str, Any]:
     cfg = task_context.task_config(ctx)
 

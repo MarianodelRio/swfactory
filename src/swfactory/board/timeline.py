@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.board import audit as board_audit
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.store.state import TaskStore
 
@@ -56,7 +56,7 @@ def _last_attempt_provider(state: dict[str, Any]) -> tuple[str | None, str | Non
     return (agent if isinstance(agent, str) else None, model if isinstance(model, str) else None)
 
 
-def _step(said: dict[str, Any], role: str, provider: str | None, when: Any, **extra: Any) -> dict[str, Any]:
+def _step(said: Said, role: str, provider: str | None, when: Any, **extra: Any) -> dict[str, Any]:
     return {"what": said["text"], "msg": said["msg"], "who": {"role": role, "provider": provider}, "when": when,
             **extra}
 
@@ -198,7 +198,7 @@ def _block_step(event_name: str, at: str, state: dict[str, Any], provider: str |
 
 
 # Events that only say one thing: what, who says it (a lead shows its provider), stand out, tone.
-_SIMPLE_STEPS: dict[str, tuple[Callable[[], dict[str, Any]], str, bool, str | None]] = {
+_SIMPLE_STEPS: dict[str, tuple[Callable[[], Said], str, bool, str | None]] = {
     "unblock": (lambda: say("Unblocked"), "person", False, None),
     "interrupted": (lambda: say("Interrupted"), "lead", True, "red"),
     "recover": (lambda: say("Recovered"), "person", False, None),

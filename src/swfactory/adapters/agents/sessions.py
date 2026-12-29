@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -18,7 +18,7 @@ from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core.output import mask_secrets
-from swfactory.domain.records import RunRecord
+from swfactory.domain.records import RunRecord, TaskSession
 
 REPEATED_LIMIT = 20
 PROMPT_CHARS = 200
@@ -198,7 +198,7 @@ def antigravity_evidence(task_runs: list[RunRecord], gaps: list[str]) -> dict[st
 
 
 def claude_evidence(home: Path, workspace: Path, gaps: list[str],
-                     registered: Sequence[Mapping[str, Any]], folders: list[Path]) -> dict[str, Any]:
+                     registered: Sequence[TaskSession], folders: list[Path]) -> dict[str, Any]:
     roots, subagent_files = claude_adapter.Claude().session_files(home, workspace, registered, gaps, folders=folders)
 
     tally = Tally(damaged=[])

@@ -30,7 +30,7 @@ from swfactory.adapters.agents.base import (
 from swfactory.adapters.telemetry import jsonl
 from swfactory.core import system
 from swfactory.core.clock import iso
-from swfactory.domain.records import RunRecord
+from swfactory.domain.records import RunRecord, TaskSession
 
 CLAUDE_FILE = ".claude.json"
 
@@ -84,7 +84,7 @@ def project_dir(home: Path, workspace: Path) -> Path:
     return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
 
 
-def roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+def session_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
     """Every folder Claude Code may keep transcripts in: the default one, each host-managed
     account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `hosts.accounts()` if already read."""
     listed = (hosts.accounts() if accounts is None else accounts).get("claude") or {}
@@ -250,10 +250,10 @@ class Claude(AgentProvider):
         return home / ".claude"
 
     def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
-        return any(root.is_dir() for root in roots(home, accounts))
+        return any(root.is_dir() for root in session_roots(home, accounts))
 
     def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
-        return roots(home, accounts)
+        return session_roots(home, accounts)
 
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
                  cwd: str | Path | None = None, mcp_file: str | Path | None = None) -> list[str]:
@@ -289,10 +289,10 @@ class Claude(AgentProvider):
     def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
         return mcp_config(mcp, cwd)[1] if isinstance(mcp, list) else []
 
-    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[TaskSession],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
-        folders = roots(home) if folders is None else folders
+        folders = session_roots(home) if folders is None else folders
         projects = project_dirs(folders, workspace)
         found_roots: dict[str, Path] = {}
         children: dict[str, Path] = {}
@@ -320,7 +320,7 @@ class Claude(AgentProvider):
 
     def subagents(self, home: Path, workspace: Path, *, roots: list[Path] | None = None) -> list[dict[str, Any]]:
         """Subagents Claude Code recorded for sessions run in `workspace`."""
-        projects = project_dirs(globals()["roots"](home) if roots is None else roots, workspace)
+        projects = project_dirs(session_roots(home) if roots is None else roots, workspace)
         found = []
         for meta_path in sorted(p for project in projects for session in system.listing(project)[0]
                                 for p in system.listing(session / "subagents")[1] if p.name.endswith(".meta.json")):
@@ -373,7 +373,7 @@ class Claude(AgentProvider):
     def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
                        *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
                        review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:
-        files = [p for folder in project_dirs(roots(home, accounts), workspace)
+        files = [p for folder in project_dirs(session_roots(home, accounts), workspace)
                  for p in system.listing(folder)[1] if p.name.endswith(".jsonl")]
         return tail_limit_sessions(self.name, recent_files(files, since)[:LIMIT_NEWEST],
                                    since, _limit_entry, review_of)

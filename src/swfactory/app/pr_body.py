@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.domain import design_model, language, review_policy
+from swfactory.domain import artifact_text, design_model, review_policy
 from swfactory.domain.records import ReviewReport
 from swfactory.store.state import State
 
@@ -83,7 +83,7 @@ def build(task: dict[str, Any], record: State, lang: str = "en",
           deferred: tuple[str, bool] | None = None, design_text: str | None = None) -> str:
     """PR description from the task in `[language] artifacts` (`lang`)."""
     def say(english: str, **fields: object) -> str:
-        return language.text(lang, english, **fields)
+        return artifact_text.text(lang, english, **fields)
 
     design_md = _read_design(task, design_text)
     what = str(record.get("summary") or "").strip() or _goal_first_paragraph(design_md)

@@ -132,7 +132,7 @@ def test_a_commit_that_cannot_be_found_repeats_everything(tmp_path):
 @pytest.mark.integration
 def test_incoming_files_are_what_the_base_brought_after_since(tmp_path):
     root, since = _moved_base(tmp_path, {"a/b.txt": "b\n", "c.txt": "c\n"})
-    assert gitmod.incoming_files(since, "main", root) == ["a/b.txt", "c.txt"]
+    assert gitmod.incoming_files(since, upstream_ref="main", cwd=root) == ["a/b.txt", "c.txt"]
     assert gitmod.incoming_files(git("rev-parse", "HEAD", cwd=root), "main", root) == []
 
 

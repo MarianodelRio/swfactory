@@ -528,7 +528,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         ),
         state(),
         "quota",
-        ("CHG-4.2", "Claude at 92 %", limit_text.clock("2026-12-27T14:05:00Z") or ""),
+        ("CHG-4.2", "Claude at 92 %", limit_text.format_reset_time("2026-12-27T14:05:00Z") or ""),
     ),
     (
         "held",

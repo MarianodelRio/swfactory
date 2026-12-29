@@ -359,7 +359,7 @@ def _simple_words(command: str, windows: bool) -> list[str]:
         return []
 
 
-def _saved_rules() -> list[Any]:
+def _saved_rules() -> list[str]:
     """`permissions.allow` of the person's `agy` settings; empty when it cannot be read."""
     file = Antigravity().permissions_file()
     try:

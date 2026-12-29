@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from swfactory.adapters import names
 from swfactory.app import (
@@ -27,6 +27,8 @@ from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time
 from swfactory.domain import design_model, design_parse, limit_text, review_policy, task_states
 from swfactory.domain.card import Card
+from swfactory.domain.design_model import ChangePhase
+from swfactory.domain.records import IdeaState, MergeFailed
 from swfactory.domain.why import TaskFacts
 from swfactory.domain.why import explain_task as domain_explain_task
 from swfactory.domain.why_base import RunFact, Why
@@ -88,7 +90,7 @@ def _task_runs(
     return _run_fact(lead, at=at), _run_fact(reviewer, at=at)
 
 
-def _merge_failed(record: State | None) -> Mapping[str, Any] | None:
+def _merge_failed(record: State | None) -> MergeFailed | None:
     """Why the last merge of the finished work the task has now failed, if it did."""
     failed = record.get("merge_failed") if record else None
     commits = (record.get("commits") if record else None) or []
@@ -168,7 +170,7 @@ def build_task_facts(
         provider = str(limit_data.get("provider") or "")
         limit_name = names.NAMES.get(provider, provider or "Agent")
         limit_resets_at = limit_data.get("resets_at")
-        limit_until = limit_text.clock(limit_resets_at)
+        limit_until = limit_text.format_reset_time(limit_resets_at)
         limit_seen_at = limit_data.get("seen_at")
         if accounts is not None and record is not None:
             limit_can_resume = limits.can_resume(record, accounts)
@@ -446,7 +448,7 @@ def explain_change(
     own = [r for r in rows if r.get("change") == change_id and "why" in r]
     facts = ChangeFacts(
         id=change_id,
-        phase=str(change.get("phase") or "in_design"),
+        phase=cast(ChangePhase, str(change.get("phase") or "in_design")),
         rejected_reason=str(rejection.get("reason")) if rejection and rejection.get("reason") else None,
         reapproval=bool(change.get("reapproval")),
         critique_running=bool(critique and critique.get("status") == "running"),
@@ -474,7 +476,7 @@ def explain_idea(
     )
     facts = IdeaFacts(
         id=idea_id,
-        state=str(idea.get("state") or "open"),
+        state=cast(IdeaState, str(idea.get("state") or "open")),
         designer=designer,
     )
     return domain_explain_idea(facts, now_at)

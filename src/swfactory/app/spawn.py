@@ -19,14 +19,14 @@ from typing import Any
 from swfactory.adapters import hosts, terminals
 from swfactory.adapters.agents import commands as agents
 from swfactory.core.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
-from swfactory.domain import language
+from swfactory.domain import artifact_text
 from swfactory.domain.records import RunRole, RunSubject, RunTerminal
 from swfactory.store import runs
 
 
 def person_language_note(cfg: Mapping[str, Any]) -> str:
     """One shared sentence telling every launched agent how to write to the person."""
-    name = language.display_name(str((cfg.get("language") or {}).get("person") or "en"))
+    name = artifact_text.display_name(str((cfg.get("language") or {}).get("person") or "en"))
     return (
         f"Write to the person in {name} and in plain functional words "
         "(explain what changes for the user or operator, without internal file, function, or test names)."

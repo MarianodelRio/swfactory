@@ -178,7 +178,7 @@ def test_accounts_parses_antigravity_without_accounts_block(working, fake_orca):
 
     record = {
         "state": "blocked",
-        "blocked_reason": task_states.REASON,
+        "blocked_reason": task_states.USAGE_LIMIT,
         "attempts": [{"id": 1, "agent": "antigravity"}],
         "limit": {"provider": "antigravity", "window": "session", "account": None,
                   "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},

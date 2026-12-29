@@ -269,13 +269,13 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
         last["limit"] = state.get("limit")
         inherited = {key: last.get(key) for key in task_launch.AGENT_CHOICES}
         state["attempts"].append(cast(Attempt, {**task_context.new_attempt(number), **inherited, "inherited": True,
-                                                "relaunched_after": task_states.REASON}))
+                                                "relaunched_after": task_states.USAGE_LIMIT}))
         return task_states.transition(state, "recover")
 
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
     limit = record.get("limit")
-    stopped = limit_text.clock(limit.get("seen_at") if limit else None) or "an unknown time"
+    stopped = limit_text.format_reset_time(limit.get("seen_at") if limit else None) or "an unknown time"
     run_id = previous["run"]
     assert run_id is not None
     agent_run = runs.read(ctx.store.root, run_id)

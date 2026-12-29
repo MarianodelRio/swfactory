@@ -4,8 +4,8 @@ statuses, headings of files other tools read and code stay as they are, and noth
 
 from __future__ import annotations
 
-# `[language] artifacts` / `person` values that mean Spanish: a code (`es`, `es-ES`, `es_MX`) or the name.
-SPANISH = ("es", "spanish", "español", "espanol", "castellano")
+from swfactory.core.languages import resolve
+
 # Language codes written out by name; any other value is used as written.
 LANGUAGE_NAMES = {"ca": "Catalan", "de": "German", "en": "English", "es": "Spanish", "fr": "French",
                   "it": "Italian", "ja": "Japanese", "ko": "Korean", "nl": "Dutch", "pl": "Polish",
@@ -48,15 +48,15 @@ ES = {
 
 
 def is_spanish(language: str) -> bool:
-    return language.strip().lower().replace("_", "-").split("-")[0] in SPANISH
+    return resolve(language) == "es"
 
 
 def display_name(language: str) -> str:
     """Human-readable name for a `[language]` setting; unknown codes or names are returned as written."""
     clean = language.strip()
-    primary = clean.replace("_", "-").split("-", 1)[0].lower()
-    if primary in SPANISH:
+    if is_spanish(clean):
         return "Spanish"
+    primary = clean.replace("_", "-").split("-", 1)[0].lower()
     return LANGUAGE_NAMES.get(primary, clean)
 
 

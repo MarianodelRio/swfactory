@@ -68,7 +68,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     task, record = task_catalog.started_task(task_id, ctx)
     task_states.require(record, ("in_progress", "blocked"), "redesign")
-    if record["state"] == "blocked" and record.get("blocked_reason") == task_states.REASON:
+    if record["state"] == "blocked" and record.get("blocked_reason") == task_states.USAGE_LIMIT:
         task_states.reject(record, "redesign", "it is blocked by a usage limit")
     change = str(task["change"])
     folder = designs.change_folder(ctx.changes_dir, change)
