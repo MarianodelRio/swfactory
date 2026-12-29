@@ -24,7 +24,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Commands
 
 - Setup: `uv sync`
-- Test: `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= <files>` (targeted), `uv run pytest -q -m unit` (fast local safety net); the full suite runs in CI
+- Test: `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= <files>` (targeted), `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= -m unit` (fast local safety net when shared code changes); the full suite runs in CI
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`

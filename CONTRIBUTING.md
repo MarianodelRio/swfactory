@@ -25,7 +25,7 @@ uv tool install .       # install the `swfactory` command from this checkout
 
 While working, follow the 3-tier test loop:
 - **Iterating (targeted):** run only what you touch (`SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= tests/test_board.py`), or OS-dependent tests (`uv run pytest -m platform`).
-- **Fast local safety net:** when touching shared code, run `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -m unit` (with `-o addopts=` if parallel workers are running).
+- **Fast local safety net:** when touching shared code, run `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= -m unit`.
 - **Full suite:** runs in CI on pull requests (Linux) and on pushes to `main` / releases (Linux, macOS, and Windows).
 
 Tests are marked `unit`, `integration`, or `platform`. A new test module that exercises processes, paths, locks,
