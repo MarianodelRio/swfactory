@@ -23,9 +23,10 @@ evidence, not a verdict. Name what stayed unknown.
 
 ## 1. Stack and commands
 
-From `stack`, `projects`, `commands`, `checks`: the packages of a monorepo, what each Make target,
+From `stack`, `projects`, `commands`, `checks`, `setup_hint`: the packages of a monorepo, what each Make target,
 script or recipe really runs, which of them are the test, lint, typecheck and build of each
-package, and from which folder each runs. Which need an install step first, and which the check
+package, and from which folder each runs. Which need an install step first (note `setup_hint`, if
+present, suggests the root lockfile's install command when `[workspace] setup` is unset), and which the check
 runner cannot run (it uses no shell: no `cd …`, `&&`, pipes or redirections). Compare `checks` with
 what `ci_jobs` run; prefer CI's invocation (runner, flags, folder) and say where they differ.
 

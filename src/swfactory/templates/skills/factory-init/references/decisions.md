@@ -60,8 +60,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 ## 4. Environment and worktree isolation
 
 - Evidence: services the tests need, Compose, `[workspace]` or `orca.yaml` hooks, fixed ports and
-  shared services (with `path:line` and key names, never `.env` values), what a fresh worktree lacks,
-  and `doctor`'s `machine` (`cores`, `available_memory_mb`). Note that swfactory exports
+  shared services (with `path:line` and key names, never `.env` values), what a fresh worktree lacks
+  (`doctor`'s `setup_hint`, if present, suggests the root lockfile's install command when
+  `[workspace] setup` is unset), and `doctor`'s `machine` (`cores`, `available_memory_mb`). Note that swfactory exports
   `SWFACTORY_WORKSPACE_NUMBER`, `SWFACTORY_WORKSPACE_ID` and `SWFACTORY_PORT_BASE` (first of 10
   ports, `+0`..`+9`) to setup/archive hooks, `[verify] ready`, checks, acceptance commands and agents
   in every task workspace (never in the main checkout).
@@ -77,7 +78,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
     external service, hardware). Use `[verify] exclusive` or `[verify] max_parallel` for test
     collisions (verify ignores `env lock`), and `[[environments]]` + `env lock` for an agent's
     manual use of a shared environment.
-  Also recommend `[verify] ready` when a service must be up, and once `init --trial` runs, propose
+  Also recommend `[verify] ready` when a service must be up, propose `doctor`'s `setup_hint` as
+  `[workspace] setup` when `[workspace] setup` is unset (never write it without the person's OK),
+  and once `init --trial` runs, propose
   `[verify] max_parallel` from `max(1, min(cores // busy_cores_of_heaviest_check,
   available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores` or `peak_memory_mb` is
   `null`); note that other load on the machine during the trial distorts those numbers.

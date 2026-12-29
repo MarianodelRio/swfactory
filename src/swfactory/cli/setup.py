@@ -37,6 +37,16 @@ def doctor_command(args: argparse.Namespace) -> Result:
     return init.doctor(paths.repo_root(), paths.main_checkout()), []
 
 
+def _doctor_markdown(data: dict[str, Any]) -> str:
+    from swfactory.core.output import compact, ok_envelope, render
+
+    shown = compact(DOCTOR.compact, data)
+    hint = shown.get("setup_hint")
+    body = {k: v for k, v in shown.items() if k != "setup_hint"}
+    text = render(ok_envelope(body, []), as_json=False)
+    return f"{text}\nsetup: suggest `{hint}`" if hint else text
+
+
 def report_command(args: argparse.Namespace) -> Result:
     from swfactory.app import report
 
@@ -80,7 +90,9 @@ DOCTOR = Command(
     name="doctor",
     help="analyze the repository without changing it",
     handler=doctor_command,
-    compact=Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
+    compact=Compact(("problems", "warnings", "factory", "checks", "setup_hint"), ("problems", "warnings")),
+    markdown=_doctor_markdown,
+    markdown_unless_full=True,
     examples=((),),
 )
 
