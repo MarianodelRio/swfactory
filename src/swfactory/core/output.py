@@ -18,11 +18,11 @@ EXIT_CONFLICT = 4
 EXIT_UNAVAILABLE = 5
 
 
-_ERROR_SINK: contextvars.ContextVar[Callable[[str], Any] | None] = contextvars.ContextVar("error_sink", default=None)
+_ERROR_SINK: contextvars.ContextVar[Callable[..., Any] | None] = contextvars.ContextVar("error_sink", default=None)
 
 
 @contextlib.contextmanager
-def capture_errors(sink: Callable[[str], Any]) -> Iterator[None]:
+def capture_errors(sink: Callable[..., Any]) -> Iterator[None]:
     """Route background read failures in this context to `sink`."""
     token = _ERROR_SINK.set(sink)
     try:
@@ -31,11 +31,11 @@ def capture_errors(sink: Callable[[str], Any]) -> Iterator[None]:
         _ERROR_SINK.reset(token)
 
 
-def report_error(message: str) -> None:
-    """Send a background failure message to the active `capture_errors` sink, if any."""
+def report_error(job: str, detail: str, **params: Any) -> None:
+    """Send a background failure of `job` to the active `capture_errors` sink, if any."""
     sink = _ERROR_SINK.get()
     if sink is not None:
-        sink(message)
+        sink(job, detail, **params)
 
 
 class FactoryError(Exception):

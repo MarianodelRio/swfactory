@@ -15,7 +15,7 @@ from swfactory.adapters import git, runner
 from swfactory.app import landing, task_catalog, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, report_error
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets, report_error
 from swfactory.domain.records import DeployEntry, DeployStatus
 from swfactory.store import config
 from swfactory.store.state import State, now
@@ -35,13 +35,21 @@ def pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, A
     try:
         return call(int(pull_request["number"]))
     except FactoryError as exc:
-        report_error(f"pr_call PR #{pull_request['number']}: {exc.message}")
+        report_error("pr_call", exc.message, n=pull_request["number"])
         return None
 
 
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
-    """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
-    return pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
+    """The CI of a published task's PR, read live; None without a PR. A `gh` that cannot answer reads
+    as `status` `unreadable` with its `error`."""
+    pull_request = record.get("pull_request")
+    if not pull_request:
+        return None
+    try:
+        return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
+    except FactoryError as exc:
+        report_error("ci", exc.message, n=pull_request["number"])
+        return {"status": "unreadable", "error": mask_secrets(exc.message), "failed": [], "pending": []}
 
 
 def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: Mapping[str, Any]) -> dict[str, Any]:

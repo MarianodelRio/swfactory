@@ -98,6 +98,7 @@ TABLE: dict[str, Row] = {
     "merging": Row("Merging"),
     "ci_failed": _HIDDEN,
     "ci_running": _CI,
+    "ci_unreadable": _CI,  # a passing network failure: it says why, nobody is called
     "scanning_blocked": _HIDDEN,
     "scanning_pending": _CI,
     "merge_failed": _HIDDEN,
@@ -164,7 +165,7 @@ def card(why: Why, mode: str, kind: Kind, *, merge_requested: bool = False,
         row, cause = Row("Merging"), say("The factory merges it when CI and reviews pass.")
     elif code == "ci_failed" and autopilot and engine_fixes_ci:
         row, cause = _WORKING, say("Autopilot fixes the CI.")
-    elif row.state == STOPPED or code in ("usage_limit", "designer_limit", "change_rejected"):
+    elif row.state == STOPPED or code in ("usage_limit", "designer_limit", "change_rejected", "ci_unreadable"):
         cause = {"text": why["text"], "msg": why["msg"]}
     state = say("Waits for {name}", name=_awaited(why)) if row.state == WAITS else _WORDS[row.state]
     return {

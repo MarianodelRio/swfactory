@@ -6,9 +6,11 @@ import contextlib
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from swfactory.core.languages import say
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
@@ -22,6 +24,27 @@ LOG_MAX_BYTES = 1024 * 1024
 _SEEN_LIMIT = 500
 _seen_lock = threading.Lock()
 _seen_failures: dict[tuple[str, str], None] = {}
+# What Activity says of each background job that failed (the job's first word); the masked detail follows.
+_FAILURES: dict[str, Callable[..., dict[str, Any]]] = {
+    "sync.fetch": lambda **p: say("Could not fetch from origin: {detail}", **p),
+    "task_merges.record_merges": lambda **p: say("Could not record the merged tasks: {detail}", **p),
+    "task_remote_checks.record_deploys": lambda **p: say("Could not check the deployments: {detail}", **p),
+    "planning.close_approved_designers": lambda **p: say(
+        "Could not close the designers of approved designs: {detail}", **p),
+    "board_merges.watch_merges": lambda **p: say("Could not watch for merges: {detail}", **p),
+    "refresh": lambda **p: say("Could not refresh the board: {detail}", **p),
+    "GET": lambda **p: say("The board could not load some details: {detail}", **p),
+    "POST": lambda **p: say("A board action failed: {detail}", **p),
+    "quick_records.read": lambda **p: say("Could not read the quick changes: {detail}", **p),
+    "sensitive": lambda **p: say("Could not check the sensitive files of {task}: {detail}", **p),
+    "limits.refresh": lambda **p: say("Could not check the agent's usage limit for {task}: {detail}", **p),
+    "pr_call": lambda **p: say("Could not read PR #{n} from GitHub: {detail}", **p),
+    "ci": lambda **p: say("Could not read the CI of PR #{n}: {detail}", **p),
+}
+
+
+def _other(**params: Any) -> dict[str, Any]:  # a job without a sentence of its own
+    return say("Something the board does in the background failed: {detail}", detail=params["detail"])
 
 
 def rotate_log(log: Path, max_bytes: int | None = None) -> None:
@@ -61,12 +84,12 @@ def log_action(log: Path, path: str, body: dict[str, Any], status: int, code: st
         file.write(mask_secrets(" ".join(words)) + "\n")
 
 
-def log_failure(state_dir: Path, message: str) -> bool:
-    """Mask, deduplicate, and log a background board warning/error to `board.log` and `pilot-log.jsonl`."""
-    masked = mask_secrets(" ".join(str(message).split()))
-    if not masked:
-        return False
-    key = (str(state_dir), masked)
+def log_failure(state_dir: Path, job: str, detail: str, **params: Any) -> bool:
+    """Log a background board warning/error once: masked, with the job's name in `board.log` and as
+    a plain sentence in `pilot-log.jsonl`."""
+    detail = store_pilot.clean_line(detail) or ""
+    line = mask_secrets(" ".join([job, *(str(v) for v in params.values())]) + f": {detail}")
+    key = (str(state_dir), line)
     with _seen_lock:
         if key in _seen_failures:
             return False
@@ -78,7 +101,9 @@ def log_failure(state_dir: Path, message: str) -> bool:
             log = state_dir / "board.log"
             rotate_log(log)
             with log.open("a", encoding="utf-8", newline="\n") as file:
-                file.write(f"{now()} error {masked}\n")
+                file.write(f"{now()} error {line}\n")
+    sentence: Callable[..., dict[str, Any]] = _FAILURES.get(job.split()[0], _other)
+    said = sentence(**params, detail=detail)
     with contextlib.suppress(OSError, FactoryError):
         mode = store_pilot.read(state_dir)["mode"]
         store_pilot.append_log(state_dir, {
@@ -88,7 +113,8 @@ def log_failure(state_dir: Path, message: str) -> bool:
             "task": None,
             "outcome": "engine",
             "code": None,
-            "text": masked,
-            "error": masked,
+            "text": said["text"],
+            "msg": said["msg"],
+            "error": detail,
         })
     return True

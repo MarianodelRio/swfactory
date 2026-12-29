@@ -140,11 +140,11 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
         try:
             warnings = fn()
         except Exception as exc:  # noqa: BLE001 - a failing background job must not stop the board
-            board_audit.log_failure(state_dir, f"{name}: {type(exc).__name__}: {exc}")
+            board_audit.log_failure(state_dir, name, f"{type(exc).__name__}: {exc}")
             return
         if warnings:
             for warning in warnings:
-                board_audit.log_failure(state_dir, f"{name}: {warning}")
+                board_audit.log_failure(state_dir, name, warning)
 
     def compute(jobs: bool) -> dict[str, Any]:
         ctx = Context(main_checkout, TaskStore(state_dir, {"via": "board_sync"}))  # fresh: Orca may have recovered
@@ -172,7 +172,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                                      orca_at=usage["as_of"], catalog=catalog,
                                      active_action=pilot_engine.active_action())
 
-    snapshot_cache = board_cache.Snapshot(compute, on_error=lambda msg: board_audit.log_failure(state_dir, msg))
+    refresh_failed = functools.partial(board_audit.log_failure, state_dir, "refresh")
+    snapshot_cache = board_cache.Snapshot(compute, on_error=refresh_failed)
     pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)
 
     class Handler(BaseHTTPRequestHandler):
@@ -248,7 +249,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
 
         def _send_unexpected(self, route: str, exc: Exception, *, with_code: bool = False) -> None:
             msg = mask_secrets(f"{type(exc).__name__}: {exc}")
-            board_audit.log_failure(state_dir, f"GET {route}: {msg}")
+            board_audit.log_failure(state_dir, f"GET {route}", msg)
             payload: dict[str, Any] = {"code": "unexpected_error", "error": msg} if with_code else {"error": msg}
             self._send(500, "application/json", json.dumps(payload).encode("utf-8"))
 
@@ -312,7 +313,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
             except FactoryError as exc:
                 status, envelope, failure = _http_status(exc), error_envelope(exc), exc
             except Exception as exc:  # noqa: BLE001 - still answer with the contract
-                board_audit.log_failure(state_dir, f"POST {self.path}: {type(exc).__name__}: {exc}")
+                board_audit.log_failure(state_dir, f"POST {self.path}", f"{type(exc).__name__}: {exc}")
                 failure = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
                 status, envelope = 500, error_envelope(failure)
             if starting:
