@@ -498,3 +498,30 @@ def test_run_control_loads_without_launcher():
     )
     completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
+
+
+def test_setup_runs_with_the_configured_values_not_the_masked_record(tmp_path, monkeypatch):
+    """#569: the run record is masked, so a password in the hook's command or environment reached it as `[redacted]`."""
+    from swfactory.supervisor import launcher
+
+    main = tmp_path / "main"
+    state = main / ".factory" / "state"
+    state.mkdir(parents=True)
+    (main / ".factory" / "config.toml").write_text('[workspace]\nsetup = "PGPASSWORD=devpw createdb app"\n')
+    url = "postgres://app:devpw@localhost:20000/app"
+    seen = {}
+
+    def hook_env(main_, path, branch, cfg, task_id):
+        seen["call"] = (main_, branch, task_id)
+        return {"DATABASE_URL": url, "SWFACTORY_BRANCH": branch}
+
+    monkeypatch.setattr(launcher.workspaces, "hook_env", hook_env)
+    hook = {"command": "PGPASSWORD=[redacted] createdb app", "env": {"DATABASE_URL": "postgres://app:[redacted]@x",
+            "SWFACTORY_BRANCH": "b1"}, "exit_code": None, "at": None}
+    run = make_run(state, tmp_path, setup=hook)
+    command, env = launcher.Supervisor(state, run, 0).fresh_setup(hook)
+    assert (command, env["DATABASE_URL"]) == ("PGPASSWORD=devpw createdb app", url)
+    assert seen["call"] == (main, "b1", "CHG-0012-01")
+    # outside a repository's `.factory/state`, the record is all there is
+    other = make_run(tmp_path / "state", tmp_path, setup=hook)
+    assert launcher.Supervisor(tmp_path / "state", other, 0).fresh_setup(hook) == (hook["command"], hook["env"])
