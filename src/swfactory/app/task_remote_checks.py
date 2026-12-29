@@ -40,14 +40,16 @@ def pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, A
 
 
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
-    """The CI of a published task's PR, read live; None without a PR. A `gh` that cannot answer reads
-    as `status` `unreadable` with its `error`."""
+    """The CI of a published task's PR, read live; None without a PR or without `gh`. A `gh` that cannot
+    answer reads as `status` `unreadable` with its `error`."""
     pull_request = record.get("pull_request")
     if not pull_request:
         return None
     try:
         return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
     except FactoryError as exc:
+        if exc.code == "gh_unavailable":  # no `gh` at all: the factory works without CI
+            return None
         report_error("ci", exc.message, n=pull_request["number"])
         return {"status": "unreadable", "error": mask_secrets(exc.message), "failed": [], "pending": []}
 
