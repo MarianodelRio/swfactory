@@ -148,7 +148,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     try:
         git.gh_version(ctx.main_checkout)
         lang = task_context.task_config(ctx)["language"]["artifacts"]
-        judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+        judge = task_context.freshness_judge(record, task_context.task_config(ctx), ctx)
         left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
         ci_deferred = ((task_evidence.named_deferred(left_checks, left_acceptance),
                         task_evidence.deferred_quick_passed(record))
@@ -209,7 +209,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             warnings.append(blocker)
         elif merge:
             left_checks, left_acceptance = task_evidence.deferred_to_ci(
-                record, task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx))
+                record, task_context.freshness_judge(record, task_context.task_config(ctx), ctx))
             deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
                         if left_checks or left_acceptance else "")
             landed = landing.land(
@@ -327,7 +327,7 @@ def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str
         runs = review_status.review_runs_of(current)
         last_run = runs[-1] if runs else None
         if status == "stale" and last_run is not None:
-            judge = task_context.freshness_judge(task, current, cfg, ctx)
+            judge = task_context.freshness_judge(current, cfg, ctx)
             decision = judge(last_run["commit"]) if judge else None
             if decision is not None and decision.review == "repeat_incoming":
                 run_id: str | None = None
@@ -359,7 +359,7 @@ def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str
             return None
         if status in task_states.UNFINISHED_RUNS:
             incoming = list(delta.get("incoming") or [])
-            judge = task_context.freshness_judge(task, current, cfg, ctx)
+            judge = task_context.freshness_judge(current, cfg, ctx)
             from_commit = delta.get("from_commit")
             decision = judge(from_commit) if judge and from_commit else None
             out["review_of_incoming"] = {
@@ -427,7 +427,7 @@ def _hand_merged(task_id: str, task: dict[str, Any], finished_at: str, branch: s
     assert checks is not None
     if all(git.is_ancestor(c, checks["commit"], ctx.main_checkout) for c in merges):
         return False
-    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+    judge = task_context.freshness_judge(record, task_context.task_config(ctx), ctx)
     return judge is None or task_evidence.stale_checks_reason(record, judge) is not None
 
 

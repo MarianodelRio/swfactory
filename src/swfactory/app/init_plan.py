@@ -276,7 +276,7 @@ def rule_items(report: dict[str, Any]) -> list[dict[str, Any]]:
             for agent, found in report["permissions"].items() if found["missing"]]
 
 
-def orca_actions(root: Path, main_checkout: Path, report: dict[str, Any], plan: Plan) -> list[dict[str, Any]]:
+def orca_actions(main_checkout: Path, report: dict[str, Any], plan: Plan) -> list[dict[str, Any]]:
     """Orca's actions, only when Orca is installed and agents open in it (`[terminal] open` is auto or orca)."""
     info = report["orca"]
     if not info.get("installed", True) or report["terminal"]["setting"] not in ("auto", "orca"):

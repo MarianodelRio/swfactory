@@ -260,7 +260,7 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
     if len(set(constraint_ids)) != len(constraint_ids):
         errors.append("constraint ids must be unique")
 
-    tasks = _task_block(text, errors)
+    tasks = task_block(text, errors)
     if tasks is not None:
         _validate_tasks(tasks, change_id, known_tasks, criteria, errors, checks or {})
 
@@ -271,7 +271,7 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
     return {"acceptance_criteria": criteria, "tasks": tasks}
 
 
-def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
+def task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
     import yaml
 
     body = design_model.section(text, "Tasks")
@@ -749,7 +749,7 @@ def _names_change(message: str, change_id: str) -> bool:
 
 def _removed_tasks(text: str, folder: Path) -> list[str]:
     """Problems for approved task ids missing from the design: nothing is deleted."""
-    block = _task_block(design_model.normalize(text), []) or []
+    block = task_block(design_model.normalize(text), []) or []
     ids = {str(t.get("id")) for t in block}
     missing = [i for i in design_model.approved_task_ids(folder) if i not in ids]
     return [f"{i} was approved before and cannot be removed" for i in missing]

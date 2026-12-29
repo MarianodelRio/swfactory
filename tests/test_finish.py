@@ -85,6 +85,7 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
     if policy_changed:
         config_path = repo.root / ".factory/config.toml"
         config_path.write_text(config_path.read_text() + f'\n[memory]\n{key} = ["harness/docs/*.md"]\n')
+        ctx = task_context.Context(repo.root, store)
         assert review_status.gates(
             task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
         with pytest.raises(FactoryError) as error:

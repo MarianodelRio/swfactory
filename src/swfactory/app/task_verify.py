@@ -271,7 +271,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         deferrable = set()
     base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(record, cfg, ctx)
 
     seen: dict[tuple[Any, Any, bool], bool] = {}
 

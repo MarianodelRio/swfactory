@@ -56,7 +56,7 @@ def covers_behavior(entry: Mapping[str, Any], code_commit: str, cwd: Path,
 def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
                              ctx: Context) -> list[str]:
     """The task's `manual` ACs whose evidence is missing or stale."""
-    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+    judge = task_context.freshness_judge(record, task_context.task_config(ctx), ctx)
     outdated = []
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac)
@@ -94,7 +94,7 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
     elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
         problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    elif ((judge := task_context.freshness_judge(task, record, cfg, ctx))
+    elif ((judge := task_context.freshness_judge(record, cfg, ctx))
           and (stale_why := stale_checks_reason(record, judge))):
         problems.append("the project checks passed before code came in from the base "
                         f"({stale_why}): run swfactory task verify again")
@@ -174,7 +174,7 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
     """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
     AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
     Showing a task never fails for this."""
-    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
+    judge = task_context.freshness_judge(record, cfg, ctx) if record else None
     if judge is None or record is None:
         return None
     cwd = task_context.workspace_path(record)
@@ -197,6 +197,6 @@ def review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
                     ctx: Context) -> freshness.Decision | None:
     """What came in from the base after the last review, when that makes the review stale."""
     runs = review_status.review_runs_of(record)
-    judge = task_context.freshness_judge(task, record, cfg, ctx) if runs else None
+    judge = task_context.freshness_judge(record, cfg, ctx) if runs else None
     decision = judge(str(runs[-1]["commit"])) if judge else None
     return decision if decision and decision.review != "keep" else None
