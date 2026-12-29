@@ -19,9 +19,9 @@ from swfactory.board.actions.spec import (
 def _approve(p: Params, ctx: Context) -> Result:
     change = p["change"]
     confirm = p["confirm"]
-    planning.refuse_if_revising(ctx.store.root, change, allow_own_run=False)  # its designer is still editing it
     data, warnings = design.approve(
         change, ctx.changes_dir, f"approve {change} (board)", "board", ctx.main_checkout, ctx.store, confirm,
+        p["digest"],
     )
     return data, warnings + planning.finish_approval(ctx.store.root, change)
 
@@ -32,7 +32,7 @@ def _set_group(p: Params, ctx: Context) -> Result:
 
 APPROVE_DESIGN = Action(
     route="/api/changes/approve",
-    fields=(change_id("change"), flag("confirm")),
+    fields=(change_id("change"), flag("confirm"), optional("digest")),
     handler=_approve,
     examples=({"change": CHANGE_ID}, {"change": CHANGE_ID, "confirm": True}),
 )
