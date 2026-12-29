@@ -13,7 +13,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task> --confirm` |
 | A check is `not_run`: "checks run without a shell" | It starts with `cd` or uses a shell operator (`&&`, `;`, …), and checks run without a shell | Move it to a Makefile target or a script, or set its folder with [`cwd`](configuration.md#checks) |
 | `verify_running` | That task's `verify` (or a `task update` of it) is already running (the message gives its pid and start time) | Wait for it to finish; if it is stuck, stop that process |
-| `git_timeout`, `gh_timeout`, `publish_running`, `no_remote` | A fetch, push or `gh pr` command did not answer in two minutes (git and `gh` never wait for a password); another `publish` of that task is running; the repository has no `origin` | Check the network and `gh auth status`, then retry; wait for the other publish; `git remote add origin <url>` |
+| `git_timeout`, `gh_timeout`, `publish_running`, `no_remote` | A fetch, push or `gh pr` command did not answer in two minutes (git and `gh` never wait for a password); another `publish` of that task (or, for `publish_running`, a `rework` of it) is running; the repository has no `origin` | Check the network and `gh auth status`, then retry; wait for it to end; `git remote add origin <url>` |
 | `verify_busy` | With [`[verify] exclusive` or `max_parallel`](configuration.md#verify), no slot was free for this task's `verify` after 60 minutes | Verify again when it has finished; if it is stuck, stop it |
 | `environment_not_ready` | The [`[verify] ready`](configuration.md#verify) command failed: no check ran and nothing was recorded | Start the environment (shared services from the main checkout), then verify again; the evidence file shows why it failed |
 | A published task stays `to_merge` and `publish` warns that CI failed or is still running | swfactory never merges on red or pending CI | Failed: the agent fixes the task (`rework`) and publishes again. Still running: wait with `swfactory task publish <task> --wait-ci <minutes>`; a requested merge happens by itself once it passes |
@@ -55,7 +55,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 |---|---|
 | 0 | Done (`doctor` also answers 0 with `ok: true` when it finds problems: read its `problems`) |
 | 1 | The command failed (an error with its `code`, `message` and `next`) |
-| 2 | Usage error: a wrong flag or value; `next` points to the command's `--help` |
+| 2 | Usage error: a wrong flag or value, or an unknown command (`unknown_command`); `next` suggests the right command or points to `--help` |
 | 3 | A precondition is not met (not a Git repository, the wrong branch, a gate not passed) |
 | 4 | A conflict: another process holds a lock, or the state moved |
 | 5 | Something outside swfactory is unavailable or failed (`git`, `gh`, Orca, a busy board port) |

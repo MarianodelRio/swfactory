@@ -590,7 +590,7 @@ def test_board_payload_has_pilot(
             payload = json.loads(reply.read())
         assert "pilot" in payload
         assert payload["pilot"]["mode"] == "autopilot"
-        assert payload["pilot"]["paused"] is False
+        assert payload["pilot"]["paused"] is True
         assert payload["pilot"]["max_running"] == 2
         assert payload["pilot"]["engine"]["alive"] is True
         assert set(payload["pilot"]) >= {"mode", "paused", "max_running", "running", "next", "engine", "recent"}
@@ -778,6 +778,7 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
     pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _red_ci_task(pilot_repo, fake_gh)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "lead": "antigravity", "reviewer": "antigravity"})
 
     launched: list[dict[str, Any]] = []
 
@@ -792,6 +793,7 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
         engine.tick()
     assert len(launched) == 1
     assert launched[0]["agent"] == "codex"
+    assert launched[0]["reviewer"] is None  # the launch keeps the previous attempt's, over this computer's
     assert launched[0]["actor"] == {"via": "pilot"}
     rec = ctx.store.read_task(TASK)
     assert rec["state"] == "in_progress"
@@ -971,3 +973,17 @@ def test_permanent_ci_fix_refusal_is_held_at_once(
     snapshot.close()
     state = store_pilot.read(ctx.store.root)
     assert state["held"][TASK]["code"] == "ci_failed" and state["tries"] == {}
+
+
+def test_engine_launches_with_the_agents_chosen_on_this_computer(
+    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _ctx(pilot_repo)
+    planning.set_todo(TASK, False, ctx)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot", "lead": "codex", "reviewer": "antigravity"})
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick()
+    snapshot.close()
+    attempt = ctx.store.read_task(TASK)["attempts"][-1]
+    assert (attempt["agent"], attempt["reviewer"], attempt["reviewer_source"]) == ("codex", "antigravity", "machine")

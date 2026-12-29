@@ -129,7 +129,11 @@ def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed
     try:
         record = ctx.store.update_task(task_id, apply, event)
     except _ChangedMeanwhile:
-        return []  # whoever recorded it also tidied up
+        current = ctx.store.read_task(task_id)
+        if not merged or current is None or current["state"] == "done":
+            return []  # whoever recorded it also tidied up
+        return [f"the work of {task_id} was merged, but the task is {current['state']} now, so the merge is not "
+                f"recorded; check it with swfactory task show {task_id}"]
     workspace = record.get("workspace")
     task = task_catalog.catalog(ctx, sync=False).get(task_id)
     warnings = []

@@ -11,7 +11,7 @@ From your main session (the repository's main checkout):
 
 "with" names the provider of the **lead agent** and "review" the provider that **reviews**
 (`claude`, `codex` or `antigravity`; "gemini" and "agy" mean `antigravity`); the Spanish "con" and "revisa" work too. What you leave out comes from
-`[agents]` in `.factory/config.toml` (the reviewer is the lead's provider when unset); if no lead is
+the board's [⚙ Config](board.md#config-and-usage) for this computer, then `[agents]` in `.factory/config.toml` (the reviewer is the lead's provider when unset); if no lead is
 set there either, it asks once and suggests your last choice.
 
 Models and efforts are not chosen at launch: they are the repository's, in
@@ -203,10 +203,10 @@ pending notes (a pause stops it) and moves the task to `in_review`. It does not 
 checks are proven for the current code and the manual evidence is current.
 
 There is **one review**, of conformance and quality together. swfactory launches the reviewer agent you
-chose (the previous attempt's, else `[agents] reviewer`, else the lead's provider when none is
+chose (the previous attempt's, else the one chosen in ⚙ Config, else `[agents] reviewer`, else the lead's provider when none is
 configured), with the `reviewer` model of that provider, in the task's workspace; `task launch` warns
 when the reviewer differs from `[agents] reviewer`, and `task show` reports `review_agent` with
-where the choice came from (`chosen`, `previous`, `config` or `lead`) and why. It judges:
+where the choice came from (`chosen`, `previous`, `machine`, `config` or `lead`) and why. It judges:
 
 - **conformance**: every criterion and constraint is implemented and proven by its evidence, nothing
   is out of scope, and the design and decision records are respected;
@@ -316,6 +316,8 @@ It also stops, saying why, if the worktree is missing, on another branch or has 
 with no checks is merged right away only at the commit the task was finished on; otherwise the project
 checks run in the worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR
 stays open for you.
+While a task is being published, merged or reworked, another `task rework` of it is refused (`publish_running`): wait for it to end.
+A task that changed meanwhile anyway is not merged (`reason: task_changed`).
 A base you merged yourself after `task finish` (by hand or with `task update`) is different: unless the last passed verify still covers it (that merge included, or nothing to repeat by the freshness rule above, `after_update` too), the merge runs `task verify` on that commit first and merges only if it passes (`reason: verify_failed` if not; `verify_needed` if the worktree is not clean at that commit). Only the base merges swfactory makes itself are left to the CI.
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link, or `pending` until CodeQL has analysed the head commit). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, swfactory does not merge a PR that adds alerts (or is still `pending`) and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
 When GitHub Actions CI fails on a task's PR, `swfactory task rework <task> --ci` starts one automatic fix attempt with the failing job log tails (`[git] ci_fix = "once"` by default; `"off"` disables it); a second failure waits for you.

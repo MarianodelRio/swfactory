@@ -6304,7 +6304,7 @@
     },
     {
       "name": "agent",
-      "help": "(internal) run and control the agents swfactory supervises",
+      "help": null,
       "description": null,
       "defaults": {},
       "actions": [
@@ -6878,7 +6878,7 @@
     },
     {
       "name": "agent-event",
-      "help": "(internal) record an agent hook event; reads JSON on stdin",
+      "help": null,
       "description": null,
       "defaults": {
         "command": "agent-event"

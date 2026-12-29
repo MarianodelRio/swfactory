@@ -9,6 +9,7 @@ Raises FactoryError with these codes:
 - not_claimed (EXIT_PRECONDITION): `recover --confirm` when the task has no claim to reassign.
 - feedback_missing (EXIT_USAGE): `task rework` without feedback.
 - already_merged (EXIT_PRECONDITION): `task rework` of a task whose work was already merged.
+- publish_running (EXIT_PRECONDITION): `task rework` while the task is being published or merged.
 - usage_error (EXIT_USAGE): `task rework` feedback exceeds MAX_FEEDBACK.
 """
 
@@ -34,7 +35,7 @@ from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import task_states
 from swfactory.domain.records import Attempt, CiFixRecord, ReworkEntry, Workspace
-from swfactory.store import config, runs
+from swfactory.store import config, locks, runs
 from swfactory.store.state import State, now
 
 RECOVERABLE = (*task_states.WORKING, "interrupted", "blocked")
@@ -111,6 +112,15 @@ def rework(task_id: str, feedback: str, ctx: Context, *, ci: bool = False) -> tu
             raise FactoryError("usage_error",
                                f"the feedback has {len(feedback)} characters; the limit is {MAX_FEEDBACK}",
                                EXIT_USAGE)
+    with locks.publishing(ctx.store.root, task_id) as free:
+        if not free:
+            raise FactoryError("publish_running", f"{task_id} is being published, merged or reworked",
+                               EXIT_PRECONDITION,
+                               next=f"wait for it to finish, then check it with swfactory task show {task_id}")
+        return _rework(task_id, feedback, ctx, ci)
+
+
+def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
     warnings = task_merges.record_merges(ctx)
     record = ctx.store.read_task(task_id) or record

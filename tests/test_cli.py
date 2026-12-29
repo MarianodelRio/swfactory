@@ -150,6 +150,80 @@ def test_design_register_refuses_slug_with_a_change(capsys):
     assert "--slug only goes with reserving" in err
 
 
+@pytest.mark.parametrize("argv, expected_next", [
+    (["idea", "show"], "swfactory idea list"),
+    (["task", "notes"], "swfactory task show <id>"),
+    (["task", "review", "--show"], "swfactory task show <id>"),
+    (["task", "review", "CHG-1.1", "--show"], "swfactory task show <id>"),
+    (["task", "evidence"], "swfactory task show <id>"),
+    (["task", "status"], "swfactory task show <id>"),
+    (["board", "show"], "swfactory status"),
+    (["board", "list"], "swfactory task list"),
+    (["board", "idea", "show"], "swfactory idea list"),
+    (["change", "show"], "swfactory design show"),
+    (["change", "approve", "CHG-1"], "swfactory design approve"),
+    (["design", "list"], "swfactory status"),
+])
+def test_unknown_command_redirects(capsys, argv, expected_next):
+    code, out, _ = run(capsys, [*argv, "--json"])
+    envelope = json.loads(out)
+    assert code == 2
+    assert set(envelope) == {"ok", "error", "warnings"}
+    assert envelope["ok"] is False
+    assert envelope["warnings"] == []
+    assert envelope["error"]["code"] == "unknown_command"
+    assert envelope["error"]["next"] == expected_next
+
+
+def test_unknown_verb_close_match_lists_real_verbs(capsys):
+    code, out, _ = run(capsys, ["task", "shw", "--json"])
+    error = json.loads(out)["error"]
+    assert code == 2
+    assert error["code"] == "unknown_command"
+    assert error["next"] == "swfactory task show"
+    assert "list" in error["message"] and "show" in error["message"]
+
+
+def test_close_match_keeps_the_rest_of_the_command(capsys):
+    _, out, _ = run(capsys, ["taks", "list", "--json"])
+    assert json.loads(out)["error"]["next"] == "swfactory task list"
+    _, out, _ = run(capsys, ["task", "shwo", "T-1", "--json"])
+    assert json.loads(out)["error"]["next"] == "swfactory task show T-1"
+
+
+def test_unknown_group_close_match_hides_internal_commands(capsys):
+    code, out, _ = run(capsys, ["staus", "--json"])
+    error = json.loads(out)["error"]
+    assert code == 2
+    assert error["code"] == "unknown_command"
+    assert error["next"] == "swfactory status"
+    assert "status" in error["message"]
+    assert "agent-event" not in error["message"]
+    assert "'agent'" not in error["message"]
+
+
+@pytest.mark.parametrize("argv, expected_next", [
+    (["task", "xyzzy"], "swfactory task --help"),
+    (["xyzzy"], "swfactory --help"),
+])
+def test_unknown_command_without_close_match_falls_back_to_help(capsys, argv, expected_next):
+    code, out, _ = run(capsys, [*argv, "--json"])
+    error = json.loads(out)["error"]
+    assert code == 2
+    assert error["code"] == "unknown_command"
+    assert error["next"] == expected_next
+
+
+def test_internal_agent_groups_hidden_from_help_but_callable():
+    help_text = dispatch.build_parser().format_help()
+    assert "agent-event" not in help_text
+    assert "  agent " not in help_text
+    args = dispatch.build_parser().parse_args(["agent-event", "Stop"])
+    assert args.command == "agent-event" and args.event == "Stop"
+    args_agent = dispatch.build_parser().parse_args(["agent", "status", "r1"])
+    assert args_agent.command == "agent status" and args_agent.run_id == "r1"
+
+
 def test_compact_status_keeps_each_card_and_the_open_agents():
     from swfactory.cli.repo import _status
 
