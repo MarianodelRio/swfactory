@@ -22,10 +22,12 @@ from swfactory.store import json_file
 
 SCHEMA_VERSION = 1
 BLOCK_SIZE = 10
+MAX_PORT = 65535
+MAX_PORT_BASE = MAX_PORT - BLOCK_SIZE + 1
 DEFAULT_PORT_BASE = 20000
 DEFAULT_PORT_BLOCKS = 1000
 ENV_VARS = ("SWFACTORY_WORKSPACE_NUMBER", "SWFACTORY_WORKSPACE_ID", "SWFACTORY_PORT_BASE")
-_PLACEHOLDER = re.compile(r"(?<!\$)\{[^{}]*\}")
+PLACEHOLDER = re.compile(r"(?<!\$)\{[^{}]*\}")
 _IPV6_UNAVAILABLE = frozenset(
     err for err in (
         getattr(errno, "EAFNOSUPPORT", None),
@@ -93,7 +95,7 @@ def _candidate_port_base(number: int, repo_offset: int, configured_port_base: in
 
 def _block_free(port_base: int) -> bool:
     """True when all 10 ports in `[port_base, port_base + 10)` can be bound on loopback."""
-    if port_base < 1 or port_base + BLOCK_SIZE - 1 > 65535:
+    if port_base < 1 or port_base > MAX_PORT_BASE:
         return False
     for port in range(port_base, port_base + BLOCK_SIZE):
         try:
@@ -144,6 +146,33 @@ def _prune(data: dict[str, Any], used_ids: set[str]) -> bool:
     return changed
 
 
+def _allocate_slot(
+    taken_numbers: set[int],
+    repo_offset: int,
+    port_base: int | None,
+    block_free: Callable[[int], bool],
+    name: str,
+    warnings: list[str] | None,
+) -> tuple[int, int]:
+    first_free_number: int | None = None
+    first_free_port: int | None = None
+    candidate = 1
+    checked = 0
+    while checked < DEFAULT_PORT_BLOCKS:
+        if candidate not in taken_numbers:
+            cand_port = _candidate_port_base(candidate, repo_offset, port_base)
+            if first_free_number is None:
+                first_free_number, first_free_port = candidate, cand_port
+            if block_free(cand_port):
+                return candidate, cand_port
+            checked += 1
+        candidate += 1
+    assert first_free_number is not None and first_free_port is not None
+    if warnings is not None:
+        warnings.append(f"no free 10-port block found for workspace {name}; assigned port base {first_free_port}")
+    return first_free_number, first_free_port
+
+
 def ensure(
     root: Path,
     main: Path,
@@ -176,28 +205,9 @@ def ensure(
         digest = repo_hash(main)
         repo_hex = digest[:6]
         repo_offset = int(digest[:8], 16) % DEFAULT_PORT_BLOCKS
-
-        chosen_number: int | None = None
-        chosen_port: int | None = None
-        first_free_number: int | None = None
-        first_free_port: int | None = None
-        candidate = 1
-        checked = 0
-        while checked < DEFAULT_PORT_BLOCKS:
-            if candidate not in taken_numbers:
-                cand_port = _candidate_port_base(candidate, repo_offset, port_base)
-                if first_free_number is None:
-                    first_free_number, first_free_port = candidate, cand_port
-                if block_free(cand_port):
-                    chosen_number, chosen_port = candidate, cand_port
-                    break
-                checked += 1
-            candidate += 1
-        if chosen_number is None or chosen_port is None:
-            assert first_free_number is not None and first_free_port is not None
-            chosen_number, chosen_port = first_free_number, first_free_port
-            if warnings is not None:
-                warnings.append(f"no free 10-port block found for workspace {name}; assigned port base {chosen_port}")
+        chosen_number, chosen_port = _allocate_slot(
+            taken_numbers, repo_offset, port_base, block_free, name, warnings
+        )
 
         ws_id = _make_id(repo_hex, task_id or name, used_ids)
         used_ids.add(ws_id)
@@ -217,15 +227,15 @@ def lookup(root: Path, path: Path) -> WorkspaceEntry | None:
     """Read-only lookup for `path` in `.factory/state/workspaces.json`; None if absent or main checkout."""
     if root.name == "state" and root.parent.name == ".factory" and _same_folder(path, root.parent.parent):
         return None
-    if not _file(root).exists():
+    if not _is_checkout(path) or not _file(root).exists():
         return None
     data = _read(root)
     entry = data["workspaces"].get(path.name)
-    if isinstance(entry, dict) and _is_checkout(path):
+    if isinstance(entry, dict):
         return cast(WorkspaceEntry, entry)
     for item in data["workspaces"].values():
         if isinstance(item, dict) and item.get("path") and _same_folder(Path(str(item["path"])), path):
-            return cast(WorkspaceEntry, item) if _is_checkout(path) else None
+            return cast(WorkspaceEntry, item)
     return None
 
 
@@ -264,5 +274,5 @@ def env(entry: Mapping[str, Any], workspace_env: Mapping[str, str] | None = None
             **{f"{{port+{i}}}": str(port_base + i) for i in range(1, BLOCK_SIZE)},
         }
         for key, value in workspace_env.items():
-            result[key] = _PLACEHOLDER.sub(lambda match: replacements.get(match.group(0), match.group(0)), value)
+            result[key] = PLACEHOLDER.sub(lambda match: replacements.get(match.group(0), match.group(0)), value)
     return result

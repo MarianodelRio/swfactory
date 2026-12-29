@@ -7,11 +7,10 @@ string goes through `mask_secrets`.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import mask_secrets
 
 SCHEMA_VERSION = 1
@@ -22,7 +21,7 @@ def _path(state_dir: Path) -> Path:
 
 
 def write(state_dir: Path, digest: str, setup: str, ready: str | None, checks: dict[str, str]) -> None:
-    record = {"schema_version": SCHEMA_VERSION, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    record = {"schema_version": SCHEMA_VERSION, "at": clock.now(),
               "digest": digest, "setup": setup, "ready": ready,
               "checks": [{"name": name, "status": status} for name, status in checks.items()]}
     system.write_atomic(_path(state_dir), mask_secrets(json.dumps(record, indent=2, ensure_ascii=False)) + "\n")

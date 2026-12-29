@@ -860,8 +860,9 @@ def test_warm_collect_checks_each_wrapper_pid_once(twenty, home, monkeypatch):  
         collect(repo, home)  # warm caches
 
         calls: list[int] = []
-        real_process_start = system.process_start
-        monkeypatch.setattr(system, "process_start", lambda pid: calls.append(pid) or real_process_start(pid))
+        for probe in ("_linux_process_start", "_windows_process_start", "_ps_process_start"):
+            real = getattr(system, probe)
+            monkeypatch.setattr(system, probe, lambda pid, real=real: calls.append(pid) or real(pid))
 
         collect(repo, home)
         assert len(calls) == 2

@@ -46,9 +46,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.store import state
 
 DEFAULT_TTL_SECONDS = 900
 VERIFY_WAIT_SECONDS = 3600.0  # how long a verify waits for a slot
@@ -70,7 +69,7 @@ def acquire(root: Path, environment: str, task_id: str, ttl_seconds: int = DEFAU
         current = _read(path)
         if current is not None and current.get("holder_task_id") != task_id and not _stale(current):
             return False
-        stamp = state.now()
+        stamp = clock.now()
         renewing = current is not None and current.get("holder_task_id") == task_id and not _stale(current)
         acquired_at = current["acquired_at"] if renewing and current and "acquired_at" in current else stamp
         _write(path, {"holder_task_id": task_id, "acquired_at": acquired_at, "heartbeat_at": stamp,
@@ -98,7 +97,7 @@ def heartbeat(root: Path, environment: str, task_id: str) -> bool:
         current = _read(path)
         if current is None or current.get("holder_task_id") != task_id:
             return False
-        _write(path, {**current, "heartbeat_at": state.now()})
+        _write(path, {**current, "heartbeat_at": clock.now()})
         return True
 
 
@@ -138,7 +137,7 @@ def verify_step(root: Path, task_id: str, step: str | None = None, expected: flo
     data = {**_holder(path), "task": task_id, "pid": os.getpid(), "verify": True}
     if step is not None:
         data.update(step=step.removeprefix("check:").removeprefix("ac:").removeprefix("verification:"),
-                    step_started_at=state.now(), expected_seconds=expected, rest_seconds=rest)
+                    step_started_at=clock.now(), expected_seconds=expected, rest_seconds=rest)
     _write(path, data)
 
 
@@ -179,19 +178,6 @@ def shared_verify(root: Path, task_id: str, expected: float | None = None, slots
                       file=sys.stderr, flush=True)
                 notice = current + VERIFY_NOTICE_SECONDS
             _sleep(VERIFY_POLL_SECONDS)
-
-
-def verify_queue(root: Path) -> dict[str, Any]:
-    """Who holds the verify slots and who waits for one, in order: `{"holder": {"task", "since"} |
-    None, "holders": [{"task", "since"}, ...], "waiting": [{"task", "since"}, ...]}` (`holder`: the
-    one in the lowest slot). Reads a few small files and probes OS locks; no subprocess. Never
-    raises for an unreadable queue."""
-    holders, entries, _ = _verifies(root)
-    shown = [{"task": h["task"], "since": h.get("started_at")} for h in holders]
-    held = {h["task"] for h in holders}
-    return {"holder": shown[0] if shown else None, "holders": shown,
-            "waiting": [{"task": t.get("task"), "since": t.get("asked_at")} for t in entries
-                        if t.get("task") not in held]}
 
 
 def verify_places(root: Path) -> dict[str, dict[str, Any]]:
@@ -262,7 +248,7 @@ def _progress(data: dict[str, Any]) -> dict[str, Any]:
         return {}
     shown: dict[str, Any] = {"step": data["step"]}
     try:
-        elapsed = max(0.0, (state.parse(state.now()) - state.parse(data["step_started_at"])).total_seconds())
+        elapsed = max(0.0, (clock.parse(clock.now()) - clock.parse(data["step_started_at"])).total_seconds())
     except (KeyError, TypeError, ValueError):
         return shown
     shown["elapsed_seconds"] = int(elapsed // 60) * 60
@@ -300,7 +286,7 @@ def _place(root: Path, task_id: str, expected: float | None = None,
             try:
                 with system.exclusive_lock(_queue_mutex(root)):
                     number = 1 + max((t["number"] for t in _waiters(root, prune=True)), default=0)
-                    _write(entry, {"number": number, "task": task_id, "pid": os.getpid(), "asked_at": state.now(),
+                    _write(entry, {"number": number, "task": task_id, "pid": os.getpid(), "asked_at": clock.now(),
                                    "expected_seconds": expected, "slots": slots})
                 yield number, leave
             finally:
@@ -370,7 +356,7 @@ def publishing(root: Path, task_id: str) -> Iterator[bool]:
 def _holding(lock: Path, task_id: str) -> Iterator[None]:
     """Say who holds `lock` while the block runs."""
     path = lock.with_suffix(".holder")
-    _write(path, {"task": task_id, "pid": os.getpid(), "started_at": state.now()})
+    _write(path, {"task": task_id, "pid": os.getpid(), "started_at": clock.now()})
     try:
         yield
     finally:
@@ -419,11 +405,11 @@ def _read(path: Path) -> dict[str, Any] | None:
 
 def _stale(lock: dict[str, Any]) -> bool:
     try:
-        beat = state.parse(lock["heartbeat_at"])
+        beat = clock.parse(lock["heartbeat_at"])
         ttl = float(lock["ttl_seconds"])
     except (KeyError, TypeError, ValueError):
         return True
-    return (state.parse(state.now()) - beat).total_seconds() > ttl
+    return (clock.parse(clock.now()) - beat).total_seconds() > ttl
 
 
 def _write(path: Path, lock: dict[str, Any]) -> None:

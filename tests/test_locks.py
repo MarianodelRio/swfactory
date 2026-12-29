@@ -4,8 +4,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from swfactory.cli.dispatch import main
+from swfactory.core import clock as core_clock
 from swfactory.core.output import FactoryError
-from swfactory.store import locks, state
+from swfactory.store import locks
 
 
 class Clock:
@@ -22,7 +23,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch):
     fake = Clock()
-    monkeypatch.setattr(state, "now", fake)
+    monkeypatch.setattr(core_clock, "now", fake)
     return fake
 
 

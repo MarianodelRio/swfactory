@@ -29,7 +29,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from swfactory.core import system
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
@@ -116,16 +116,6 @@ class TerminalOpener:
 
     def conversation_message(self) -> str:
         return f"answer its questions in the {self.label} it opened in"
-
-
-class Opener(Protocol):
-    name: str
-
-    def available(self) -> bool: ...
-
-    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None: ...
-
-    def focus(self, ref: str) -> bool: ...
 
 
 class Manual(TerminalOpener):

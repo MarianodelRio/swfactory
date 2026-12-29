@@ -66,9 +66,7 @@ class TaskPilotFact:
     id: str
     state: str
     why_code: str
-    why_who: str = "person"
     why_text: str = ""
-    why_next: str = ""
     why_msg: Mapping[str, Any] | None = None
     in_todo: bool = False
     todo_index: int | None = None
@@ -100,7 +98,6 @@ class PilotFacts:
     quota_threshold: int = DEFAULT_QUOTA_THRESHOLD
     ci_fix_mode: str = "once"
     default_lead: str | None = None
-    default_reviewer: str | None = None
     usage: dict[str, ProviderUsageFact] = field(default_factory=dict)
     snapshot_error: str | None = None
     active_action: tuple[str, str] | None = None

@@ -396,7 +396,7 @@ class OrcaTerminal(terminals.TerminalOpener):
     name = "orca"
     label = "Orca"
 
-    def __init__(self, settings: Mapping[str, Any] | str | None = None) -> None:
+    def __init__(self, settings: Mapping[str, Any] | None = None) -> None:
         if isinstance(settings, Mapping):
             raw_orca = settings.get("orca")
             orca_cfg: Mapping[str, Any] = raw_orca if isinstance(raw_orca, Mapping) else settings
@@ -404,7 +404,7 @@ class OrcaTerminal(terminals.TerminalOpener):
             self.min_version: str | None = str(raw) if raw is not None else None
             super().__init__(settings)
         else:
-            self.min_version = settings
+            self.min_version = None
             super().__init__(None)
 
     def available(self) -> bool:

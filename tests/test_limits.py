@@ -23,6 +23,7 @@ from swfactory.app import (
     task_context,
     task_resume,
 )
+from swfactory.core import clock
 from swfactory.core.output import FactoryError
 from swfactory.domain import limit_text, task_states
 from swfactory.store import runs
@@ -250,9 +251,9 @@ def test_usage_limit_detected_and_blocks_with_orcas_reset(working, home, fake_or
 def test_usage_limit_detected_falls_back_to_the_text(working, home, capsys):
     limited_lead(home, working)  # this Orca has no `account list`
     limit = show(capsys)["record"]["limit"]
-    local = limit_text.parse_time(limit["resets_at"]).astimezone(limits.zone("Europe/Madrid"))
+    local = clock.parse_time(limit["resets_at"]).astimezone(limits.zone("Europe/Madrid"))
     assert (local.hour, local.minute, limit["account"]) == (21, 40, None)
-    assert limit_text.parse_time(limit["resets_at"]) > datetime.now(UTC)
+    assert clock.parse_time(limit["resets_at"]) > datetime.now(UTC)
 
 
 @pytest.mark.parametrize("text, expected", [
