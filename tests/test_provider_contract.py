@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -82,9 +81,6 @@ def test_provider_identity_and_discovery_contract(
     assert isinstance(probed, dict)
     assert probed.get("found") is True
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}" if name == provider.program else None)
-    assert provider.installed() is True
-
     p_home = provider.home_dir(home)
     assert p_home is None or isinstance(p_home, Path)
     assert provider.has_sessions(home) is False
@@ -135,10 +131,6 @@ def test_provider_conversation_tokens_and_limits_contract(
     home = tmp_path / "home"
     transcript = tmp_path / "session.jsonl"
     transcript.write_text('{"type": "assistant"}\n', encoding="utf-8")
-
-    entries = provider.transcript_entries(transcript)
-    assert isinstance(entries, list) and all(isinstance(item, dict) for item in entries)
-    assert provider.transcript_entries(tmp_path / "missing.jsonl") == []
 
     roots, children = provider.session_files(home, tmp_path, [], [])
     assert isinstance(roots, list) and isinstance(children, list)

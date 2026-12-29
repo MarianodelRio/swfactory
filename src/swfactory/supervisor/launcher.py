@@ -12,13 +12,12 @@ raw mode. Windows (not verified by hand): same console, the wrapper survives Ctr
 gets it, and the agent and its children live in a Job Object that dies with the wrapper.
 
 Raises FactoryError with these codes:
+- run_not_found (EXIT_PRECONDITION): the run does not exist.
+- run_abandoned (EXIT_CONFLICT): the run was abandoned before it started.
 - run_busy (EXIT_CONFLICT): another live wrapper owns the run.
 - launch_failed (EXIT_ERROR): the agent program could not be started.
-- run_unreachable (EXIT_UNAVAILABLE): the run has no live launcher to talk to.
-- control_refused (EXIT_ERROR): the launcher answered no.
-- `reply` (the person's text to a lead or designer that asks or is idle; see `reply`): usage_error,
-  role_not_replyable, agent_busy, needs_terminal, reply_stale, session_unknown, reply_unsafe (EXIT_CONFLICT or
-  EXIT_PRECONDITION), reply_unsupported (a launcher that started before this existed).
+- session_unknown (EXIT_PRECONDITION): the session id is not known yet for resume.
+- reply_unsafe (EXIT_PRECONDITION): the reply text cannot be passed safely on Windows.
 """
 
 from __future__ import annotations
@@ -57,7 +56,7 @@ from swfactory.store import config, runs, workspace_numbers
 
 POLL_SECONDS = 0.2
 REVIEW_LOOK_SECONDS = 1.0  # how often a reviewer's launcher asks whether its review is over
-USAGE_TIMEOUT = 5.0  # seconds to wait for `agy usage --json`
+USAGE_TIMEOUT = 5.0  # seconds to wait for a provider's usage CLI command
 CONTINUE_PROMPT = "Continue where you left off."
 RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alternate screen, no bracketed paste
 COMMANDS = ("status", "stop", "restart", "reply")
@@ -184,7 +183,7 @@ class Supervisor:
                 return {"ok": False, "error": "bad_token"}
             command = request.get("command")
             if command == "status":
-                return {"ok": True, "run": run_control.public(cast(runs.Run, runs.read(self.root, self.run_id) or {}))}
+                return {"ok": True, "run": run_control.public(self._read_run())}
             if command not in COMMANDS:
                 return {"ok": False, "error": f"unknown command '{command}'"}
             ask = Request(command, request.get("prompt") if isinstance(request.get("prompt"), str) else None)
@@ -204,7 +203,7 @@ class Supervisor:
                 self.drain()
             ask.done.wait(self.grace + 30)
             return {"ok": ask.done.is_set() and ask.error is None, "error": ask.error,
-                    "run": run_control.public(cast(runs.Run, runs.read(self.root, self.run_id) or {}))}
+                    "run": run_control.public(self._read_run())}
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -218,19 +217,28 @@ class Supervisor:
             ask.error = "launcher_ended"
             ask.done.set()
 
+    def _read_run(self) -> runs.Run:
+        return cast(runs.Run, runs.read(self.root, self.run_id) or {})
+
+    def _repo_config(self) -> tuple[Path, dict[str, Any], str | None] | None:
+        if self.root.name != "state" or self.root.parent.name != ".factory":
+            return None
+        main = self.root.parent.parent
+        cfg_path = main / ".factory" / "config.toml"
+        cfg = config.load_config(cfg_path) if cfg_path.is_file() else {}
+        task_id = self.subject["id"] if self.subject.get("kind") == "task" else None
+        return main, cfg, task_id
+
     # ---- the child
     def environment(self) -> dict[str, str]:
         base = {k: v for k, v in os.environ.items() if k not in workspace_numbers.ENV_VARS}
         ws_env: dict[str, str] = {}
-        if self.root.name == "state" and self.root.parent.name == ".factory":
-            main = self.root.parent.parent
-            cfg_path = main / ".factory" / "config.toml"
-            task_id = self.subject["id"] if self.subject.get("kind") == "task" else None
-            try:  # the agent starts anyway: these variables never stop a launch
-                cfg = config.load_config(cfg_path) if cfg_path.is_file() else {}
+        try:  # the agent starts anyway: these variables never stop a launch
+            if repo := self._repo_config():
+                main, cfg, task_id = repo
                 ws_env = workspaces.workspace_env(main, Path(self.cwd), cfg, task_id=task_id)
-            except (FactoryError, OSError):
-                ws_env = {}
+        except (FactoryError, OSError):
+            ws_env = {}
         return {**base, **ws_env, runs.RUN_VARIABLE: self.run_id, runs.STATE_VARIABLE: str(self.root)}
 
     def spawn(self, argv: list[str]) -> None:
@@ -340,7 +348,7 @@ class Supervisor:
 
     def finish(self, reason: str) -> None:
         assert self.child is not None
-        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
+        run = self._read_run()
         state = run.get("agent_state")
         self.patch(status="finished", ended_at=runs.now(), end_reason=reason, **exit_fields(self.child.returncode),
                    agent_state=state if state in ("error", "limited") else "ended")
@@ -363,7 +371,7 @@ class Supervisor:
         the same stop-and-resume as `restart`, with the text framed as the person's answer. The record is read
         here, one request at a time, so of two replies only the first is delivered. Nothing is stopped when
         the answer is no, and the text is neither printed nor kept (the record gets a short masked excerpt)."""
-        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
+        run = self._read_run()
         refusal = run_control.reply_refusal(run, ask.expect)
         if refusal:
             ask.error = refusal
@@ -372,7 +380,7 @@ class Supervisor:
 
     def resume(self, ask: Request, prompt: str, reply: bool = False) -> None:
         """Stop the agent and start it again on the same session in the same terminal, with `prompt`."""
-        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
+        run = self._read_run()
         try:
             mcp_file = _mcp_file(self.root, self.run_id, self.provider, run.get("mcp", "all"), self.cwd)
             argv = agents.resume_argv(self.provider, run.get("session_id"), prompt,
@@ -422,7 +430,7 @@ class Supervisor:
             return False
         self.review_look = time.monotonic() + REVIEW_LOOK_SECONDS
         try:
-            return self.supervise_review(self.root, cast(runs.Run, runs.read(self.root, self.run_id) or {}), ended)
+            return self.supervise_review(self.root, self._read_run(), ended)
         except Exception:  # noqa: BLE001 - delivering is a courtesy: the agent's own result stands
             return False
 
@@ -494,7 +502,7 @@ class Supervisor:
             if self.review_over(ended=True, now=True):  # it delivered or its review was over: nothing to read
                 return self.reason
             if self.interactive:
-                code = shell_code(cast(runs.Run, runs.read(self.root, self.run_id) or {}))
+                code = shell_code(self._read_run())
                 self.out(f"\r\nagent ended (exit {code}) — press Enter to close\r\n")
 
     # ---- life of the wrapper
@@ -534,13 +542,10 @@ class Supervisor:
     def fresh_setup(self, hook: records.RunSetup) -> tuple[str, dict[str, str]]:
         """The setup command and its environment as configured now: the run's record is masked, so a password
         in them would reach the hook as `[redacted]`. The record's copy when the configuration cannot be read."""
-        if not (self.root.name == "state" and self.root.parent.name == ".factory"):
-            return hook["command"], hook.get("env", {})
-        main = self.root.parent.parent
-        task_id = self.subject["id"] if self.subject.get("kind") == "task" else None
         try:
-            cfg_path = main / ".factory" / "config.toml"
-            cfg = config.load_config(cfg_path) if cfg_path.is_file() else {}
+            if not (repo := self._repo_config()):
+                return hook["command"], hook.get("env", {})
+            main, cfg, task_id = repo
             command = workspaces.hook(main, cfg, "setup") or hook["command"]
             branch = hook.get("env", {}).get("SWFACTORY_BRANCH", "")
             return command, workspaces.hook_env(main, Path(self.cwd), branch, cfg, task_id)
@@ -639,7 +644,7 @@ class Supervisor:
             # before this process exits and takes the daemon threads with it.
             with self.replies:
                 self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
-        return shell_code(cast(runs.Run, runs.read(self.root, self.run_id) or {}))
+        return shell_code(self._read_run())
 
 
 def _mcp_file(root: Path, run_id: str, provider: str, mcp: agents.Mcp, cwd: str) -> Path | None:
@@ -655,7 +660,9 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
     """Supervise the run `run_id` in this terminal; the exit code to end with."""
     run = runs.read(root, run_id)
     if run is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
+        raise FactoryError(
+            "run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION, next="swfactory agent status <run>",
+        )
     supervisor = Supervisor(root, run, run_control.grace_seconds(), supervise_review)
     if run.get("resume_session"):  # a run that goes on with an earlier session
         supervisor.session = str(run["resume_session"])

@@ -44,12 +44,12 @@ def launcher_argv(run_id: str) -> list[str]:
     return [*agents.swfactory_program(), "agent", "run", "--run", run_id]
 
 
-def detect(preferred: str | None = None) -> terminals.Opener:
+def detect(preferred: str | None = None) -> terminals.TerminalOpener:
     """`terminals.detect`, behind a seam so the test suite can never open a real terminal."""
     return terminals.detect(preferred)
 
 
-def named(name: str, min_version: str | None = None) -> terminals.Opener | None:
+def named(name: str, min_version: str | None = None) -> terminals.TerminalOpener | None:
     """The opener called `name` if it can be used now (Orca running, the terminal installed), else None."""
     settings = {"orca": {"min_version": min_version}} if min_version is not None else None
     found_opener = hosts.opener(name, settings)
@@ -62,7 +62,7 @@ def named(name: str, min_version: str | None = None) -> terminals.Opener | None:
     return found if found.name == name else None
 
 
-def resolve(setting: str, min_version: str | None = None, prefer: str | None = None) -> terminals.Opener:
+def resolve(setting: str, min_version: str | None = None, prefer: str | None = None) -> terminals.TerminalOpener:
     """The opener for `[terminal] open = setting`. `auto`: Orca when it is installed and running, else the
     operating system's terminal, else `manual`. `orca`: Orca or its error. A terminal's name: that terminal
     or `terminal_unavailable`. `prefer` (the opener of an earlier run) wins when it can still be used."""
@@ -150,7 +150,7 @@ def close(run: runs.Run | None, handle: str | None = None) -> bool:
     return found.close(str(ref)) if found is not None else False
 
 
-def start(root: Path, spec: runs.RunSpec, opener: terminals.Opener) -> runs.Run:
+def start(root: Path, spec: runs.RunSpec, opener: terminals.TerminalOpener) -> runs.Run:
     """Create the run and open its terminal in the folder `spec.cwd` with `opener` (nothing for a manual one);
     with `spec.setup` the launcher runs that hook before the agent. The run, with the opener and the terminal's
     reference stored in it."""
@@ -186,7 +186,7 @@ def start(root: Path, spec: runs.RunSpec, opener: terminals.Opener) -> runs.Run:
     return runs.update(root, run_id, set_terminal)
 
 
-def reopen(root: Path, run_id: str, opener: terminals.Opener) -> runs.Run:
+def reopen(root: Path, run_id: str, opener: terminals.TerminalOpener) -> runs.Run:
     """Open a terminal again for a run nobody has started (`created`): a manual run, or a window that was
     closed or never appeared. The run, with the new terminal stored in it."""
     run = runs.read(root, run_id)

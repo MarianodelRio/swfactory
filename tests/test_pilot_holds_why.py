@@ -72,7 +72,8 @@ def test_pilot_facts_used_by_pilot_status_matches_board(project, home) -> None: 
     facts = pilot_facts.collect_facts(ctx, pilot_state, repo=repo)
     by_id = {t.id: t for t in facts.tasks}
     assert by_id[DEP].why_code == "pilot_held"
-    assert by_id[DEPENDENT].why_next == EXPECTED_NEXT
+    assert by_id[DEPENDENT].why_code == "waiting_dependency"
+    assert DEP in by_id[DEPENDENT].why_text
 
 
 def test_held_usage_limit_dependency_who_matches_board(working, home) -> None:  # noqa: F811

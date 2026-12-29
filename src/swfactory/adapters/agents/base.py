@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -176,10 +175,6 @@ class AgentProvider:
         """Whether the provider program is installed and its `--version`."""
         return system.probe_version(self.program, self.env_var, timeout)
 
-    def installed(self) -> bool:
-        """Whether the provider program is installed on PATH."""
-        return bool(self.program) and shutil.which(self.program) is not None
-
     def home_dir(self, home: Path) -> Path | None:
         """Default state/config folder for this provider under `home`, or None."""
         return None
@@ -224,10 +219,6 @@ class AgentProvider:
                      transcript_path: str | None = None) -> EventOutcome:
         """Handle one hook event for this provider; return stdout JSON and/or a `(event, payload)` to record."""
         return EventOutcome(record=(event, payload))
-
-    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
-        """Read transcript entries from `path` (up to `size` bytes from start or `tail`, or all if None)."""
-        return []
 
     def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
         """Folders of all workspaces' sessions, found once and passed to `subagents` as `roots`."""

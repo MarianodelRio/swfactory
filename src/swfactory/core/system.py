@@ -69,7 +69,7 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     is only a lock: nothing reads it, so Windows' mandatory byte locks get in nobody's way."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        if os.name == "nt":
+        if WINDOWS:
             while True:
                 try:
                     _win_lock(handle)
@@ -95,7 +95,7 @@ def try_lock(path: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         held = True
-        if os.name == "nt":
+        if WINDOWS:
             try:
                 _win_lock(handle)
             except OSError:
@@ -282,16 +282,6 @@ def shell_only(command: str) -> str | None:
     return f"uses `{found}`: checks run without a shell; move it to a Makefile target or script, or set `cwd`"
 
 
-def program(command: str) -> str:
-    """The program a check or acceptance command runs, split as `command_line` splits it."""
-    if not WINDOWS:
-        tokens = shlex.split(command)
-        if not tokens:
-            raise ValueError("empty command")
-        return tokens[0]
-    return shlex.split(command.strip(), posix=False)[0].strip('"')
-
-
 def is_terminal(fd: int) -> bool:
     """Whether `fd` is a terminal a person types in. On Windows `isatty` is also true for the NUL
     device, so a console must answer GetConsoleMode too."""
@@ -303,11 +293,9 @@ def is_terminal(fd: int) -> bool:
     import msvcrt
     from ctypes import wintypes
 
-    get_mode = ctypes.WinDLL("kernel32", use_last_error=True).GetConsoleMode
-    get_mode.argtypes, get_mode.restype = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL
     mode = wintypes.DWORD()
     try:
-        return bool(get_mode(msvcrt.get_osfhandle(fd), ctypes.byref(mode)))
+        return bool(kernel32().GetConsoleMode(msvcrt.get_osfhandle(fd), ctypes.byref(mode)))
     except OSError:
         return False
 
@@ -321,7 +309,7 @@ def process_start(pid: int) -> str | None:
     if memo is not None and pid in memo:
         return memo[pid]
     try:
-        if sys.platform == "win32":
+        if WINDOWS:
             start = _windows_process_start(pid)
         elif sys.platform.startswith("linux"):
             start = _linux_process_start(pid)
@@ -375,6 +363,7 @@ def kernel32() -> Any:
         "TerminateJobObject": (boolean, [handle, ctypes.c_uint]),
         "GenerateConsoleCtrlEvent": (boolean, [dword, dword]),
         "SetConsoleCtrlHandler": (boolean, [ctypes.c_void_p, boolean]),
+        "GetConsoleMode": (boolean, [handle, ctypes.POINTER(dword)]),
     }
     for name, (result, arguments) in signatures.items():
         function = getattr(library, name)
@@ -383,7 +372,7 @@ def kernel32() -> Any:
 
 
 def _windows_process_start(pid: int) -> str | None:
-    if sys.platform != "win32":
+    if not WINDOWS:
         return None
     import ctypes
     from ctypes import wintypes
@@ -410,13 +399,7 @@ def process_alive(pid: int | None, start: str | None) -> bool:
     different start token means the pid now belongs to someone else."""
     if not pid or start is None:
         return False
-    memo = _process_starts.get()
-    if memo is not None and pid in memo:
-        return memo[pid] == start
-    actual = process_start(pid)
-    if memo is not None:
-        memo[pid] = actual
-    return actual == start
+    return process_start(pid) == start
 
 
 def same_path(first: Any, second: Any) -> bool:
@@ -462,7 +445,7 @@ def own_group() -> dict[str, Any]:
 
 def kill_tree(process: subprocess.Popen[Any]) -> None:
     """Kill a child started with `own_group` and every process it started."""
-    if sys.platform == "win32":
+    if WINDOWS:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
         process.kill()
     else:
