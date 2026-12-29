@@ -30,9 +30,9 @@ from typing import Any
 from swfactory.adapters import git
 from swfactory.app import command_check, sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
-from swfactory.domain import design_model, language
+from swfactory.domain import artifact_text, design_model
 from swfactory.domain.design_parse import (
     TITLE,
     brief_warnings,
@@ -99,10 +99,10 @@ def _parse_time(value: Any) -> datetime | None:
         return None
 
 
-def critique_warnings_say(change_id: str, critique: dict[str, Any]) -> list[dict[str, Any]]:
+def critique_warnings_say(change_id: str, critique: dict[str, Any]) -> list[Said | dict[str, str]]:
     """Translatable `say` entries for `critique_warnings`."""
     blockers: list[str] = critique["blockers"]
-    warnings: list[dict[str, Any]] = []
+    warnings: list[Said | dict[str, str]] = []
     if critique["status"] == "running":
         warnings = [say("The critical review of {id} is still running: its findings are not in yet", id=change_id)]
     elif critique["status"] == "other_version":
@@ -479,7 +479,7 @@ def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple
 
 def _message(cfg: dict[str, Any], english: str, change_id: str) -> str:
     """A commit message in `[language] artifacts`."""
-    return language.text(cfg["language"]["artifacts"], english, change=change_id)
+    return artifact_text.text(cfg["language"]["artifacts"], english, change=change_id)
 
 
 def _write_and_commit(folder: Path, files: dict[str, str], message: str) -> str:

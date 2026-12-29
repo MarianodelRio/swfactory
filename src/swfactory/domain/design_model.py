@@ -7,7 +7,9 @@ import functools
 import hashlib
 import re
 from collections.abc import Hashable, Sequence
-from typing import Any
+from typing import Any, Literal
+
+ChangePhase = Literal["in_design", "awaiting_approval", "approved", "in_development", "done", "rejected"]
 
 # A change is `CHG-12` (`CHG-0012` before 2.0, still accepted). Its folder is the id, or the id and a
 # slug (`CHG-12-weekly-recurrence`). Its tasks are `CHG-12.1`, `CHG-12.2` (`CHG-0012-01` before).
@@ -109,7 +111,7 @@ def definition(task: dict[str, Any]) -> dict[str, Any]:
 
 def change_phase(
     *, rejected: bool, has_design: bool, approved: bool, problems: int, task_states: Sequence[str],
-) -> str:
+) -> ChangePhase:
     """Where a change is. `approved` is for the design as it is now; a design with `problems` cannot be
     approved, so it is still being designed. `task_states` are those of its started or startable tasks."""
     if rejected:

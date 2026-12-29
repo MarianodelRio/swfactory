@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 from swfactory.core.clock import parse_time
-from swfactory.core.languages import say
+from swfactory.core.languages import BoardMsg, Said, say
 from swfactory.domain import limit_text, why_base
 from swfactory.domain.why_steps import same_step
 
@@ -47,7 +47,7 @@ class NextInfo(TypedDict):
     task: str | None
     code: str
     text: str
-    msg: dict[str, Any]
+    msg: BoardMsg
 
 
 class Decision(TypedDict):
@@ -116,12 +116,12 @@ class _RuleHit:
 PilotRule = Callable[[PilotFacts, Mapping[str, Any], str], _RuleHit | None]
 
 
-def _next_info(task: str | None, code: str, said: dict[str, Any]) -> NextInfo:
+def _next_info(task: str | None, code: str, said: Said) -> NextInfo:
     return {
         "task": task,
         "code": code,
         "text": str(said["text"]),
-        "msg": dict(said["msg"]),
+        "msg": said["msg"],
     }
 
 
@@ -232,7 +232,7 @@ def _todo_info(first: TaskPilotFact, facts: PilotFacts, state: Mapping[str, Any]
         return _next_info(first.id, "slots", say("{task} — waits for a free place", task=first.id))
     if blocker := _quota_blocker(first, facts):
         label, pct, resets_at = blocker
-        time_str = limit_text.clock(resets_at) if resets_at else None
+        time_str = limit_text.format_reset_time(resets_at) if resets_at else None
         if pct is not None and time_str:
             return _next_info(
                 first.id,

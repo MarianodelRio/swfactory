@@ -4,7 +4,7 @@ import re
 from importlib import resources
 
 from swfactory.app.init_skills import read_template, skill_files
-from swfactory.domain import language
+from swfactory.domain import artifact_text
 
 RULE = ("Commits, PR titles and bodies, designs (content only; headings stay in English), docs, memory, "
         "decisions and card comments are written in the configured language (")
@@ -52,8 +52,11 @@ def test_memory_has_no_literal_decisions_folder():
 
 def test_open_findings_heading_is_translated():
     heading = "Open findings (not confirmed as fixed)"
-    assert language.text("es", heading) == "Hallazgos abiertos (sin confirmar como corregidos)"
-    assert language.text("fr", heading) == heading
+    assert artifact_text.text("es", heading) == "Hallazgos abiertos (sin confirmar como corregidos)"
+    assert artifact_text.text("fr", heading) == heading
+    assert artifact_text.is_spanish("es_MX") is True
+    assert artifact_text.is_spanish("castellano") is True
+    assert artifact_text.is_spanish("en") is False
 
 
 def test_the_lead_offers_each_open_finding_to_the_person():

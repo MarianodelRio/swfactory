@@ -7,6 +7,8 @@ preserve `NotRequired[...]` metadata at runtime for schema drift tests.
 
 from typing import Any, Literal, NotRequired, TypedDict
 
+from swfactory.core.languages import BoardMsg
+
 # ---------------------------------------------------------------------------
 # Critique (`<state>/critiques/CHG-N.json`)
 # ---------------------------------------------------------------------------
@@ -584,6 +586,19 @@ class LeadTold(TypedDict):
     command: NotRequired[str]
 
 
+class CiSince(TypedDict):
+    head: str
+    pr: int
+    at: str
+
+
+class MergeFailed(TypedDict):
+    text: str
+    msg: BoardMsg
+    at: str
+    commit: NotRequired[str | None]
+
+
 class TaskRecord(TypedDict):
     task: str
     state: TaskState | None
@@ -618,11 +633,11 @@ class TaskRecord(TypedDict):
     category_approvals: NotRequired[list[CategoryApproval]]
     rework: NotRequired[list[ReworkEntry]]
     ci_fix: NotRequired[CiFixRecord]
-    ci_since: NotRequired[dict[str, Any]]  # `head`, `pr` and when they were first published (`at`)
+    ci_since: NotRequired[CiSince]  # `head`, `pr` and when they were first published (`at`)
     base_merges: NotRequired[list[str]]  # commits `task publish` made by merging the base into the branch
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
-    merge_failed: NotRequired[dict[str, Any]]  # the failed merge of the finished work: `text`, `msg`, `at`, `commit`
+    merge_failed: NotRequired[MergeFailed]  # the failed merge of the finished work: `text`, `msg`, `at`, `commit`
     approval_wait: NotRequired[ApprovalWait | None]
     lead_told: NotRequired[LeadTold | None]
 

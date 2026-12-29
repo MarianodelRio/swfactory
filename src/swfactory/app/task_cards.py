@@ -47,7 +47,7 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     if state == "in_review":
         return "review pending" if pending else "review passed: finish"
     if state == "blocked":
-        if record["blocked_reason"] == task_states.REASON:
+        if record["blocked_reason"] == task_states.USAGE_LIMIT:
             return limit_text.describe(record.get("limit"), labels=names.NAMES)
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):

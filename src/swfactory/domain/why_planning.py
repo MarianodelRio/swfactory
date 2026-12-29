@@ -5,14 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from swfactory.core.languages import say
-from swfactory.domain.why import limit_text, limit_who
+from swfactory.domain.design_model import ChangePhase
+from swfactory.domain.records import IdeaState
+from swfactory.domain.why import format_limit_why, limit_who
 from swfactory.domain.why_base import RunFact, Voice, Why, WhyRef, attention_why, clean_param, make_why
 
 
 @dataclass(frozen=True)
 class ChangeFacts:
     id: str
-    phase: str  # "in_design" | "awaiting_approval" | "approved" | "in_development" | "done" | "rejected"
+    phase: ChangePhase
     rejected_reason: str | None = None
     reapproval: bool = False
     critique_running: bool = False
@@ -28,7 +30,7 @@ class ChangeFacts:
 @dataclass(frozen=True)
 class IdeaFacts:
     id: str
-    state: str  # "open" | "designing"
+    state: IdeaState
     designer: RunFact | None = None
     designer_limit_name: str | None = None
     designer_limit_until: str | None = None
@@ -88,7 +90,7 @@ def _designer_why(
         name = limit_name or designer.provider_name
         return make_why(
             "designer_limit", who,
-            limit_text(name, limit_until),
+            format_limit_why(name, limit_until),
             say("Nothing resumes on its own: resume after the reset, or relaunch on another account."),
             since=limit_seen_at or designer.last_event_at,
             refs=refs,

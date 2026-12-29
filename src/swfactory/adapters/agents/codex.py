@@ -34,6 +34,7 @@ from swfactory.adapters.agents.base import (
 from swfactory.adapters.telemetry import TOKEN_FIELDS, jsonl
 from swfactory.core import system
 from swfactory.core.clock import iso
+from swfactory.domain.records import TaskSession
 
 ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
@@ -167,7 +168,7 @@ def _parent(source: Any) -> str | None:
     return str(spawn["parent_thread_id"]) if isinstance(spawn, dict) and spawn.get("parent_thread_id") else None
 
 
-def index(home: Path) -> list[dict[str, Any]]:
+def build_index(home: Path) -> list[dict[str, Any]]:
     indexed = []
     for path in sorted(rollouts(home / ".codex" / "sessions")):
         parsed = meta(path)
@@ -179,18 +180,19 @@ def index(home: Path) -> list[dict[str, Any]]:
     return indexed
 
 
-def select(indexed: list[dict[str, Any]], workspace: Path, registered: Sequence[Mapping[str, Any]],
+def select(indexed: list[dict[str, Any]], workspace: Path, registered: Sequence[TaskSession],
            gaps: list[str]) -> list[dict[str, Any]]:
     explicit = {s["id"]: s for s in registered if s["provider"] == "codex"}
     selected: dict[str, dict[str, Any]] = {}
     for row in indexed:
         if row["id"] in explicit or system.same_path(row["cwd"], workspace):
-            declared_parent = explicit.get(row["id"], {}).get("parent")
+            declared = explicit.get(row["id"])
+            declared_parent = declared["parent"] if declared else None
             if row["parent"] and declared_parent and row["parent"] != declared_parent:
                 gaps.append(f"Codex session {row['id']} has conflicting registered and provider parent ids")
             selected[str(row["path"])] = {**row, "parent": row["parent"] or declared_parent,
-                                           "attribution": "registered" if row["id"] in explicit else "workspace",
-                                           "role": explicit.get(row["id"], {}).get("role", "unknown")}
+                                           "attribution": "registered" if declared else "workspace",
+                                           "role": declared["role"] if declared else "unknown"}
     while True:
         ids = {r["id"] for r in selected.values()}
         added = [{**r, "attribution": "descendant", "role": "subagent"} for r in indexed
@@ -346,10 +348,10 @@ class Codex(AgentProvider):
             arguments += ["-c", f"hooks.{event}=" + _toml([{"hooks": [_codex_hook(program, event, windows)]}])]
         return arguments
 
-    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[TaskSession],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
-        indexed = globals()["index"](home) if index is None else index
+        indexed = build_index(home) if index is None else index
         selected = select(indexed, workspace, registered, gaps)
         return ([r["path"] for r in selected if not r["parent"]],
                 [r["path"] for r in selected if r["parent"]])

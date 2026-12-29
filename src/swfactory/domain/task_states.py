@@ -25,7 +25,7 @@ REVIEW_NOT_CONVERGING = "review_not_converging"
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
 # States whose lead agent must still be running: liveness is checked and recover is allowed.
 WORKING = ("in_progress", "in_review")
-REASON = "usage_limit"
+USAGE_LIMIT = "usage_limit"
 UNFINISHED_RUNS = ("reserved", "running", "launch_unknown")
 
 # (state, action) -> next state. `block` records the previous state in
@@ -63,7 +63,7 @@ def transition(task: State, action: str, current: str | None = None, reason: str
     state: str = task["state"] or current or ""
     result = copy.deepcopy(task)
 
-    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == REASON:
+    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == USAGE_LIMIT:
         # The limit it comes back from is not applied again; only a later one is.
         limit = task.get("limit")
         result["limit_ack"] = limit.get("seen_at") if limit else None
@@ -142,4 +142,4 @@ def deliver_notes(state: State, delivered: list[dict[str, Any]]) -> State:
 
 
 def limited(record: State | None) -> bool:
-    return record is not None and record["state"] == "blocked" and record["blocked_reason"] == REASON
+    return record is not None and record["state"] == "blocked" and record["blocked_reason"] == USAGE_LIMIT

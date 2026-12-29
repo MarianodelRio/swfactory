@@ -29,7 +29,7 @@ from swfactory.app import (
 )
 from swfactory.app.task_context import Context
 from swfactory.core import clock
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
@@ -278,7 +278,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     return data, warnings
 
 
-def _merge_failed_words(reason: str, conflicts: list[str]) -> dict[str, Any]:
+def _merge_failed_words(reason: str, conflicts: list[str]) -> Said:
     if conflicts:
         files = ", ".join(conflicts[:5]) + (f" (+{len(conflicts) - 5})" if len(conflicts) > 5 else "")
         return say("The merge failed: conflicts in {files}.", files=files)
@@ -306,7 +306,8 @@ def _record_merge_failed(task_id: str, reason: str, conflicts: list[str], ctx: C
 
 def _published_ago(record: State) -> float | None:
     """Seconds since the commit of the PR was first published, or None when that is not known."""
-    at = clock.parse_time((record.get("ci_since") or {}).get("at"))
+    ci_since = record.get("ci_since")
+    at = clock.parse_time(ci_since["at"] if ci_since else None)
     return None if at is None else max(0.0, time.time() - at.timestamp())
 
 

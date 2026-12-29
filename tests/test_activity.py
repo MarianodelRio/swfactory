@@ -158,7 +158,7 @@ def test_claude_roots_dedupes_symlinked_projects_dir(tmp_path):
         (account_home / "projects").symlink_to(target, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks not supported on this platform")
-    roots = claude_adapter.roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
+    roots = claude_adapter.session_roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
     assert roots == [target]
 
 

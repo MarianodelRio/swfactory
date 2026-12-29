@@ -138,8 +138,8 @@ def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime |
     with no resolvable state or session. With `since`, also the tasks that started in the window and
     a `repo` block with the sessions of the main checkout `main` in it. Without `since`, that block
     covers the span of the requested tasks' events."""
-    index = codex_adapter.index(home)
-    folders = claude_adapter.roots(home)
+    index = codex_adapter.build_index(home)
+    folders = claude_adapter.session_roots(home)
     if all_tasks:
         task_ids = sorted(p.stem for p in store.root.glob("CHG-*.json") if "task" in (store.read_task(p.stem) or {}))
     elif since is not None:

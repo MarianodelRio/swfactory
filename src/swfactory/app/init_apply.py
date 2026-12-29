@@ -10,7 +10,7 @@ from typing import Any
 from swfactory.adapters import git
 from swfactory.app import init_files, init_plan, trust
 from swfactory.core.output import FactoryError
-from swfactory.domain import language
+from swfactory.domain import artifact_text
 
 WORKSPACE_COMMIT = "Update the Factory skills to the current templates (swfactory init)"
 
@@ -32,7 +32,7 @@ def update_workspaces(plan: init_plan.Plan, excluded: Any) -> tuple[list[dict[st
                 (workspace / init_files.safe_path(workspace, path)).unlink(missing_ok=True)
                 init_files.remove_empty_parents(workspace, Path(path).parent)
             commit = git.commit_paths(item["write"] + item["delete"],
-                                     language.text(plan.language, WORKSPACE_COMMIT), workspace)
+                                     artifact_text.text(plan.language, WORKSPACE_COMMIT), workspace)
             results.append({"task": item["task"], "ok": True, "commit": commit})
         except (FactoryError, OSError) as exc:
             message = exc.message if isinstance(exc, FactoryError) else str(exc)

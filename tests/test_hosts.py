@@ -142,4 +142,4 @@ def test_context_and_claude_roots_use_hosts_accounts(monkeypatch, tmp_path) -> N
 
     ctx = task_context.Context(tmp_path, state.TaskStore(tmp_path / "state"))
     assert ctx.accounts() == sample
-    assert account_home / "projects" in claude_adapter.roots(tmp_path)
+    assert account_home / "projects" in claude_adapter.session_roots(tmp_path)

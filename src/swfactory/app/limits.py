@@ -236,7 +236,7 @@ def _apply(task_id: str, record: State | None, ctx: Context, home: Path,
             return task_states.transition(state, "unblock") if task_states.limited(state) else state
         if state["state"] in task_states.WORKING:
             account = active_account(ctx.accounts(), found["provider"])
-            state = task_states.transition(state, "block", reason=task_states.REASON)
+            state = task_states.transition(state, "block", reason=task_states.USAGE_LIMIT)
         elif task_states.limited(state):  # the account the limit was first seen on stays
             cur_limit = state.get("limit")
             account = cur_limit.get("account") if cur_limit else None
@@ -246,7 +246,7 @@ def _apply(task_id: str, record: State | None, ctx: Context, home: Path,
                                       "account": account})
         return state
 
-    updated = ctx.store.update_task(task_id, apply, task_states.REASON if found else "usage_limit_over")
+    updated = ctx.store.update_task(task_id, apply, task_states.USAGE_LIMIT if found else "usage_limit_over")
     task_cards.card(task, updated, ctx)
     return updated, found
 
@@ -297,7 +297,7 @@ def check_reviewer(provider: str, ctx: Context) -> None:
     used = used_percent(ctx.accounts(), provider)
     if used is None or used[0] < 100:
         return
-    until = limit_text.clock(used[1])
+    until = limit_text.format_reset_time(used[1])
     raise FactoryError("agent_limited",
                        f"{NAMES.get(provider, provider)} is at its usage limit"
                        + (f" until {until}" if until else "")

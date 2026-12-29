@@ -15,7 +15,7 @@ from typing import Any
 from swfactory.adapters import transcripts
 from swfactory.core import clock, system
 from swfactory.core.output import mask_secrets
-from swfactory.domain.records import RunRecord
+from swfactory.domain.records import RunRecord, TaskSession
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
 # command-line arguments. None adds nothing.
@@ -224,7 +224,7 @@ class AgentProvider:
         """Folders of all workspaces' sessions, found once and passed to `subagents` as `roots`."""
         return []
 
-    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[TaskSession],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
         """Root and child session files for `workspace`, recording any missing registered sessions in `gaps`."""

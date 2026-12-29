@@ -16,7 +16,7 @@ from swfactory.board import cache as board_cache
 from swfactory.board import jobs as board_jobs
 from swfactory.board import starts as board_starts
 from swfactory.core import clock
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import FactoryError
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain.why_steps import same_step
@@ -51,7 +51,7 @@ def _epoch_now() -> float:
     return time.time()
 
 
-def _skip_msg(code: str, task: str) -> dict[str, Any]:
+def _skip_msg(code: str, task: str) -> Said:
     if code == "task_claimed":
         return say("{task} was already claimed.", task=task)
     if code == "already_launched":
@@ -65,12 +65,12 @@ def _skip_msg(code: str, task: str) -> dict[str, Any]:
     return say("{task} changed meanwhile.", task=task)
 
 
-def _said(entry: dict[str, Any], said: dict[str, Any]) -> dict[str, Any]:
+def _said(entry: dict[str, Any], said: Said) -> dict[str, Any]:
     """A log entry with the English `text` and the `msg` the board translates."""
     return {**entry, "text": said["text"], "msg": said["msg"]}
 
 
-def _done_msg(action: str, task: str) -> dict[str, Any]:
+def _done_msg(action: str, task: str) -> Said:
     if action == "resume":
         return say("Resumed {task}.", task=task)
     if action == "merge":
@@ -80,7 +80,7 @@ def _done_msg(action: str, task: str) -> dict[str, Any]:
     return say("Started {task}.", task=task)
 
 
-def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
+def _failed_msg(action: str, task: str, error: str) -> Said:
     if action == "resume":
         return say("Could not resume {task}: {error}", task=task, error=error)
     if action == "merge":
@@ -90,7 +90,7 @@ def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
     return say("Could not start {task}: {error}", task=task, error=error)
 
 
-def _merge_wait_reason(data: Mapping[str, Any]) -> dict[str, Any] | None:
+def _merge_wait_reason(data: Mapping[str, Any]) -> Said | None:
     """Why a merge that did not happen only has to be tried again later, from `publish`'s reason code."""
     code = data.get("reason")
     if code == "ci_pending":
@@ -217,7 +217,7 @@ class PilotEngine:
             done.set()
             thread.join()
 
-    def _log_engine(self, said: dict[str, Any], *, error: str | None = None) -> None:
+    def _log_engine(self, said: Said, *, error: str | None = None) -> None:
         state = store_pilot.read(self.state_dir)
         mode = state["mode"]
         if mode == "copilot" and not state["merge_requests"] and error is None:
@@ -380,7 +380,7 @@ class PilotEngine:
                 board_starts.end_start(self.state_dir, starting, None)
 
     def _log_action(self, decision: domain_pilot.Decision, pilot_state: dict[str, Any], at: str, outcome: str,
-                    error: str | None, said: dict[str, Any], *, code: str | None = None) -> None:
+                    error: str | None, said: Said, *, code: str | None = None) -> None:
         """A line of the log for what the engine did with this decision's task."""
         store_pilot.append_log(self.state_dir, _said({
             "at": at, "mode": str(pilot_state["mode"]), "action": decision["action"], "task": decision["task"],

@@ -5,13 +5,13 @@ No files, no clock, no git: `at` is passed as a parameter so equal facts yield i
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from swfactory.core.clock import parse_time
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.domain import task_states, why_steps
+from swfactory.domain.records import MergeFailed
 from swfactory.domain.why_base import PARAM_MAX_CHARS as PARAM_MAX_CHARS
 from swfactory.domain.why_base import (
     RunFact,
@@ -92,7 +92,7 @@ class TaskFacts:
     scanning_pending: bool = False
     merge_wait_error: str | None = None
     merge_wait_checked_at: str | None = None
-    merge_failed: Mapping[str, Any] | None = None  # why the last merge of this work failed: text, msg, at
+    merge_failed: MergeFailed | None = None  # why the last merge of this work failed: text, msg, at
 
 
 CODES: frozenset[str] = frozenset({
@@ -151,7 +151,7 @@ def limit_who(can_resume: bool | None, resets_at: str | None, at: str) -> Who:
     return "person"
 
 
-def limit_text(name: str, until: str | None) -> dict[str, Any]:
+def format_limit_why(name: str, until: str | None) -> Said:
     if until:
         return say("{name} usage limit until {until}.", name=name, until=clean_param(until))
     return say("{name} usage limit reached.", name=name)
@@ -328,7 +328,7 @@ def _rule_workspace_missing(f: TaskFacts, at: str, visited: frozenset[str]) -> W
 
 
 def _rule_usage_limit(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
-    blocked_limit = f.state == "blocked" and f.blocked_reason == task_states.REASON
+    blocked_limit = f.state == "blocked" and f.blocked_reason == task_states.USAGE_LIMIT
     live_limit = (f.lead_run is not None and f.lead_run.state == "limited") or (
         f.reviewer_run is not None and f.reviewer_run.state == "limited")
     if not (blocked_limit or live_limit):
@@ -338,7 +338,7 @@ def _rule_usage_limit(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | N
     since = f.limit_seen_at or (f.lead_run.last_event_at if f.lead_run else None)
     return _make(
         "usage_limit", who,
-        limit_text(name, f.limit_until),
+        format_limit_why(name, f.limit_until),
         say("Nothing resumes on its own: resume after the reset, or relaunch on another account."),
         command=f"swfactory task resume {f.id}" if who == "person" else None,
         since=since,
@@ -484,7 +484,8 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
         )
     if f.merge_failed is not None:
         return _make(
-            "merge_failed", "person", dict(f.merge_failed), say("Fix what it says, then ask to merge again."),
+            "merge_failed", "person", {"text": f.merge_failed["text"], "msg": f.merge_failed["msg"]},
+            say("Fix what it says, then ask to merge again."),
             command=f"swfactory task merge {f.id}", since=f.merge_failed.get("at"),
         )
     if f.unpublished:
@@ -575,7 +576,7 @@ def _rule_approvals_and_checks(f: TaskFacts, at: str, visited: frozenset[str]) -
     return None
 
 
-def _reviewer_ended_text(f: TaskFacts) -> dict[str, Any]:
+def _reviewer_ended_text(f: TaskFacts) -> Said:
     if f.reviewer_run is not None and f.reviewer_run.end_reason == "launch_failed":
         return say("The reviewer's window never opened.")
     return say("The reviewer ended without a result.")

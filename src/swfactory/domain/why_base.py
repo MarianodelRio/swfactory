@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
-from swfactory.core.languages import say
+from swfactory.core.languages import BoardMsg, Said, say
 from swfactory.core.output import mask_secrets
 
 Who = Literal["person", "agent", "factory", "ci", "nobody"]
@@ -26,10 +26,10 @@ class WhyRef(TypedDict):
 class Why(TypedDict):
     code: str
     text: str
-    msg: dict[str, Any]
+    msg: BoardMsg
     who: Who
     next: str
-    next_msg: dict[str, Any]
+    next_msg: BoardMsg
     command: str | None
     since: str | None
     refs: list[WhyRef]
@@ -65,8 +65,8 @@ def clean_param(value: Any, limit: int = PARAM_MAX_CHARS) -> str:
 def make_why(
     code: str,
     who: Who,
-    text_msg: dict[str, Any],
-    next_msg: dict[str, Any],
+    text_msg: Said,
+    next_msg: Said,
     *,
     command: str | None = None,
     since: str | None = None,
@@ -91,13 +91,13 @@ def make_why(
 class Voice:
     """The sentences of one kind of agent in each state that needs the person."""
 
-    asks: Callable[[str], dict[str, Any]]
-    waits: Callable[[], dict[str, Any]]
-    unstarted: Callable[[], dict[str, Any]]
-    failed: Callable[[str], dict[str, Any]]
+    asks: Callable[[str], Said]
+    waits: Callable[[], Said]
+    unstarted: Callable[[], Said]
+    failed: Callable[[str], Said]
 
 
-def attention_sentence(voice: Voice, state: str, detail: str) -> dict[str, Any] | None:
+def attention_sentence(voice: Voice, state: str, detail: str) -> Said | None:
     """What `voice` says in `state`, or None when the state asks nothing of the person. `detail` is the
     question or the error."""
     if state == "asking":

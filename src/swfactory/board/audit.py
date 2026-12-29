@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
@@ -25,7 +25,7 @@ _SEEN_LIMIT = 500
 _seen_lock = threading.Lock()
 _seen_failures: dict[tuple[str, str], None] = {}
 # What Activity says of each background job that failed (the job's first word); the masked detail follows.
-_FAILURES: dict[str, Callable[..., dict[str, Any]]] = {
+_FAILURES: dict[str, Callable[..., Said]] = {
     "sync.fetch": lambda **p: say("Could not fetch from origin: {detail}", **p),
     "task_merges.record_merges": lambda **p: say("Could not record the merged tasks: {detail}", **p),
     "task_remote_checks.record_deploys": lambda **p: say("Could not check the deployments: {detail}", **p),
@@ -43,7 +43,7 @@ _FAILURES: dict[str, Callable[..., dict[str, Any]]] = {
 }
 
 
-def _other(**params: Any) -> dict[str, Any]:  # a job without a sentence of its own
+def _other(**params: Any) -> Said:  # a job without a sentence of its own
     return say("Something the board does in the background failed: {detail}", detail=params["detail"])
 
 
@@ -102,7 +102,7 @@ def log_failure(state_dir: Path, job: str, detail: str, **params: Any) -> bool:
             rotate_log(log)
             with log.open("a", encoding="utf-8", newline="\n") as file:
                 file.write(f"{now()} error {line}\n")
-    sentence: Callable[..., dict[str, Any]] = _FAILURES.get(job.split()[0], _other)
+    sentence: Callable[..., Said] = _FAILURES.get(job.split()[0], _other)
     said = sentence(**params, detail=detail)
     with contextlib.suppress(OSError, FactoryError):
         mode = store_pilot.read(state_dir)["mode"]

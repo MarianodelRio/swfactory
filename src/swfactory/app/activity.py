@@ -13,7 +13,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import clean_text as _text
 from swfactory.adapters.names import NAMES
 from swfactory.app import run_control, workspaces
-from swfactory.core.languages import say
+from swfactory.core.languages import Said, say
 from swfactory.domain.why_base import Voice, attention_sentence
 from swfactory.store import runs as run_records
 from swfactory.store.state import State
@@ -167,7 +167,7 @@ def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((r for r in found if r["kind"] == "agent" and r["state"] in NEEDS_YOU), None)
 
 
-def needs_say(agent: dict[str, Any]) -> dict[str, Any]:
+def needs_say(agent: dict[str, Any]) -> Said:
     """Return `{"text": ..., "msg": ...}` for an analyst that needs the person, by its state."""
     state = agent["state"]
     detail = agent.get("detail")
@@ -181,7 +181,7 @@ def needs_say(agent: dict[str, Any]) -> dict[str, Any]:
     if state == "limited":
         return say("The analyst stopped at a usage limit")
 
-    def failed(error: str) -> dict[str, Any]:
+    def failed(error: str) -> Said:
         return (say("The analyst failed: {detail}", detail=error) if error
                 else say("The analyst failed: unknown error"))
 

@@ -6,9 +6,9 @@ Stopped: always if its terminal does not show the cause, otherwise only in Autop
 
 from __future__ import annotations
 
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Literal, NamedTuple, TypedDict
 
-from swfactory.core.languages import say
+from swfactory.core.languages import BoardMsg, Said, say
 from swfactory.domain.why_base import Why
 
 Kind = Literal["task", "change", "idea"]
@@ -17,9 +17,9 @@ Button = Literal["design", "approve", "start", "approve_category", "merge"]
 
 class Card(TypedDict):
     state: str
-    state_msg: dict[str, Any]
+    state_msg: BoardMsg
     cause: str | None
-    cause_msg: dict[str, Any] | None
+    cause_msg: BoardMsg | None
     button: Button | None
     notify: bool
 
@@ -160,7 +160,7 @@ def card(why: Why, mode: str, kind: Kind, *, merge_requested: bool = False,
     row = _BY_KIND.get((kind, code)) or TABLE[code]
     if why["who"] != "person":
         row = _NOT_THE_PERSON.get(code, row)
-    cause: dict[str, Any] | None = None
+    cause: Said | None = None
     if row.button == "merge" and (autopilot or merge_requested):
         row, cause = Row("Merging"), say("The factory merges it when CI and reviews pass.")
     elif code == "ci_failed" and autopilot and engine_fixes_ci:

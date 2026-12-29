@@ -8,7 +8,7 @@ from pathlib import Path
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git
 from swfactory.app import init_files, init_plan, init_skills, memory
-from swfactory.domain import language as domain_language
+from swfactory.domain import artifact_text
 
 SMALL_REPO_FILES = 30
 DOCS_SMALL = ("conventions.md",)
@@ -88,7 +88,7 @@ def _section(text: str) -> str | None:
 
 def _agents_template(plan: init_plan.Plan) -> str:
     """The AGENTS.md template with the repo's language and decisions folder filled in."""
-    name = domain_language.display_name(plan.language)
+    name = artifact_text.display_name(plan.language)
     template = init_skills.read_template("docs/AGENTS.md").replace("{language}", name)
     if plan.adr_dir == memory.DEFAULT_ADR_DIR:
         return template

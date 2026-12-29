@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 
 @dataclass(frozen=True)
@@ -70,9 +70,20 @@ def _en_plurals() -> dict[str, dict[str, str]]:
     return {k: v for k, v in data.items() if isinstance(v, dict)}
 
 
-def say(key: str, *, count: int | None = None, **params: Any) -> dict[str, Any]:
+class BoardMsg(TypedDict):
+    key: str
+    count: NotRequired[int]
+    params: NotRequired[dict[str, Any]]
+
+
+class Said(TypedDict):
+    text: str
+    msg: BoardMsg
+
+
+def say(key: str, *, count: int | None = None, **params: Any) -> Said:
     """Build `{"text": <English>, "msg": {"key": ..., ...}}` for a board message."""
-    msg: dict[str, Any] = {"key": key}
+    msg: BoardMsg = {"key": key}
     template = key
     if count is not None:
         msg["count"] = count

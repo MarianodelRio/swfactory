@@ -246,7 +246,7 @@ def next_step(
                 return f"fix review findings, then swfactory task review {task['id']}"
             return f"the review found problems: swfactory task resume {task['id']}"
         return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
-    if state == "blocked" and row["reason"] == task_states.REASON:
+    if state == "blocked" and row["reason"] == task_states.USAGE_LIMIT:
         return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
                 "--relaunch)")
     if state == "blocked" and row["reason"] in task_states.DESIGN_BLOCK_REASONS:
