@@ -13,6 +13,7 @@ from swfactory.store import config, paths
 _PLAN_LISTS = (
     "create", "modify", "delete", "respect", "migrate", "detected_adr_location",
     "agent_settings", "customized", "config", "obsolete", "orca", "workspaces", "warnings", "languages",
+    "trust", "permissions",
 )
 
 

@@ -874,3 +874,22 @@ def test_plan_includes_catalog_languages(project, capsys):
     assert data["languages"] == expected
     full = plan(capsys, "--full")
     assert full["languages"] == expected
+
+
+def test_init_json_keeps_every_trust_and_permission_item():
+    """#575: with two or more agents, `trust` and `permissions` were shrunk to {count, latest}."""
+    from swfactory.cli import setup
+    from swfactory.core.output import compact
+
+    items = [{"id": "trust-claude", "files": ["a"]}, {"id": "trust-codex", "files": ["b"]}]
+    rules = [{"id": "rules-antigravity", "rule": "x"}, {"id": "rules-codex", "rule": "y"}]
+    shown = compact(setup.INIT.compact, {"trust": items, "permissions": rules})
+    assert shown["trust"] == items and shown["permissions"] == rules
+
+
+def test_templates_table_with_a_comment_is_removed_whole():
+    """#575: a comment inside [templates] left its later entries in the table before it."""
+    text = ('schema_version = 1\n\n[checks]\ntest = "pytest"\n\n[templates]\n# managed by swfactory\n'
+            '"AGENTS.md#software-factory" = "sha256:old"\n\n[git]\nbase = "main"\n')
+    kept = tomllib.loads(init_config.without_templates(text))
+    assert kept == {"schema_version": 1, "checks": {"test": "pytest"}, "git": {"base": "main"}}

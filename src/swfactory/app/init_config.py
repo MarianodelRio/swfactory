@@ -13,8 +13,8 @@ from swfactory.app import init_files
 from swfactory.core.output import FactoryError
 from swfactory.store import config
 
-# The [templates] header (maybe with a comment) and its `"path" = "hash"` lines.
-TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*\n(?:[ \t]*(?:"[^"\n]*"[ \t]*=[^\n]*)?\n?)*', re.MULTILINE)
+# The [templates] table: its header and every line up to the next table header (keys, comments, blank lines).
+TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*(?:\n(?![ \t]*\[)[^\n]*)*\n?', re.MULTILINE)
 CONFIG_PATH = ".factory/config.toml"
 # Tables of `config.DEFAULTS` whose scalar keys an existing config gets when it lacks them.
 RECONCILED_TABLES = ("orca", "terminal", "review", "git", "language", "board", "agents", "verify")
