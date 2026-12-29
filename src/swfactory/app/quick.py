@@ -37,7 +37,7 @@ from swfactory.domain.records import (
     QuickPullRequest,
     QuickState,
 )
-from swfactory.store import config, workspace_numbers
+from swfactory.store import workspace_numbers
 from swfactory.store.state import now
 
 WHAT_MAX = 200
@@ -62,10 +62,6 @@ def _clean_text(text: str, limit: int, label: str) -> str:
     if not clean or len(clean) > limit:
         raise FactoryError("usage_error", f"{label} needs 1-{limit} characters (got {len(clean)})", EXIT_USAGE)
     return clean
-
-
-def _cfg(ctx: Context) -> dict[str, Any]:
-    return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
 def _start(entry: QuickEntry, cwd: Path, ctx: Context) -> str:
@@ -166,7 +162,7 @@ def _run_setup(workspace: dict[str, str], quick_id: str, cfg: dict[str, Any], ct
 
 def _remove_worktree(path: Path, quick_id: str, branch: str, ctx: Context) -> list[str]:
     """Run the archive hook and remove the worktree; a failed hook is only a warning."""
-    done = workspaces.run_archive(ctx.main_checkout, path, branch, _cfg(ctx), quick_id)
+    done = workspaces.run_archive(ctx.main_checkout, path, branch, task_context.task_config(ctx), quick_id)
     failed = done is not None and done.exit_code != 0
     warnings = [f"the archive hook of {quick_id} failed: what it should have removed may be left behind "
                 f"({done.output.strip()})"] if done is not None and failed else []
@@ -180,7 +176,7 @@ def start(what: str, ctx: Context, idea_id: str | None = None) -> tuple[QuickEnt
     clean = _clean_text(what, WHAT_MAX, "a quick change description")
     base = ctx.base_or_raise()
     start_ref = git.base_ref(base, ctx.main_checkout)
-    cfg = _cfg(ctx)
+    cfg = task_context.task_config(ctx)
     slug = design.slugify(clean)
     if idea_id is not None:  # a mistyped id fails before the worktree and its setup
         planning.require_idea(ctx.store.root, idea_id)
@@ -301,7 +297,8 @@ def proof_passes(quick_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]
 def _suggest_review(start: str, cwd: Path, ctx: Context) -> list[str]:
     files = _changed_files(start, cwd)
     reasons = [f"touches sensitive category '{name}'"
-               for name in task_approvals.touched_categories(files, start, cwd, _cfg(ctx), worktree=True)]
+               for name in task_approvals.touched_categories(files, start, cwd, task_context.task_config(ctx),
+                                                               worktree=True)]
     lines = git.diff_line_count(start, cwd)
     if len(files) > LARGE_FILES or lines > LARGE_LINES:
         reasons.append(

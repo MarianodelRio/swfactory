@@ -87,7 +87,7 @@ def test_new_verification_definition_invalidates_review_context(ctx, tmp_path):
     cfg = ctx.main_checkout / ".factory/config.toml"
     cfg.parent.mkdir(exist_ok=True)
     cfg.write_text('[checks]\ntest = "python --version"\n')
-    assert status(ctx)["review"] == "stale"
+    assert status(task_context.Context(ctx.main_checkout, ctx.store))["review"] == "stale"
 
 
 def test_compiled_task_cannot_silently_drop_an_approved_obligation(ctx):

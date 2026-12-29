@@ -78,7 +78,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
         except FactoryError as exc:  # showing a task never fails for this
             mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
-        judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
+        judge = task_context.freshness_judge(record, cfg, ctx) if record else None
         owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge) if record else ([], [])
         ws_env_info: dict[str, Any] | None = None
         if record and record.get("workspace"):
@@ -107,7 +107,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
                 **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
                                 "summary": task_evidence.named_deferred(owed_checks, owed_acceptance)}}
                    if owed_checks or owed_acceptance else {}),
-                "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
+                "sensitive": task_approvals.sensitive_shown(record, ctx),
                 "unpublished": task_views.unpublished(record),
                 "why": why_data,
                 **({"ci_fix": record["ci_fix"]} if record and record.get("ci_fix") else {}),
@@ -153,7 +153,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         if task_views.unpublished(record):
             data["unpublished"] = True
         if record and unfinished:
-            data["sensitive"] = task_approvals.sensitive_shown(task_id, record, ctx)
+            data["sensitive"] = task_approvals.sensitive_shown(record, ctx)
             data["models"] = _helper_models(stored.get("attempts") or [], cfg)
             data["behind"] = _behind(record, ctx)
             data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
@@ -186,7 +186,7 @@ def brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: 
             last = git.last_code_commit(base, cwd, cfg) if base else None
             if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
-            judge = task_context.freshness_judge(task, record, cfg, ctx)
+            judge = task_context.freshness_judge(record, cfg, ctx)
             if judge and task_evidence.stale_checks_reason(record, judge):
                 return "stale"  # code came in from the base after they ran
         except FactoryError:

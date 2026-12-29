@@ -102,7 +102,7 @@ def check(command: str, root: Path, cwd: str, scopes: list[str]) -> Problem | No
         if not (here / script).is_file():
             return missing("script_missing", f"runs the script `{script}`, which does not exist", here / script)
     elif name == "make":
-        return _make(args, root, here, missing)
+        return _make(args, here, missing)
     elif name == "just":
         return _just(args, root, here, missing)
     elif name in NODE_RUNNERS:
@@ -146,7 +146,7 @@ def _script(name: str, args: list[str]) -> str | None:
     return None
 
 
-def _make(args: list[str], root: Path, here: Path, missing: Missing) -> Problem | None:
+def _make(args: list[str], here: Path, missing: Missing) -> Problem | None:
     targets: list[str] = []
     for index, arg in enumerate(args):
         if arg.startswith("-"):

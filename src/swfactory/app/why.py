@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import names
@@ -76,7 +75,6 @@ def _run_fact(run: runs.Run | None, *, at: str | None = None) -> RunFact | None:
 def _task_runs(
     task_id: str,
     record: State | None,
-    root: Path,
     run_index: dict[tuple[str, str], list[runs.Run]],
     *,
     at: str | None = None,
@@ -186,7 +184,7 @@ def build_task_facts(
 
     entered_at = ctx.store.entered_at(task_id) if record is not None and state != "done" else None
     todo = set(planning_doc.get("todo") or [])
-    lead_run, reviewer_run = _task_runs(task_id, record, ctx.store.root, run_index, at=at)
+    lead_run, reviewer_run = _task_runs(task_id, record, run_index, at=at)
     if liveness is None and record is not None and state in task_states.WORKING:
         run_id = record["attempts"][-1].get("run") if record.get("attempts") else None
         liveness = runs.liveness_of(ctx.store.root, run_id)
@@ -215,7 +213,7 @@ def build_task_facts(
     sensitive_waiting = None
     sensitive_expired = None
     if record is not None and state in task_views.ACTIVE and (sensitive is not None or record.get("workspace")):
-        sens = sensitive if sensitive is not None else task_approvals.sensitive_shown(task_id, record, ctx)
+        sens = sensitive if sensitive is not None else task_approvals.sensitive_shown(record, ctx)
         if record.get("approval_wait"):
             waiting_item = next((c for c in sens if c.get("state") != "approved"), None)
             if waiting_item:

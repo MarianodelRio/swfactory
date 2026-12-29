@@ -108,7 +108,7 @@ def _sensitive_of(record: State | None, ctx: Context, worktree: bool = True) -> 
     return sensitive_state(record, base, task_context.workspace_path(record), cfg, worktree) if base else []
 
 
-def sensitive_shown(task_id: str, record: State | None, ctx: Context) -> list[dict[str, Any]]:
+def sensitive_shown(record: State | None, ctx: Context) -> list[dict[str, Any]]:
     try:
         return _sensitive_of(record, ctx)
     except FactoryError:  # showing a task never fails for this

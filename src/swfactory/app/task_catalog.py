@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 from typing import Any, cast
 
 from swfactory.app import replies
 from swfactory.app.task_context import Context
+from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, task_states
 from swfactory.domain.records import LeadTold
@@ -74,14 +74,6 @@ _catalog_lock = threading.Lock()
 _catalog_cache: dict[str, dict[str, tuple[tuple[Any, ...], bool, str | None, list[dict[str, Any]]]]] = {}
 
 
-def _file_stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    return st.st_mtime_ns, st.st_size
-
-
 def catalog(ctx: Context, sync: bool = True, *, errors: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """Every task of every approved, not rejected change: id -> task definition plus `change`
     and whether the change's approval is still valid. Syncs each change with its design first,
@@ -100,7 +92,7 @@ def catalog(ctx: Context, sync: bool = True, *, errors: list[str] | None = None)
         present.add(change_id)
         design_file = folder / "design.md"
         approval_file = folder / "approval.json"
-        stamp = (_file_stamp(design_file), _file_stamp(tasks_file), _file_stamp(approval_file))
+        stamp = (system.file_stamp(design_file), system.file_stamp(tasks_file), system.file_stamp(approval_file))
         hit = dir_cache.get(change_id)
         if hit is not None and hit[0] == stamp:
             approved, digest, folder_tasks = hit[1], hit[2], hit[3]

@@ -95,6 +95,7 @@ def test_designer_launches_tell_the_agent_the_person_language(project, store, fa
         '[agents]\nlead = "claude"\n[language]\nartifacts = "en"\nperson = "es"\n',
         encoding="utf-8",
     )
+    ctx = task_context.Context(project.root, store)  # a Context reads the config once: a new command sees the edit
     redesign = planning.request_redesign(CHANGE, TASK, "Add timezone validation", ctx)[0]
     redesign_prompt = runs.take_prompt(store.root, redesign["new_run"]) or ""
     assert _assert_person_instruction(redesign_prompt, "Spanish") == _assert_person_instruction(

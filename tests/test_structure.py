@@ -47,9 +47,7 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
-ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
-    ('board.details', 'app.design._task_block'),
-}
+ALLOWED_PRIVATE_USES: set[tuple[str, str]] = set()
 
 # Target layer hierarchy (lower number = lower layer; imports may only point downward or sideways).
 LAYERS: dict[str, int] = {

@@ -229,11 +229,11 @@ class Workaround:
 
     id: str
     since: str
-    detect: Callable[[Path, dict[str, Any]], str | None]  # (root, loaded config) -> evidence
+    detect: Callable[[dict[str, Any]], str | None]  # (loaded config) -> evidence
     advice: str
 
 
-def _shell_wrapped_checks(root: Path, loaded: dict[str, Any]) -> str | None:
+def _shell_wrapped_checks(loaded: dict[str, Any]) -> str | None:
     """Checks (and `[verify] ready`) written as `bash -c '…'` or `sh -c '…'`."""
     commands = {f"checks.{name}": check["command"] for name, check in loaded["checks"].items()}
     if "ready" in loaded["verify"]:
@@ -268,4 +268,4 @@ WORKAROUNDS = (
 
 def obsolete(root: Path, loaded: dict[str, Any]) -> list[dict[str, str]]:
     return [{"id": w.id, "since": w.since, "evidence": mask_secrets(evidence), "advice": w.advice}
-            for w in WORKAROUNDS if (evidence := w.detect(root, loaded))]
+            for w in WORKAROUNDS if (evidence := w.detect(loaded))]

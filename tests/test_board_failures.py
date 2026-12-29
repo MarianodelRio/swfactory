@@ -299,7 +299,7 @@ def test_sensitive_category_appears_after_an_edit_in_an_already_dirty_file(worki
     assert task_in(collect(working, home))["sensitive"] == []
     target.write_text("x = 1\ncharge_card()\n")
     monkeypatch.setattr(board_collect, "SENSITIVE_SECONDS", 0.0)
-    truth = task_approvals.sensitive_shown("CHG-0012-01", ctx.store.read_task("CHG-0012-01"), ctx)
+    truth = task_approvals.sensitive_shown(ctx.store.read_task("CHG-0012-01"), ctx)
     assert [c["category"] for c in truth] == ["money"]
     assert [c["category"] for c in task_in(collect(working, home))["sensitive"]] == ["money"]
 
