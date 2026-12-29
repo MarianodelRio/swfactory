@@ -8,7 +8,14 @@ from typing import Any
 
 from swfactory.app import design, planning
 from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir
-from swfactory.core.output import EXIT_PRECONDITION, Compact, FactoryError
+from swfactory.core.output import (
+    EXIT_PRECONDITION,
+    Compact,
+    FactoryError,
+    compact,
+    ok_envelope,
+    render,
+)
 from swfactory.store import config, paths
 from swfactory.store.state import TaskStore
 
@@ -26,7 +33,20 @@ def _design(data: dict[str, Any]) -> dict[str, Any]:
         return data
     kept: dict[str, Any] = {key: data[key] for key in ("change", "digest", "state", "problems") if key in data}
     kept["tasks"] = [{key: task[key] for key in ("id", "title", "state") if key in task} for task in data["tasks"]]
+    if "command_warnings" in data:
+        kept["command_warnings"] = data["command_warnings"]
     return kept
+
+
+def _show_text(data: dict[str, Any]) -> str:
+    """`design show` for a person: each command warning is its sentence, not its fields."""
+    shown = dict(compact(SHOWN, data))
+    if found := shown.get("command_warnings"):
+        shown["command_warnings"] = [warning["message"] for warning in found]
+    return render(ok_envelope(shown), False)
+
+
+SHOWN = Compact(_design, ("tasks", "problems", "command_warnings"))
 
 
 def design_register(args: argparse.Namespace) -> Result:
@@ -103,7 +123,7 @@ DESIGN = Group(
                      "design register --slug only goes with reserving a new change (no id)"),
             ),
             handler=design_register,
-            compact=Compact(_design, ("tasks", "problems")),
+            compact=SHOWN,
             examples=((), (CHANGE_ID,)),
         ),
         Command(
@@ -111,7 +131,9 @@ DESIGN = Group(
             help="show a change",
             args=(CHANGE,),
             handler=design_show,
-            compact=Compact(_design, ("tasks", "problems")),
+            compact=SHOWN,
+            markdown=_show_text,
+            markdown_unless_full=True,
             examples=((CHANGE_ID,),),
         ),
         Command(
@@ -125,7 +147,7 @@ DESIGN = Group(
                     help="approve although the critical review is running, has blockers or saw another version"),
             ),
             handler=design_approve,
-            compact=Compact(payload=("tasks",)),
+            compact=Compact(payload=("tasks", "command_warnings")),
             examples=((CHANGE_ID,),),
         ),
         Group(

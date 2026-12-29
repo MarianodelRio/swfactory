@@ -23,7 +23,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -31,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git
-from swfactory.app import sync, task_catalog, workspaces
+from swfactory.app import command_check, sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.languages import say
@@ -470,45 +469,6 @@ def _plain(body: str | None) -> str:
     return re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL).strip()
 
 
-def command_warnings(tasks: list[dict[str, Any]], root: Path, checks: dict[str, Any] | None = None) -> list[str]:
-    """AC commands whose program is not found here: a sentence instead of a command, or a tool
-    that `task verify` will not find either. A warning, since the workspace may differ. `checks`
-    are the project's, when the caller already loaded them."""
-    warnings = []
-    if checks is None:
-        checks = config.load_config(root / ".factory/config.toml")["checks"]
-    for task in tasks:
-        commands: dict[tuple[str, str], list[str]] = {}  # (command, cwd) -> what runs it
-        for name, check in checks.items():
-            commands.setdefault((check["command"], check["cwd"]), []).append(f"check:{name}")
-        named = task.get("verification") or {}
-        for ac, how in (task.get("acceptance") or {}).items():
-            if how == "manual":
-                continue
-            cwd = ""
-            if isinstance(how, dict):
-                ref = verification.reference(how)
-                if ref is None or ref[1] not in (checks if ref[0] == "check" else named):
-                    continue
-                if ref[0] == "check":
-                    command, cwd = checks[ref[1]]["command"], checks[ref[1]]["cwd"]
-                else:
-                    command = named[ref[1]]
-            else:
-                command = how
-                commands.setdefault((command, ""), []).append(ac)
-            program = system.program(command)
-            if not (shutil.which(program) or (root / cwd / program).is_file()):
-                warnings.append(f"{task['id']}: {ac} runs '{program}', which is not found here: "
-                                "check it is a command, or make the AC manual")
-        for obligations in commands.values():
-            if len(obligations) > 1 and any(o.startswith("AC-") for o in obligations):
-                warnings.append(f"{task['id']}: duplicate command for {', '.join(obligations)}; "
-                                "use explicit shared check/verification references when one execution suffices")
-
-    return warnings
-
-
 def _find_cycle(tasks: list[dict[str, Any]], own: set[str]) -> list[str] | None:
     graph = {
         str(t.get("id")): [str(d) for d in t.get("depends_on") or [] if str(d) in own]
@@ -598,9 +558,9 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     text = _design_text(folder)
     checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
     parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
-    warnings = (scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
-                + brief_warnings(parsed["tasks"]))
-    return {"change": change_id, "digest": design_model.digest(text), **parsed}, warnings
+    commands, found = command_check.report(parsed["tasks"], changes_dir.parent.parent, checks)
+    warnings = scope_overlaps(parsed["tasks"]) + commands + brief_warnings(parsed["tasks"])
+    return {"change": change_id, "digest": design_model.digest(text), **parsed, "command_warnings": found}, warnings
 
 
 def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: Path) -> dict[str, Any]:
@@ -609,10 +569,12 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
     approval is decided on the main checkout's files, which own the shared task state."""
     folder = _folder(change_id, changes_dir)
     text = _design_text(folder)
+    found: list[dict[str, Any]] = []
     try:
-        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id),
-                              config.load_config(changes_dir.parent / "config.toml")["checks"])
+        checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
+        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
         problems: list[str] = []
+        found = command_check.report(parsed["tasks"], changes_dir.parent.parent, checks)[1]
     except FactoryError as exc:  # parse_design only raises design_invalid
         parsed, problems = {"acceptance_criteria": [], "tasks": []}, exc.details
 
@@ -645,6 +607,7 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
         "approval": approval,
         "rejection": rejection,
         "problems": problems,
+        "command_warnings": found,
         "critique": critique_status(change_id, store.root, text),
     }
 
@@ -755,9 +718,10 @@ def approve(
                                               change_id=change_id, ctx=Context(main_checkout, store),
                                               digest=current)
     warnings += sync.push_approvals(main_checkout, base)
-    warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
-    warnings += brief_warnings(parsed["tasks"])
-    return {"change": change_id, "digest": current, "commit": commit, "tasks": parsed["tasks"]}, warnings
+    commands, found = command_check.report(parsed["tasks"], changes_dir.parent.parent, checks)
+    warnings += commands + brief_warnings(parsed["tasks"])
+    return {"change": change_id, "digest": current, "commit": commit, "tasks": parsed["tasks"],
+            "command_warnings": found}, warnings
 
 
 def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,

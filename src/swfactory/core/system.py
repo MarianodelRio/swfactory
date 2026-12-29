@@ -115,11 +115,11 @@ def replace(source: Path, target: Path) -> None:
             time.sleep(RETRY_SECONDS)
 
 
-def temp_file(directory: Path, text: str) -> Path:
-    """A new hidden file in `directory` holding `text`, flushed to disk."""
+def temp_file(directory: Path, text: str, newline: str | None = None) -> Path:
+    """A new hidden file in `directory` holding `text`, flushed to disk; `newline` as in `open`."""
     fd, name = tempfile.mkstemp(dir=directory, prefix=".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as file:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
@@ -129,10 +129,13 @@ def temp_file(directory: Path, text: str) -> Path:
     return Path(name)
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """Write `text` to `path` so a reader sees the old file or the new one, never half of it."""
-    tmp = temp_file(path.parent, text)
+def write_atomic(path: Path, text: str, *, newline: str | None = None, keep_mode: bool = False) -> None:
+    """Write `text` to `path` so a reader sees the old file or the new one, never half of it. With
+    `keep_mode`, the new file keeps the permissions of the one it replaces."""
+    tmp = temp_file(path.parent, text, newline)
     try:
+        if keep_mode and path.exists():
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
         replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

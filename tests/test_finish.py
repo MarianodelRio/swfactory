@@ -612,3 +612,16 @@ def test_finish_without_summary_is_optional(ready_to_finish, capsys):
     assert code == 0, out
     assert "summary" not in out["data"]
     assert "summary" not in ready_to_finish["store"].read_task(TASK)
+
+
+def test_finish_passes_with_workspace_env(ready_to_finish, capsys):
+    """#555: verify recorded a digest with `[workspace.env]` that finish never matched."""
+    repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text() + '\n[workspace.env]\nAPP_PORT = "{port}"\n')
+    assert main(["task", "verify", TASK, "--json"]) == 0
+    capsys.readouterr()
+    deliver_review(workspace.parent)
+    capsys.readouterr()
+    code, out = finish(capsys)
+    assert code == 0, out

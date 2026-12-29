@@ -6,6 +6,7 @@ import yaml
 from conftest import CHANGE, cli
 from test_design_parse import VALID
 
+from swfactory.cli.dispatch import main
 from swfactory.store.state import TaskStore
 
 
@@ -248,3 +249,30 @@ def test_design_commands_work_when_change_exists_only_in_worktree(project, capsy
 def test_critique_start_rejects_unknown_agent(project, capsys):
     code, out = cli(capsys, "design", "critique", "start", CHANGE, "--agent", "unknown")
     assert code == 2
+
+
+def test_register_show_and_approve_give_the_command_warnings(project, capsys):
+    known_dependency(project.root)
+    write_design(project.root, text=VALID.replace(
+        '"pytest tests/integration/test_calendar.py"', '"bash scripts/no-such.sh"'))
+    code, out = cli(capsys, "design", "register", CHANGE)
+    assert code == 0, out
+    (found,) = out["data"]["command_warnings"]
+    assert (found["code"], found["file"], found["expected"]) == ("script_missing", "scripts/no-such.sh", False)
+    assert found["message"] in out["warnings"]
+
+    _, shown = cli(capsys, "design", "show", CHANGE)
+    assert shown["data"]["command_warnings"] == [found]
+    assert main(["design", "show", CHANGE]) == 0
+    text = capsys.readouterr().out
+    assert f"- {found['message']}" in text and "script_missing" not in text
+
+    _, approved = cli(capsys, "design", "approve", CHANGE, "--message", f"approve {CHANGE}")
+    assert approved["data"]["command_warnings"] == [found]
+    assert found["message"] in approved["warnings"]
+
+
+def test_show_of_an_invalid_design_has_no_command_warnings(project, capsys):
+    write_design(project.root)  # CHG-0007-03 is unknown here
+    _, shown = cli(capsys, "design", "show", CHANGE)
+    assert shown["data"]["problems"] and shown["data"]["command_warnings"] == []

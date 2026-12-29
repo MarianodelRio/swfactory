@@ -13,6 +13,7 @@ from test_verify import store as store  # noqa: F401
 
 from swfactory.adapters import runner
 from swfactory.app import design
+from swfactory.app.command_check import command_warnings
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
 from swfactory.domain import verification
@@ -89,7 +90,7 @@ def test_identical_legacy_commands_stay_independent(claimed, capsys, tmp_path):
     define(claimed, {"AC-01": cmd, "AC-02": cmd})
     cli(capsys, "task", "verify", TASK)
     assert counter.read_text() == "3"
-    warnings = design.command_warnings([{"id": TASK, "acceptance": {"AC-01": cmd}}], claimed.root)
+    warnings = command_warnings([{"id": TASK, "acceptance": {"AC-01": cmd}}], claimed.root)
     assert any("duplicate command" in w and "explicit shared" in w for w in warnings)
 
 

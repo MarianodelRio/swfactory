@@ -18,6 +18,7 @@ from swfactory.app import (
     task_claim,
     task_cleanup,
     task_context,
+    task_evidence,
     task_execution,
     task_show,
     task_verify,
@@ -384,4 +385,4 @@ def test_workspace_env_change_invalidates_verify_digest(repo):
         encoding="utf-8",
     )
     cfg_after = config.load_config(cfg_path)
-    assert task_verify.policy_digest(cfg_before) != task_verify.policy_digest(cfg_after)
+    assert task_evidence.policy_digest(cfg_before) != task_evidence.policy_digest(cfg_after)

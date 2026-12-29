@@ -29,7 +29,7 @@ step. `--full` (next to `--json`, on every command) returns everything.
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |
 | `init --plan` | the plan without diffs (same plan id) |
-| `design show`, `design register` | change, digest, state, tasks (id, title, state) and problems |
+| `design show`, `design register` | change, digest, state, tasks (id, title, state), problems and `command_warnings` (`task`, `ac`, `code`, `command`, `message`, `file`, `expected`); as text, `design show` lists only their messages |
 | `check` | each check's status and seconds; for a failure, its last 20 lines and its log |
 
 In any command, a list of several records is shown as `{count, latest}` (unless the list is the
