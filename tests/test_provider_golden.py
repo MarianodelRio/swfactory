@@ -239,7 +239,7 @@ def test_launcher_writes_antigravity_hooks_file_before_launch(monkeypatch: pytes
                 "timeout": 10,
             }],
             "PreToolUse": [{
-                "matcher": "ask_question",
+                "matcher": "ask_question|run_command",
                 "hooks": [{
                     "type": "command",
                     "command": "'/opt/my tools/python3' -m swfactory agent-event antigravity.PreToolUse",

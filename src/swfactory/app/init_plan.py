@@ -56,6 +56,8 @@ class Plan:
         # The agents' own settings that mark the main checkout as trusted (ids "trust-claude", "trust-codex"):
         # outside the repository, applied only on the confirmation, each file backed up beside itself.
         self.trust: list[dict[str, Any]] = []
+        # Allow rules an agent's own settings lack (id "rules-antigravity"): handled like trust.
+        self.permissions: list[dict[str, Any]] = []
         self.terminal: dict[str, Any] = {}
         # Task workspaces whose branch has older Factory skills (id "workspace:<task>"): the lead
         # relaunched there (rework, recover) reads the skills of its own branch.
@@ -83,6 +85,7 @@ class Plan:
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
                 "agent_settings": self.agent_settings, "customized": self.customized, "config": self.config,
                 "obsolete": self.obsolete, "orca": self.orca, "terminal": self.terminal, "trust": self.trust,
+                "permissions": self.permissions,
                 "workspaces": self.workspaces, "warnings": self.warnings,
                 "languages": [{"code": lang.code, "name": lang.name, "native": lang.native}
                               for lang in languages.LANGUAGES.values()]}
@@ -263,6 +266,14 @@ def trust_items(report: dict[str, Any]) -> list[dict[str, Any]]:
                                   f"close {agent} sessions that use them first, since {agent} may rewrite the file "
                                   "while it runs and undo the change"})
     return items
+
+
+def rule_items(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """One item per installed agent whose own settings lack allow rules it needs."""
+    return [{"id": f"rules-{agent}", "agent": agent, "file": found["file"], "rules": found["missing"],
+             "note": f"lets {agent} run these commands without asking, in every repository of this machine; "
+                     f"close {agent} sessions first, since {agent} may rewrite the file and undo the change"}
+            for agent, found in report["permissions"].items() if found["missing"]]
 
 
 def orca_actions(root: Path, main_checkout: Path, report: dict[str, Any], plan: Plan) -> list[dict[str, Any]]:

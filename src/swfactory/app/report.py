@@ -103,6 +103,7 @@ def build(cwd: Path) -> dict[str, Any]:
             "repo": _guard(repo_job.result) if repo_job else None,
         }
         data["trust"] = _guard(lambda: _trust(root)) if root else None
+        data["permissions"] = _guard(_permissions) if root else None
     data["doctor"] = _guard(lambda: _doctor(root, problems)) if root else None
     return _redact(data, root)
 
@@ -179,6 +180,15 @@ def _trust(root: Path | None) -> dict[str, Any]:
         if states:
             found[agent] = (trust.UNREADABLE if trust.UNREADABLE in states else
                             trust.UNTRUSTED if trust.UNTRUSTED in states else trust.TRUSTED)
+    return found
+
+
+def _permissions() -> dict[str, Any]:
+    """Per installed agent that needs saved allow rules: a state and the missing rules, never a path."""
+    found: dict[str, Any] = {}
+    for target in trust.rule_targets():
+        state, missing, _ = trust.check_rules(target)
+        found[target.agent] = {"state": state, "missing": missing}
     return found
 
 

@@ -16,6 +16,7 @@ from swfactory.core.output import FactoryError
 from swfactory.store import config
 
 NOT_TRUSTED = "does not trust"
+NO_RULE = "has no saved allow rule"
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
 PYTHON_RUNNERS = (("uv.lock", "uv run "), ("poetry.lock", "poetry run "), ("pdm.lock", "pdm run "))
 NODE_RUNNERS = ("bun", "pnpm", "yarn", "npm")
@@ -124,6 +125,21 @@ def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[st
         for item in files:
             if item["state"] == trust.UNREADABLE:
                 warnings.append(f"trust of {agent} not checked: {item['problem']}")
+    return found
+
+
+def rule_facts(warnings: list[str]) -> dict[str, Any]:
+    """For each installed agent that needs saved allow rules, which ones its own settings lack."""
+    found: dict[str, Any] = {}
+    for target in trust.rule_targets():
+        state, missing, problem = trust.check_rules(target)
+        found[target.agent] = {"state": state, "file": str(target.file), "missing": missing,
+                               **({"problem": problem} if problem else {})}
+        if missing:
+            warnings.append(f"{target.agent} {NO_RULE} for {', '.join(missing)}, so those commands stay in its "
+                            f"sandbox: run /factory-init, or add them to permissions.allow in {target.file}")
+        if problem:
+            warnings.append(f"allow rules of {target.agent} not checked: {problem}")
     return found
 
 

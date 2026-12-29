@@ -80,6 +80,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     if configured is not None and not configured["checks"]:
         warnings.append("[checks] is empty in .factory/config.toml: a task needs at least one to finish")
     report["trust"] = init_detect.trust_facts(main_checkout, terminal, warnings)
+    report["permissions"] = init_detect.rule_facts(warnings)
     report["agent_settings"] = init_detect.agent_settings(root, configured, report["agents"])
     if (hint := init_detect.setup_hint(root, configured)) is not None:
         report["setup_hint"] = hint
@@ -133,7 +134,10 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     plan.language = (configured or config.DEFAULTS)["language"]["artifacts"]
     plan.terminal = report["terminal"]
     plan.trust = init_plan.trust_items(report)
-    plan.warnings = [w for w in report["warnings"] if not (plan.trust and f" {init_detect.NOT_TRUSTED} " in w)] + [
+    plan.permissions = init_plan.rule_items(report)
+    covered = [f" {marker} " for marker, items in ((init_detect.NOT_TRUSTED, plan.trust),
+                                                   (init_detect.NO_RULE, plan.permissions)) if items]
+    plan.warnings = [w for w in report["warnings"] if not any(marker in w for marker in covered)] + [
         w for provider in agent_providers.PROVIDERS for w in provider.init_warnings
     ]
 
@@ -252,10 +256,13 @@ def apply_init(
             warnings.append(f"Orca action {action['id']} failed: {exc.message}")
     trusted, more = init_apply.apply_trust(plan, excluded)
     warnings += more
+    allowed, more = init_apply.apply_rules(plan, excluded)
+    warnings += more
     updated, more = init_apply.update_workspaces(plan, excluded)
     warnings += more + doctor(root, main_checkout)["warnings"]
     data = {"backup": backup.name, "created": created, "modified": modified, "deleted": deleted,
             "customized": [c["path"] for c in plan.customized], "orca": results, "trust": trusted,
+            "permissions": allowed,
             "workspaces": updated}
     return data, warnings
 

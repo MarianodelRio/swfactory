@@ -85,7 +85,14 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    sessions that use that configuration before applying. Nothing is done for an agent that is not
    installed or that already trusts the repository.
    Antigravity has no trust item: swfactory gives it the folder's trust on each launch it makes, so
-   nothing is written in its own settings. If you open `agy` by hand, it asks once.
+   nothing about trust is written in its own settings. If you open `agy` by hand, it asks once.
+
+   For Antigravity it offers instead the **allow rules** that let its agents commit outside its
+   sandbox every time, without stopping to ask (item `rules-antigravity`, which you can leave out): `command(swfactory)`, `command(git add)`,
+   `command(git commit)` and `command(git switch)`, added to `permissions.allow` in
+   `~/.gemini/antigravity-cli/settings.json`. Only the missing ones are added, with the same backup and
+   the same care as trust. They apply to every repository on the machine; see
+   [limits](limits.md#antigravity) for what runs outside its sandbox.
 
    Init also adds Antigravity's **approval guard**: a `swfactory-approvals` entry in
    `.agents/hooks.json` (a `PreToolUse` hook that makes it ask before approving or rejecting a

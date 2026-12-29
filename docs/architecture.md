@@ -140,6 +140,7 @@ where every default means "nothing") living under `src/swfactory/adapters/agents
 - **Limits & usage**: `limit_sessions()`, `limit_window()`, `usage_args`, `usage_source`, `usage_windows()`.
 - **Models**: `accepts_catalog_model()`, `complete_model()`, `resolve_unlisted_model()`.
 - **Trust**: `trust_id`, `requires_trust_dir`, `trust_files()`, `trust_key()`, `edit_trust()`, `trust_fix_hint()`.
+- **Allow rules**: `permission_rules`, `permissions_file()`, `missing_permissions()`, `add_permissions()`.
 
 Core modules must not name a provider: `tests/test_structure.py` (`test_no_new_provider_literals`,
 `ALLOWED_PROVIDER_LITERALS`) fails if a provider name literal appears outside `src/swfactory/adapters/agents/`, and
