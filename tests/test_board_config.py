@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,21 @@ def test_set_git_cleanup_updates_toml_preserving_comments_and_other_keys(tmp_pat
     with pytest.raises(FactoryError) as exc:
         store_config.set_git_cleanup(tmp_path, state_dir, False)
     assert exc.value.exit_code == EXIT_PRECONDITION
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+def test_set_git_cleanup_keeps_the_rest_of_the_file_as_it_was(tmp_path: Path, ending: str) -> None:
+    """#560: the switch changed secrets-like values to `[redacted]`, the mode and the line endings."""
+    path = tmp_path / ".factory" / "config.toml"
+    path.parent.mkdir()
+    lines = ["schema_version = 1", "", "[checks]", 'test = "DB_PASSWORD=localdev pytest -q"',
+             'e2e = "pytest --url postgres://user:pass@localhost/db"', "", "[git]", "cleanup = true", ""]
+    path.write_bytes(ending.join(lines).encode())
+    path.chmod(0o644)
+    store_config.set_git_cleanup(tmp_path, tmp_path / "state", False)
+    assert path.read_bytes() == ending.join(lines).replace("cleanup = true", "cleanup = false").encode()
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o644
 
 
 def test_board_config_route_validates_and_updates(live) -> None:  # noqa: F811

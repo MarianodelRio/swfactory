@@ -14,7 +14,7 @@ from typing import Any
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import hosts
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.verification import Check as Check
 
 SCHEMA_VERSION = 1
@@ -484,11 +484,15 @@ def set_git_cleanup(main_checkout: Path, state_dir: Path, cleanup: bool) -> tupl
     with system.exclusive_lock(state_dir / ".config.mutex"):
         if path.exists():
             load_config(path)
-            body = path.read_text(encoding="utf-8-sig")
-            candidate = _update_git_cleanup_toml(body, cleanup)
+            raw = path.read_bytes().decode("utf-8-sig")
+            ending = "\r\n" if "\r\n" in raw else "\n"
+            candidate = _update_git_cleanup_toml(raw.replace("\r\n", "\n"), cleanup)
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             val = "true" if cleanup else "false"
             candidate = f"schema_version = {SCHEMA_VERSION}\n\n[git]\ncleanup = {val}\n"
-        system.write_atomic(path, mask_secrets(candidate))
+            ending = "\n"
+        # The person's own file, changed only in `true`/`false`: written as it is (masking would rewrite
+        # their commands), with its permissions and line endings.
+        system.write_atomic(path, candidate.replace("\n", ending), newline="", keep_mode=True)
     return {"git": {"cleanup": cleanup}}, []
