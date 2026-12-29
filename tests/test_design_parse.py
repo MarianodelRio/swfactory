@@ -329,3 +329,10 @@ def test_task_sections_are_the_goal_the_task_criteria_and_the_paragraphs_that_na
     assert found["Implementation notes"] == "`src/bookings/` holds the model."  # its scope; not src/other
     assert "Approach" not in found  # no paragraph names it
     assert task_sections(text, second)["Approach"] == "CHG-0012-02 retries the sync."
+
+
+def test_a_task_may_set_ci_checks_local():
+    local = VALID.replace("  complexity: normal\n", "  complexity: normal\n  ci_checks: local\n", 1)
+    assert parse_design(local, "CHG-0012", KNOWN)["tasks"][0]["ci_checks"] == "local"
+    errors = errors_of(local.replace("ci_checks: local", "ci_checks: skip"))
+    assert any("ci_checks 'skip' must be 'local'" in e for e in errors)

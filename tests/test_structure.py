@@ -12,6 +12,8 @@ import ast
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parent.parent
 SRC = ROOT / "src" / "swfactory"
 
@@ -644,6 +646,7 @@ def test_pilot_safety_boundaries() -> None:
                     )
 
 
+@pytest.mark.integration
 def test_write_allowlists_replaces_blocks_and_never_raises_size_limits(tmp_path: Path) -> None:
     import subprocess
     import sys

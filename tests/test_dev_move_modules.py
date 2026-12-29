@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("move_modules", REPO_ROOT / "scripts" / "dev" / "move_modules.py")
 assert _spec and _spec.loader
@@ -70,6 +72,7 @@ def test_structure_allow_lists_follow_the_moves_and_flat_layer_shrinks() -> None
     )
 
 
+@pytest.mark.integration
 def test_a_move_in_a_scratch_repo_moves_the_file_and_makes_an_empty_package(tmp_path: Path) -> None:
     root = tmp_path
     pkg = root / "src" / "swfactory"
@@ -94,6 +97,7 @@ def test_a_move_in_a_scratch_repo_moves_the_file_and_makes_an_empty_package(tmp_
     assert (pkg / "user.py").read_text(encoding="utf-8") == "from swfactory.core import output\n\nY = output.X\n"
 
 
+@pytest.mark.integration
 def test_a_package_moves_as_a_folder(tmp_path: Path) -> None:
     pkg = tmp_path / "src" / "swfactory"
     (pkg / "actions").mkdir(parents=True)

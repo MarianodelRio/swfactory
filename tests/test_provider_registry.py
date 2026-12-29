@@ -75,6 +75,7 @@ def test_command_uses_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert agents.program("antigravity") == [sys.executable, "fake-agy"]
 
 
+@pytest.mark.integration
 def test_probe_version_uses_provider_program_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     script = tmp_path / "fake_agy.py"
     script.write_text("import sys; print('agy 1.2.3')\n", encoding="utf-8")

@@ -47,6 +47,7 @@ def test_grace_seconds(monkeypatch):
     assert run_control.grace_seconds() == run_control.DEFAULT_GRACE
 
 
+@pytest.mark.integration
 def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_ours(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -68,6 +69,7 @@ def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_our
     assert saw["cwd"] == str(work.resolve()) or saw["cwd"] == str(work)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
     state = tmp_path / "state"
@@ -89,6 +91,7 @@ def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
         assert sum(1 for a in argv if a.startswith("hooks.")) == len(agents.CODEX_EVENTS)
 
 
+@pytest.mark.integration
 def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, "codex")
@@ -99,6 +102,7 @@ def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
     assert runs.read(state, run["id"])["session_id"] is None
 
 
+@pytest.mark.integration
 def test_the_launcher_uses_the_real_prompt_from_the_side_file_once(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -113,6 +117,7 @@ def test_the_launcher_uses_the_real_prompt_from_the_side_file_once(tmp_path):
     assert json.loads(seen.read_text())["argv"][-1] == "do the work"  # without it, the record's copy
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_a_run_with_a_resume_session_resumes_it_at_its_first_start(tmp_path, provider):
     state = tmp_path / "state"
@@ -130,6 +135,7 @@ def test_a_run_with_a_resume_session_resumes_it_at_its_first_start(tmp_path, pro
     assert runs.read(state, run["id"])["session_id"] == "sess-9"
 
 
+@pytest.mark.integration
 def test_a_missing_program_is_a_launch_failure(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -139,6 +145,7 @@ def test_a_missing_program_is_a_launch_failure(tmp_path):
     assert (record["status"], record["end_reason"]) == ("finished", "launch_failed") and record["error"]
 
 
+@pytest.mark.integration
 def test_a_missing_run_and_a_busy_run(tmp_path):
     state = tmp_path / "state"
     missing = run_to_end(state, "nope-1")
@@ -151,6 +158,7 @@ def test_a_missing_run_and_a_busy_run(tmp_path):
     assert runs.read(state, run["id"])["status"] == "running"  # nothing was touched
 
 
+@pytest.mark.integration
 def test_control_channel_status_wrong_token_and_stop(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -179,6 +187,7 @@ def test_control_channel_status_wrong_token_and_stop(tmp_path):
     assert exc.value.code == "run_unreachable"
 
 
+@pytest.mark.integration
 def test_a_stubborn_agent_is_killed_after_the_grace(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -198,6 +207,7 @@ def test_a_stubborn_agent_is_killed_after_the_grace(tmp_path):
         wrapper.wait()
 
 
+@pytest.mark.integration
 def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, "codex")  # Codex's session id comes from its hook: not known yet
@@ -215,6 +225,7 @@ def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tm
         wrapper.wait()
 
 
+@pytest.mark.integration
 def test_restart_resumes_the_session_with_the_prompt(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -240,6 +251,7 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
         wrapper.wait()
 
 
+@pytest.mark.integration
 def test_the_agent_commands_of_the_cli(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -253,6 +265,7 @@ def test_the_agent_commands_of_the_cli(tmp_path):
     assert gone.returncode == 5 and "run_unreachable" in gone.stderr
 
 
+@pytest.mark.integration
 def test_a_non_ascii_token_and_a_silent_client_do_not_hurt_the_launcher(tmp_path):
     import json as jsonlib
     import socket
@@ -294,6 +307,7 @@ def test_a_graceful_windows_stop_reaches_only_the_agents_group(monkeypatch):
     assert sent == [(1, 4242)]
 
 
+@pytest.mark.integration
 def test_a_launcher_that_comes_late_cannot_claim_an_abandoned_run(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -334,6 +348,7 @@ def setup_hook(tmp_path, body):
             "at": None}
 
 
+@pytest.mark.integration
 def test_setup_runs_before_the_agent_and_is_recorded(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -348,6 +363,7 @@ def test_setup_runs_before_the_agent_and_is_recorded(tmp_path):
     assert record["end_reason"] == "exited"
 
 
+@pytest.mark.integration
 def test_launches_in_one_workspace_run_setup_once(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -365,6 +381,7 @@ def test_launches_in_one_workspace_run_setup_once(tmp_path):
     assert all(runs.read(state, r["id"])["setup"]["exit_code"] == 0 for r in runs_)
 
 
+@pytest.mark.integration
 def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -379,6 +396,7 @@ def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
     assert record["child"] is None
 
 
+@pytest.mark.integration
 def test_the_setup_output_is_masked(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -388,6 +406,7 @@ def test_the_setup_output_is_masked(tmp_path):
     assert done.returncode == 0 and secret not in done.stdout and "token=" in done.stdout
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="signals are POSIX")
 def test_terminating_the_launcher_ends_a_long_setup(tmp_path):
     import signal
@@ -415,6 +434,7 @@ def test_terminating_the_launcher_ends_a_long_setup(tmp_path):
     assert wait_for(gone, 15, "the setup hook to end")
 
 
+@pytest.mark.integration
 def test_claude_mcp_reaches_the_launched_agent(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
@@ -431,6 +451,7 @@ def test_claude_mcp_reaches_the_launched_agent(tmp_path):
     assert json.loads(argv[idx + 1]) == {"mcpServers": {"context7": {"command": "echo"}}}
 
 
+@pytest.mark.integration
 def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypatch):
     from swfactory.supervisor import launcher
 
@@ -468,6 +489,7 @@ def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypa
     assert launcher.agent_usage("antigravity") is None
 
 
+@pytest.mark.integration
 def test_run_control_loads_without_launcher():
     code = (
         "import sys; import swfactory.app.run_control; "

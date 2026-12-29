@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from conftest import DESIGN, cli
 from launcher_support import set_liveness
 from test_board import (  # noqa: F401
@@ -129,6 +130,7 @@ def test_post_approval_designer_asking_raises_neither_attention_nor_why(working,
     assert chg["why"]["code"] == "designer_permission"
 
 
+@pytest.mark.integration
 def test_board_js_disables_approve_and_hides_ready_while_designer_busy(tmp_path):
     run_page(tmp_path, """(() => {
 Element.prototype.cloneNode = function () { return new Element(this.tag); };

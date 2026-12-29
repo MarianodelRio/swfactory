@@ -102,6 +102,7 @@ def alive_wrapper():
     return {"pid": os.getpid(), "start": system.process_start(os.getpid())}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("status", "wrapper", "age", "expected"), [
     ("finished", "alive", 0, "finished"),
     ("running", "alive", 0, "alive"),

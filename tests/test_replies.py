@@ -47,6 +47,7 @@ def stop(state, wrapper, run_id):
         wrapper.wait()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("role", ["lead", "designer"])
 @pytest.mark.parametrize("state_name", ["asking", "idle"])
 def test_the_text_resumes_the_same_session_in_the_same_terminal(tmp_path, role, state_name):
@@ -69,6 +70,7 @@ def test_the_text_resumes_the_same_session_in_the_same_terminal(tmp_path, role, 
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("state_name", "code"), [
     ("working", "agent_busy"), ("starting", "agent_busy"), (None, "agent_busy"),
     ("waiting", "needs_terminal"), ("limited", "needs_terminal"), ("error", "needs_terminal"),
@@ -86,6 +88,7 @@ def test_a_busy_or_blocked_agent_is_left_alone(tmp_path, state_name, code):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 def test_a_reviewer_cannot_be_answered(tmp_path):
     state, wrapper, first = started(tmp_path, role="reviewer")
     try:
@@ -97,6 +100,7 @@ def test_a_reviewer_cannot_be_answered(tmp_path):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 def test_an_old_question_is_stale_even_if_the_agent_still_asks(tmp_path):
     state, wrapper, first = started(tmp_path)
     try:
@@ -112,6 +116,7 @@ def test_an_old_question_is_stale_even_if_the_agent_still_asks(tmp_path):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 def test_of_two_simultaneous_replies_one_is_delivered(tmp_path):
     state, wrapper, first = started(tmp_path)
     outcomes, barrier = [], threading.Barrier(2)
@@ -137,6 +142,7 @@ def test_of_two_simultaneous_replies_one_is_delivered(tmp_path):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("text", ["", "   \n", "x" * 4001, "bell\x07here", "esc\x1b[31m", "nul\x00"])
 def test_text_that_cannot_be_sent_is_a_usage_error(tmp_path, text):
     state, wrapper, first = started(tmp_path)
@@ -152,6 +158,7 @@ def test_text_that_cannot_be_sent_is_a_usage_error(tmp_path, text):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 def test_the_text_is_never_kept_only_a_masked_excerpt(tmp_path):
     state, wrapper, first = started(tmp_path)
     text = f"{SECRET} " + "long " * 60
@@ -171,6 +178,7 @@ def test_the_text_is_never_kept_only_a_masked_excerpt(tmp_path):
         stop(state, wrapper, first["id"])
 
 
+@pytest.mark.integration
 def test_a_batch_program_with_unsafe_characters_is_refused_before_anything_stops(tmp_path, monkeypatch):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, agent_state="asking", session_id="s-1", last_event_at="t1")
@@ -189,6 +197,7 @@ def test_a_batch_program_with_unsafe_characters_is_refused_before_anything_stops
         supervisor.child.wait()
 
 
+@pytest.mark.integration
 def test_an_agent_without_a_known_session_is_refused(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, "codex")  # Codex tells its session id later, from a hook
@@ -278,6 +287,7 @@ def test_a_run_that_is_not_alive_needs_a_session_and_still_obeys_the_guards(tmp_
     assert missing.value.code == "run_not_found"
 
 
+@pytest.mark.integration
 def test_the_cli_reads_the_text_from_stdin_only(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, agent_state="working", session_id="s-1")
