@@ -15,7 +15,9 @@ no friction. Your feedback drives it, and every change it proposes comes with it
 1. **Analysis, without changing anything.** `swfactory doctor` reports Git, host CPU cores and memory
    (`machine`), the terminal agents will open in (`[terminal] open`, and what it resolves to now),
    Orca when it is installed (it is optional), the agents installed and whether each one trusts the
-   repository, `gh`, the projects of the repository and the commands they offer, CI jobs (and
+   repository, `gh`, the projects of the repository and the commands they offer, proposed `[checks]`
+   (from config, `Makefile`, `justfile`, `package.json`, Python tools/lockfiles, `go.mod` or
+   `Cargo.toml`), CI jobs (and
    `ci_parallel_tests`, whether CI runs `pytest` with `-n` or `--shard` while the local test
    command does not), Compose services, worktree hooks, GitHub's settings, instructions and
    documentation, and a previous swfactory installation.

@@ -17,7 +17,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
 from swfactory.adapters.agents import commands as agents
 from swfactory.adapters.agents.base import EventOutcome, RepoPlan
-from swfactory.app import limits, sessions, tokens
+from swfactory.app import limits, tokens
 from swfactory.app.task_context import Context
 from swfactory.board import collect
 from swfactory.core import system
@@ -313,4 +313,4 @@ def test_fake_provider_limits_tokens_and_sessions_do_not_crash(
     assert task_tokens["total"]["tokens"] is None
     assert task_tokens["roles"]["lead"]["unknown"] == ["session not found or without token counts"]
 
-    assert sessions.session_files("fakeagent", home, repo.root, [], []) == ([], [])
+    assert fake_provider.session_files(home, repo.root, [], []) == ([], [])

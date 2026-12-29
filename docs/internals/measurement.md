@@ -6,10 +6,10 @@ cost. For contributors and advanced users; the user-facing view is in
 
 ## Measurement and session attribution
 
-`task session-attach <task> --provider codex --session <id> --role validation` associates an
-external session with its task even outside the workspace. Roles are lead, review, validation
-and subagent; `--parent <id>` records known lineage. Register provider ids when available;
-never infer task ownership from proximity in time. Historical cwd discovery remains partial.
+A task's sessions are the ones its run records point to and the ones found in its workspace. Older
+versions could also register an external session on the task (`sessions` in its record, with a role of
+lead, review, validation or subagent and optional parent); `improve extract` still reads those.
+Task ownership is never inferred from proximity in time. Historical cwd discovery remains partial.
 
 `improve extract` separates raw records, unique calls, duplicate records and known/unknown/
 pending outcomes. `sources` identifies the files behind the numbers; their file paths come only

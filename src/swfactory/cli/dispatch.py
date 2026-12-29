@@ -118,6 +118,8 @@ def build_parser() -> Parser:
 
 _REDIRECTS: dict[tuple[str, str], str] = {
     ("idea", "show"): "swfactory idea list",
+    ("idea", "edit"): "swfactory board open",
+    ("idea", "drop"): "swfactory board open",
     ("task", "notes"): "swfactory task show <id>",
     ("task", "evidence"): "swfactory task show <id>",
     ("task", "status"): "swfactory task show <id>",

@@ -20,14 +20,14 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
   and the task it was on. Write one on the board (**+ Write down an idea…**; with only one field filled it is a
   note without title) or with `swfactory idea add "<text>" --title "<title>"`. Agents add `--from <task>` and
   `--file <path[:line]>`, and must then give a title and a separate text. A card has one button, **Design**;
-  clicking it opens the panel with the full text, **Design**, **Edit** (in place; `swfactory idea edit I-N
-  [--title ...] [--text ...]`) and **Dismiss** (`swfactory idea drop <idea>`, a second click confirms).
+  clicking it opens the panel with the full text, **Design**, **Edit** (in place) and **Dismiss** (a second
+  click confirms).
   **Design** opens an agent with `/factory-design` and the idea's title and text in the main checkout;
   designing is a conversation, so it continues in that agent's terminal. When the agent reserves the change (or
   starts a quick change with `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change
   becomes that feature (*in design*, with its agent) and keeps the title until the design has its own.
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
-  (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
+  (set from the menu in a feature), and never touch a design.
   Completed features in each group fold behind a `N completed` toggle; a search shows the ones it finds.
 - **Each feature** shows its state word, its tasks merged, and, opened, the goal of its design, its tasks
   (proposed ones until it is approved) and who builds each. **Read the design** opens it; **Approve** approves it
@@ -78,7 +78,7 @@ The header's **Config** (`⚙`) button opens a drawer with:
   Models are not chosen here: they come from `[models]`. Designs and the usage analysis still use `[agents]`.
 - **Execution**: **Tasks at once** (1–10) and **Cleanup after merge** (`git.cleanup` in `.factory/config.toml`).
 - **Appearance & alerts**: **Light** / **Dark** theme (following your system until you choose) and **Browser alerts**.
-- **Usage analysis**: **Analyze** (`swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal).
+- **Usage analysis**: **Analyze** opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal).
 
 A task stopped by a [usage limit](status.md#usage-limits) says until when on its card; resume it with
 `swfactory task resume <task>` once the limit resets (Autopilot does it by itself).

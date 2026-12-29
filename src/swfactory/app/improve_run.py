@@ -24,7 +24,7 @@ def start(since: str | None, all_sessions: bool, agent: str | None,
     if all_sessions and since is not None:
         raise FactoryError("usage_error", "--all cannot be combined with --since", EXIT_USAGE)
     if not all_sessions and not since:
-        raise FactoryError("usage_error", "improve start needs --since or --all", EXIT_USAGE)
+        raise FactoryError("usage_error", "an analysis needs a start date or all sessions", EXIT_USAGE)
     if since is not None:
         improve.window(since, None, ctx.main_checkout)
 

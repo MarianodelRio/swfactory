@@ -10,11 +10,10 @@ Role: `references/roles/lead.md`. Follow each answer's `next_step` or `next`.
    only if they are not enough. Read `docs/conventions.md`, `docs/working-agreements.md` and the cited decisions.
 2. If the task is `blocked`, a recovered attempt, has `record.rework`, or you were resumed or
    relaunched (then check `git status` first; do not start over): read `resume.md`.
-3. If `$SWFACTORY_RUN` is set, read `run.session_id` from `swfactory agent status "$SWFACTORY_RUN" --json`;
-   if present, attach it:
-   `swfactory task session-attach <task> --provider <claude|codex|antigravity> --session <id> --role lead --json`
-   (separate validation sessions use `--role validation`, with `--parent`). Otherwise skip this
-   step; never invent an id.
+
+To read anything: `swfactory status`, `swfactory task show <task>` (brief, notes, reviews), `swfactory idea list`,
+`swfactory design show CHG-N`. There are no other show/list verbs; if unsure run
+`swfactory <group> --help`, do not guess.
 
 In Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox (`BypassSandbox: true`) from the
 start. `state_unreachable` means a command ran inside it: run it again outside.

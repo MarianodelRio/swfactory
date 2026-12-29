@@ -458,3 +458,10 @@ def test_agent_event_cli_records_ask_question_inside_a_run(tmp_path: Path) -> No
     assert post.returncode == 0 and post.stdout == "" and post.stderr == ""
     resumed = runs.read(state, run["id"])
     assert resumed is not None and resumed["agent_state"] == "working" and resumed["question"] is None
+
+
+def test_prompt_notes_mention_grep_for_all_roles():
+    provider = antigravity.Antigravity()
+    for role in ("lead", "designer", "analyst", "reviewer"):
+        note = provider.prompt_note(role)
+        assert note is not None and "grep" in note and "rg" in note

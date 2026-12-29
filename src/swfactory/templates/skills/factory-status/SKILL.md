@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@20 -->
+<!-- factory-template: skills/factory-status@21 -->
 
 # /factory-status
 
@@ -22,6 +22,10 @@ module/function names, internal IDs and commands for implementer sections, or gi
 request.
 
 ## How things are going
+
+To read anything: `swfactory status`, `swfactory task show <task>` (brief, notes, reviews), `swfactory idea list`,
+`swfactory design show CHG-N`. There are no other show/list verbs; if unsure run
+`swfactory <group> --help`, do not guess.
 
 `swfactory status --json` (mention its warnings), then answer what was asked; `--full` only when
 the question needs more (agent, workspace, checkpoint, AC, reviews, PR). Summarize status and

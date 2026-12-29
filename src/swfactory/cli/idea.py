@@ -40,24 +40,6 @@ IDEA = Group(
             examples=(("x",), ("The details", "--title", "A headline", "--from", "CHG-1.1")),
         ),
         Command(
-            name="idea edit",
-            help="edit an idea's title or text",
-            args=(
-                IDEA_ID,
-                arg("--title", help="new short one-line title (empty to clear)"),
-                arg("--text", help="new description text"),
-            ),
-            handler=lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
-            examples=(("I-1",),),
-        ),
-        Command(
-            name="idea drop",
-            help="delete an idea",
-            args=(IDEA_ID,),
-            handler=lambda a: planning.drop_idea(state_dir(), a.idea),
-            examples=(("I-1",),),
-        ),
-        Command(
             name="idea design",
             help="start designing an idea with an agent",
             args=(
