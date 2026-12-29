@@ -3,10 +3,10 @@ import sys
 import pytest
 import yaml
 
+from swfactory.app.command_check import command_warnings
 from swfactory.app.design import (
     brief_warnings,
     command_problem,
-    command_warnings,
     next_change_id,
     parse_design,
     scope_overlaps,
@@ -232,6 +232,7 @@ def test_an_escaped_operator_is_text():
 def test_acceptance_programs_not_found_are_warned(tmp_path):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/check.sh").write_text("#!/bin/sh\n")
+    (tmp_path / "scripts/check.sh").chmod(0o755)
     tasks = [{"id": "CHG-1.1", "acceptance": {
         "AC-01": "python -c 'print(1)'", "AC-02": "manual", "AC-03": "scripts/check.sh --fast",
         "AC-04": "The calendar shows four occurrences", "AC-05": "no-such-tool-xyz run"}}]
