@@ -576,3 +576,32 @@ def test_doctor_warns_trust_and_permissions_only_for_configured_agents(project, 
     assert any("claude does not trust" in w for w in with_claude_reviewer["warnings"])
     assert any("skips permission prompts" in w for w in with_claude_reviewer["warnings"])
 
+
+def test_doctor_reads_config_and_datastore_warning_once(project, monkeypatch):
+    from swfactory.app import init, init_warnings
+    from swfactory.store import config
+
+    _verify_config(project.root, '[agents]\nlead = "claude"\n[checks]\ntest = "pytest"\n')
+    (project.root / "compose.yaml").write_text("services:\n  db:\n    image: postgres:18\n")
+    config_calls = 0
+    real_load = config.load_config
+
+    def counted_load(path):
+        nonlocal config_calls
+        config_calls += 1
+        return real_load(path)
+
+    datastore_calls = 0
+    real_ds = init_warnings.shared_test_environment_warning
+
+    def counted_ds(root):
+        nonlocal datastore_calls
+        datastore_calls += 1
+        return real_ds(root)
+
+    monkeypatch.setattr(config, "load_config", counted_load)
+    monkeypatch.setattr(init_warnings, "shared_test_environment_warning", counted_ds)
+    init.doctor(project.root, project.root)
+    assert config_calls == 1
+    assert datastore_calls == 1
+

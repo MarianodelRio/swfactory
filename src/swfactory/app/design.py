@@ -14,7 +14,7 @@ Raises FactoryError with these codes:
 - git_identity_missing (EXIT_PRECONDITION): `git config user.email` is not set.
 - design_copy_stale (EXIT_PRECONDITION): the change folder in this worktree differs from the
   main checkout's; run the command from the main checkout.
-Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_branch_unknown).
+Plus the codes of adapters/git (commit_failed, ...) and app/workspaces (base_branch_unknown).
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from typing import Any
 from swfactory.adapters import git
 from swfactory.app import command_check, sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
+from swfactory.core import clock
 from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import artifact_text, design_model
@@ -46,6 +47,7 @@ from swfactory.store.state import TaskStore, now
 
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
 CRITIQUE_STALE_MINUTES = 45  # a critique started and never answered after this long is abandoned
+CRITIQUE_TOO_FAST_SECONDS = 60  # a critique completed faster than this is flagged as suspiciously fast
 
 
 def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, Any]:
@@ -73,11 +75,11 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
         shown["status"] = "abandoned" if _abandoned(state_root, latest) else "running"
     else:
         shown["status"] = "reviewed" if same else "other_version"
-        started = _parse_time(latest.get("started_at"))
-        recorded = _parse_time(outcome.get("at"))
+        started = clock.parse_time(latest.get("started_at"))
+        recorded = clock.parse_time(outcome.get("at"))
         if started is not None and recorded is not None:
             elapsed = (recorded - started).total_seconds()
-            if elapsed < 60:
+            if elapsed < CRITIQUE_TOO_FAST_SECONDS:
                 shown["too_fast"] = True
                 shown["elapsed_seconds"] = max(0, int(elapsed))
     return shown
@@ -88,15 +90,8 @@ def _abandoned(state_root: Path, round_: CritiqueRound) -> bool:
     run_id = round_.get("run")
     if run_id and runs.liveness_of(state_root, run_id) == "finished":
         return True
-    started = _parse_time(round_.get("started_at"))
+    started = clock.parse_time(round_.get("started_at"))
     return started is not None and (datetime.now(UTC) - started).total_seconds() > CRITIQUE_STALE_MINUTES * 60
-
-
-def _parse_time(value: Any) -> datetime | None:
-    try:
-        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        return None
 
 
 def critique_warnings_say(change_id: str, critique: dict[str, Any]) -> list[Said | dict[str, str]]:
@@ -346,7 +341,8 @@ def approve(
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    if seen and seen != design_model.digest(text):
+    current = design_model.digest(text)
+    if seen and seen != current:
         raise FactoryError("design_changed", f"the design of {change_id} changed since it was shown: not approved",
                            EXIT_PRECONDITION, next="read the design again, then approve")
     removed = _removed_tasks(text, folder)
@@ -360,7 +356,6 @@ def approve(
     if removed:
         message = f"the design of {change_id} removes approved tasks"
         raise FactoryError("design_invalid", message, EXIT_PRECONDITION, removed)
-    current = design_model.digest(text)
     previous = designs.read_json(folder / "approval.json")
     if previous and previous.get("design_digest") == current:
         raise FactoryError("already_approved", f"{change_id} is already approved", EXIT_PRECONDITION)
@@ -377,7 +372,7 @@ def approve(
         raise FactoryError("critique_unconfirmed", f"{change_id} has a critical review to read before approving",
                            EXIT_PRECONDITION, asked,
                            next="approve again with --confirm-critique, only if the person still wants to")
-    email, base = _ready_to_commit(change_id, folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout, cfg)
     warnings = sync.refresh(main_checkout, store.root, base)
 
     approval = {
@@ -420,7 +415,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
     cfg = config.load_config(changes_dir.parent / "config.toml")
-    email, base = _ready_to_commit(change_id, folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout, cfg)
     warnings = sync.refresh(main_checkout, state_dir, base)
     rejection = {
         "change": change_id,
@@ -457,10 +452,11 @@ def _refuse_rejected(change_id: str, folder: Path) -> None:
         raise FactoryError("change_rejected", message, EXIT_PRECONDITION)
 
 
-def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple[str, str]:
+def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path,
+                     cfg: dict[str, Any] | None = None) -> tuple[str, str]:
     """The session is on the base branch and has a Git identity; return its email and the base."""
-    cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    base = workspaces.base_branch(main_checkout, cfg["git"].get("base"))
+    loaded = cfg if cfg is not None else config.load_config(main_checkout / ".factory" / "config.toml")
+    base = workspaces.base_branch(main_checkout, loaded["git"].get("base"))
     branch = git.current_branch(folder)
     if branch != base:
         where = branch or "a detached HEAD"

@@ -123,6 +123,12 @@ class TaskStore:
     def _claim(self, task_id: str) -> Path:
         return self._file(task_id, ".lock")
 
+    def task_ids(self) -> list[str]:
+        """Recorded task ids in sorted order (empty when the state directory does not exist)."""
+        if not self.root.is_dir():
+            return []
+        return [path.name.removesuffix(".events.jsonl") for path in sorted(self.root.glob("*.events.jsonl"))]
+
     def read_task(self, task_id: str) -> State | None:
         """The current state, rebuilt from the events if the JSON is missing or corrupted; None if
         the task has no state at all."""

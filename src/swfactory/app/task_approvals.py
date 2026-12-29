@@ -170,9 +170,10 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
                            f"(it touches: {touched}): an approval would cover nothing", EXIT_PRECONDITION,
                            next="approve a category the change touches, or wait until the agent changes its files")
     cwd, matched = task_context.workspace_path(record), found[category]["files"]
-    head = git.head(cwd) or "HEAD"
+    raw_head = git.head(cwd)
+    head = raw_head or "HEAD"
     entry: CategoryApproval = {
-        "category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
+        "category": category, "approved_at": now(), "note": note_text, "commit": raw_head,
         "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd)),
     }
     uncommitted = sorted(set(matched) & {p for kind in git.uncommitted(cwd) for p in kind})

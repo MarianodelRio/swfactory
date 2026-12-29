@@ -251,3 +251,12 @@ def test_claims_are_written_masked(tmp_path, monkeypatch):
     assert secret not in store._claim(TASK).read_text() and MASK in store._claim(TASK).read_text()
     store.reassign_claim(TASK, 2)
     assert secret not in store._claim(TASK).read_text() and MASK in store._claim(TASK).read_text()
+
+
+def test_task_ids_lists_recorded_tasks_in_sorted_order(tmp_path):
+    store = TaskStore(tmp_path / "missing")
+    assert store.task_ids() == []
+    store = TaskStore(tmp_path)
+    store.update_task("CHG-2.1", lambda s: s, "create")
+    store.update_task("CHG-1.1", lambda s: s, "create")
+    assert store.task_ids() == ["CHG-1.1", "CHG-2.1"]

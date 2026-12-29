@@ -74,7 +74,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     }
     # Whether the repository uses GitHub code scanning (true, false, or null when it cannot be known): the
     # `[git] code_scanning` decision is asked only when it does.
-    report["git"]["code_scanning"] = (github_adapter.code_scanning_enabled(root, 30)
+    report["git"]["code_scanning"] = (github_adapter.code_scanning_enabled(root, facts.GH_TIMEOUT)
                                       if report["gh"]["authenticated"] else None)
     if not any(report["agents"].values()):
         warnings.append("no agent was found (claude, codex or agy): install one, or check that it is on PATH")
@@ -103,10 +103,11 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += init_warnings.deploy_command_warnings(configured)
     warnings += init_warnings.permission_warnings(root, agents)
     warnings += init_warnings.stale_references(root)
-    warnings += init_warnings.shared_test_environment_warning(root)
-    warnings += init_warnings.verify_ready_warning(root)
-    warnings += init_warnings.check_command_warnings(root)
-    warnings += init_warnings.skill_drift_warnings(root)
+    shared_ds = init_warnings.shared_test_environment_warning(root)
+    warnings += shared_ds
+    warnings += init_warnings.verify_ready_warning(root, configured=configured, shared_datastore=bool(shared_ds))
+    warnings += init_warnings.check_command_warnings(root, configured=configured)
+    warnings += init_warnings.skill_drift_warnings(root, configured=configured)
     if configured is not None:
         warnings += trial.record_warnings(root, main_checkout, configured)
     report["problems"] = problems
@@ -173,7 +174,8 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
         if by_hand:
             plan.warnings.append(f"{init_config.CONFIG_PATH} lacks {', '.join(by_hand)}, which could not be inserted "
                                  "safely: add them by hand")
-    plan.obsolete = init_warnings.obsolete(root, config.load_config(root / init_config.CONFIG_PATH))
+    plan.obsolete = init_warnings.obsolete(
+        configured if configured is not None else config.load_config(root / init_config.CONFIG_PATH))
     text = init_config.config_text(root, report, plan.tracked, adr)
     plan.write(root, init_config.CONFIG_PATH, text, "add missing keys, record the version and template hashes")
     plan.orca = init_plan.orca_actions(main_checkout, report, plan)

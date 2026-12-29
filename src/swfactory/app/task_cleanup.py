@@ -257,8 +257,7 @@ def retry_cleanups(ctx: Context) -> list[str]:
         return []
     warnings: list[str] = []
     with system.exclusive_lock(ctx.store.root / ".cleanup.mutex"):
-        for path in sorted(ctx.store.root.glob("*.events.jsonl")):
-            task_id = path.name.removesuffix(".events.jsonl")
+        for task_id in ctx.store.task_ids():
             try:
                 record = ctx.store.read_task(task_id)
                 if not cleanup_pending(record, cfg):

@@ -102,7 +102,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
                 "review_agent": reviewers.review_agent(record, cfg),
                 "review_status": statuses,
                 "review_integration": review_status.covers_whole_change(task, record, ctx),
-                "freshness": (task_evidence.task_freshness(task, record, cfg, ctx)
+                "freshness": (task_evidence.task_freshness(record, cfg, ctx)
                               if record and record["state"] in task_views.ACTIVE else None),
                 "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
                 "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
@@ -159,7 +159,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
             data["sensitive"] = task_approvals.sensitive_shown(record, ctx)
             data["models"] = _helper_models(stored.get("attempts") or [], cfg)
             data["behind"] = _behind(record, ctx)
-            data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
+            data["freshness"] = task_evidence.task_freshness(record, cfg, ctx)
         if unfinished and (rework_round := task_cards.open_rework(stored)):
             data["rework"] = rework_round
         if ci_fix := stored.get("ci_fix"):

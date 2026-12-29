@@ -198,10 +198,10 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             warnings += mark_warnings
             if not mark_warnings:
                 ctx.store.update_task(task_id, lambda s: {**s, "evidence_commit": finished_at}, "evidence_status")
-        uncovered = (_uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx)
+        uncovered = (_uncovered(task_id, finished_at, branch, base, pull_request["number"], ctx)
                      if merge else None)
         if uncovered and uncovered[0] == "verify_needed":
-            uncovered = _verify_head(task_id, task, str(finished_at), branch, base, pull_request["number"], ctx,
+            uncovered = _verify_head(task_id, str(finished_at), branch, base, pull_request["number"], ctx,
                                      warnings)
             record = ctx.store.read_task(task_id) or record
         if uncovered:
@@ -219,7 +219,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
                 gate=_merge_gate(
                     lambda: _changed(task_id, attempts, pull_request["number"], ctx),
-                    lambda: _uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx),
+                    lambda: _uncovered(task_id, finished_at, branch, base, pull_request["number"], ctx),
                     _incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
                     gate_out),
                 on_update=lambda commit: _record_base_merge(task_id, commit, ctx),
@@ -396,7 +396,7 @@ def _since_finish(finished_at: str, branch: str, base: str, which: str, ctx: Con
     return git.run(["rev-list", which, f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split()
 
 
-def _uncovered(task_id: str, task: dict[str, Any], finished_at: str | None, branch: str, base: str,
+def _uncovered(task_id: str, finished_at: str | None, branch: str, base: str,
                number: int, ctx: Context) -> tuple[str, str] | None:
     """Why the branch holds something nothing has verified, as a code and the next step, or None."""
     stop = f"PR #{number} was not merged: "
@@ -405,14 +405,14 @@ def _uncovered(task_id: str, task: dict[str, Any], finished_at: str | None, bran
             f"{stop}{added} commit(s) were added after the task was finished, so its checks and review do not "
             f"cover them; run swfactory task rework {task_id} --feedback \"<what changed>\", or merge the PR "
             "yourself")
-    if finished_at and _hand_merged(task_id, task, finished_at, branch, base, ctx):
+    if finished_at and _hand_merged(task_id, finished_at, branch, base, ctx):
         return "verify_needed", (
             f"{stop}{base} was merged into {branch} after the task was finished and no passed verify covers the "
             f"result; run swfactory task verify {task_id}, then publish again")
     return None
 
 
-def _hand_merged(task_id: str, task: dict[str, Any], finished_at: str, branch: str, base: str,
+def _hand_merged(task_id: str, finished_at: str, branch: str, base: str,
                  ctx: Context) -> bool:
     """Whether a merge made after the finish, not by publish itself (its CI proves those), is not covered
     by the last passed verify. `[verify] after_update` and docs-only rules apply as for any base update."""
@@ -432,7 +432,7 @@ def _hand_merged(task_id: str, task: dict[str, Any], finished_at: str, branch: s
     return judge is None or task_evidence.stale_checks_reason(record, judge) is not None
 
 
-def _verify_head(task_id: str, task: dict[str, Any], finished_at: str, branch: str, base: str, number: int,
+def _verify_head(task_id: str, finished_at: str, branch: str, base: str, number: int,
                  ctx: Context, warnings: list[str]) -> tuple[str, str] | None:
     """Run the task's verify on the head about to be merged, which nothing covers: None once it passes."""
     stop = f"PR #{number} was not merged: {base} was merged into {branch} after the task was finished, and "
@@ -446,7 +446,7 @@ def _verify_head(task_id: str, task: dict[str, Any], finished_at: str, branch: s
             f"leave it at the last commit of {branch} and publish again")
     data, more = task_verify.verify(task_id, ctx)
     warnings.extend(more)
-    if data["status"] == "pass" and not _hand_merged(task_id, task, finished_at, branch, base, ctx):
+    if data["status"] == "pass" and not _hand_merged(task_id, finished_at, branch, base, ctx):
         return None
     failed = ", ".join(item["id"] for item in data["failed"]) or "the worktree changed while it ran"
     return "verify_failed", (
