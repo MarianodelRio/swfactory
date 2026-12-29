@@ -16,8 +16,10 @@ from swfactory.adapters import hosts
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.verification import Check as Check
+from swfactory.store import workspace_numbers
 
 SCHEMA_VERSION = 1
+MAX_PILOT_RUNNING = 10
 
 
 def _defaults() -> dict[str, Any]:
@@ -92,9 +94,10 @@ CI_CHECK_MODES = ("defer", "local")
 AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}", "{tag}")
-WORKSPACE_ENV_PLACEHOLDERS = ("{number}", "{id}", "{port}", *(f"{{port+{i}}}" for i in range(1, 10)))
+WORKSPACE_ENV_PLACEHOLDERS = (
+    "{number}", "{id}", "{port}", *(f"{{port+{i}}}" for i in range(1, workspace_numbers.BLOCK_SIZE))
+)
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
-_WORKSPACE_ENV_PLACEHOLDER = re.compile(r"(?<!\$)\{[^{}]*\}")
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -118,14 +121,6 @@ def load_config(path: Path) -> dict[str, Any]:
                 del config[key]["max_failed_rounds"]  # the older name, read when the new one is absent
         else:
             config[key] = value
-
-    memory = config.get("memory", {})
-    if not isinstance(memory, dict):
-        raise _invalid("memory must be a table")
-    for name in ("paths", "behavior_paths"):
-        value = memory.get(name, [])
-        if not isinstance(value, list) or not all(_relative_path(p) for p in value):
-            raise _invalid(f"memory.{name} must contain relative repository path globs")
 
     raw_language = raw.get("language")
     if not isinstance(raw_language, dict) or "person" not in raw_language:
@@ -165,18 +160,12 @@ def _read_old_models(config: dict[str, Any]) -> None:
             config["models"].setdefault(agent, {}).setdefault(role if kind == "model" else f"{role}_effort", value)
 
 
-def _validate(config: dict[str, Any]) -> None:
-    version = config["schema_version"]
-    if type(version) is not int or version != SCHEMA_VERSION:
-        raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
-    _str("orca.min_version", config["orca"]["min_version"])
-    _choice("terminal.open", config["terminal"]["open"], ("auto", *hosts.opener_names()))
-    config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
-    _bool("verify.exclusive", config["verify"]["exclusive"])
-    if "max_parallel" in config["verify"]:
-        _positive("verify.max_parallel", config["verify"]["max_parallel"])
-    if "ready" in config["verify"]:
-        ready = _check("verify.ready", config["verify"]["ready"])
+def _validate_verify(verify: dict[str, Any]) -> None:
+    _bool("verify.exclusive", verify["exclusive"])
+    if "max_parallel" in verify:
+        _positive("verify.max_parallel", verify["max_parallel"])
+    if "ready" in verify:
+        ready = _check("verify.ready", verify["ready"])
         if "timeout_minutes" in ready:
             raise _invalid("verify.ready has a fixed limit of 2 minutes: remove its timeout_minutes")
         if ready.get("ci"):
@@ -187,18 +176,42 @@ def _validate(config: dict[str, Any]) -> None:
             raise _invalid("verify.ready runs before any check: remove its slot")
         if not ready["command"].strip():
             raise _invalid("verify.ready must be a non-empty command")
-        config["verify"]["ready"] = ready
+        verify["ready"] = ready
+    _positive("verify.timeout_minutes", verify["timeout_minutes"])
+    _choice("verify.ci_checks", verify["ci_checks"], CI_CHECK_MODES)
+    _choice("verify.after_update", verify["after_update"], AFTER_UPDATE_MODES)
+
+
+def _validate_review(review: dict[str, Any]) -> None:
     for key in ("mode", *OLD_REVIEW_KEYS):
-        if key in config["review"]:
-            _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
+        if key in review:
+            _choice(f"review.{key}", review[key], REVIEW_MODES)
     # Validate the explicit limit and its legacy alias through the same rule.
     for key in ("max_rounds", "max_failed_rounds"):
-        if key in config["review"]:
-            _positive(f"review.{key}", config["review"][key])
-    instructions = config["review"].get("instructions", [])
+        if key in review:
+            _positive(f"review.{key}", review[key])
+    instructions = review.get("instructions", [])
     if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
         raise _invalid("review.instructions must be a list of repository-relative file paths, "
                        f"got {instructions!r}")
+
+
+def _validate(config: dict[str, Any]) -> None:
+    version = config["schema_version"]
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
+    _str("orca.min_version", config["orca"]["min_version"])
+    _choice("terminal.open", config["terminal"]["open"], ("auto", *hosts.opener_names()))
+    config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
+    _validate_verify(config["verify"])
+    _validate_review(config["review"])
+    memory = config.get("memory", {})
+    if not isinstance(memory, dict):
+        raise _invalid("memory must be a table")
+    for name in ("paths", "behavior_paths"):
+        value = memory.get(name, [])
+        if not isinstance(value, list) or not all(_relative_path(p) for p in value):
+            raise _invalid(f"memory.{name} must contain relative repository path globs")
     _bool("git.cleanup", config["git"]["cleanup"])
     _choice("git.code_scanning", config["git"]["code_scanning"], CODE_SCANNING_MODES)
     _choice("git.ci_fix", config["git"]["ci_fix"], CI_FIX_MODES)
@@ -214,12 +227,9 @@ def _validate(config: dict[str, Any]) -> None:
     port = config["board"]["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
-    _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
-    _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
-    _choice("verify.after_update", config["verify"]["after_update"], AFTER_UPDATE_MODES)
     max_running = config["pilot"]["max_running"]
-    if type(max_running) is not int or not 1 <= max_running <= 10:
-        raise _invalid(f"pilot.max_running must be an integer between 1 and 10, got {max_running!r}")
+    if type(max_running) is not int or not 1 <= max_running <= MAX_PILOT_RUNNING:
+        raise _invalid(f"pilot.max_running must be an integer between 1 and {MAX_PILOT_RUNNING}, got {max_running!r}")
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
@@ -238,25 +248,27 @@ def _validate_workspace(workspace: dict[str, Any]) -> None:
         raise _invalid(f"workspace.copy must be a list of repository-relative file globs, got {patterns!r}")
     if "port_base" in workspace:
         port_base = workspace["port_base"]
-        if type(port_base) is not int or not 1 <= port_base <= 65526:
-            raise _invalid(f"workspace.port_base must be a TCP port number in 1..65526, got {port_base!r}")
-    if "env" in workspace:
-        env = workspace["env"]
-        if not isinstance(env, dict):
-            raise _invalid(f"workspace.env must be a table, got {env!r}")
-        for name, value in env.items():
-            if not isinstance(name, str) or not name.strip():
-                raise _invalid(f"workspace.env keys must be non-empty strings, got {name!r}")
-            if name.upper().startswith(("SWFACTORY_", "ORCA_")):
-                raise _invalid(f"workspace.env.{name} cannot start with SWFACTORY_ or ORCA_")
-            if not isinstance(value, str):
-                raise _invalid(f"workspace.env.{name} must be a string, got {value!r}")
-            for placeholder in _WORKSPACE_ENV_PLACEHOLDER.findall(value):
-                if placeholder not in WORKSPACE_ENV_PLACEHOLDERS:
-                    raise _invalid(
-                        f"workspace.env.{name} has an unknown placeholder {placeholder}; "
-                        f"allowed: {{number}}, {{id}}, {{port}}, {{port+1}}..{{port+9}}"
-                    )
+        if type(port_base) is not int or not 1 <= port_base <= workspace_numbers.MAX_PORT_BASE:
+            raise _invalid(f"workspace.port_base must be a TCP port number in 1..{workspace_numbers.MAX_PORT_BASE}, "
+                           f"got {port_base!r}")
+    if "env" not in workspace:
+        return
+    env = workspace["env"]
+    if not isinstance(env, dict):
+        raise _invalid(f"workspace.env must be a table, got {env!r}")
+    for name, value in env.items():
+        if not isinstance(name, str) or not name.strip():
+            raise _invalid(f"workspace.env keys must be non-empty strings, got {name!r}")
+        if name.upper().startswith(("SWFACTORY_", "ORCA_")):
+            raise _invalid(f"workspace.env.{name} cannot start with SWFACTORY_ or ORCA_")
+        if not isinstance(value, str):
+            raise _invalid(f"workspace.env.{name} must be a string, got {value!r}")
+        for placeholder in workspace_numbers.PLACEHOLDER.findall(value):
+            if placeholder not in WORKSPACE_ENV_PLACEHOLDERS:
+                raise _invalid(
+                    f"workspace.env.{name} has an unknown placeholder {placeholder}; "
+                    f"allowed: {{number}}, {{id}}, {{port}}, {{port+1}}..{{port+{workspace_numbers.BLOCK_SIZE - 1}}}"
+                )
 
 
 def _validate_agents_mcp(mcp: Any) -> None:

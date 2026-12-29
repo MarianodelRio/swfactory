@@ -30,7 +30,8 @@ def until(condition):
 
 
 def waiting(root):
-    return [w["task"] for w in locks.verify_queue(root)["waiting"]]
+    queued = [(p["position"], task) for task, p in locks.verify_places(root).items() if p["state"] == "queued"]
+    return [task for _, task in sorted(queued)]
 
 
 class Waiter:
@@ -85,7 +86,7 @@ def test_waiters_take_the_lock_in_the_order_they_asked(tmp_path, capsys):
         until(lambda following=following: order[-1] == following)
     waiters[-1].finish()
     assert order == [TASK, A, B, C]
-    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
+    assert locks.verify_places(tmp_path) == {}
     assert not list((tmp_path / "locks" / "verify-queue").iterdir())
 
 
@@ -136,7 +137,7 @@ def test_a_leftover_holder_file_is_not_a_holder(tmp_path):
     (tmp_path / "locks").mkdir()
     (tmp_path / "locks" / "verify.lock").touch()
     (tmp_path / "locks" / "verify.holder").write_text(json.dumps({"task": A, "pid": 1, "started_at": "x"}))
-    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
+    assert locks.verify_places(tmp_path) == {}
 
 
 def test_the_queue_shows_in_task_show_and_status(claimed, capsys):  # noqa: F811
@@ -268,7 +269,7 @@ D = "CHG-0012-05"
 
 
 def holding(root):
-    return [h["task"] for h in locks.verify_queue(root)["holders"]]
+    return sorted(task for task, p in locks.verify_places(root).items() if p["state"] == "running")
 
 
 def test_two_slots_run_two_and_the_rest_wait_in_order(tmp_path, capsys):
@@ -281,8 +282,7 @@ def test_two_slots_run_two_and_the_rest_wait_in_order(tmp_path, capsys):
     until(lambda: waiting(tmp_path) == [C])
     fourth = Waiter(tmp_path, D, order, slots=2)
     until(lambda: waiting(tmp_path) == [C, D])
-    queue = locks.verify_queue(tmp_path)
-    assert queue["holder"]["task"] == A and holding(tmp_path) == [A, B]
+    assert holding(tmp_path) == [A, B]
     places = locks.verify_places(tmp_path)
     assert [places[t]["state"] for t in (A, B)] == ["running", "running"]
     assert [(places[t]["position"], places[t]["behind"]) for t in (C, D)] == [(1, B), (2, C)]
@@ -293,7 +293,7 @@ def test_two_slots_run_two_and_the_rest_wait_in_order(tmp_path, capsys):
     until(lambda: order == [A, B, C, D])
     third.finish()
     fourth.finish()
-    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
+    assert locks.verify_places(tmp_path) == {}
     assert f"waiting for the verify of {A}" in capsys.readouterr().err
 
 
@@ -429,7 +429,7 @@ def test_verify_runs_light_checks_outside_slot_then_queues_for_slot_checks(claim
     real = runner.run
 
     def spy(command, *args, **kwargs):
-        seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
+        seen.append((command, bool(locks._verifies(store.root)[0])))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(runner, "run", spy)
@@ -490,7 +490,7 @@ def test_check_runs_light_checks_outside_slot_then_queues_for_slot_checks(claime
     real = runner.run
 
     def spy(command, *args, **kwargs):
-        seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
+        seen.append((command, bool(locks._verifies(store.root)[0])))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(runner, "run", spy)

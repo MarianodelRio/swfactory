@@ -16,11 +16,10 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain.records import CritiqueRecord, CritiqueRound, CritiqueVerdict
 from swfactory.store import runs
@@ -28,10 +27,6 @@ from swfactory.store import runs
 SCHEMA_VERSION = 1
 VERDICTS = ("pass", "blockers")
 TEXT_LIMIT = 600
-
-
-def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _path(root: Path, change: str) -> Path:
@@ -63,7 +58,7 @@ def start(root: Path, change: str, design_digest: str, agent: str | None = None,
         round_: CritiqueRound = {
             "id": f"C{len(record['rounds']) + 1}",
             "design_digest": design_digest,
-            "started_at": now(),
+            "started_at": clock.now(),
             "agent": agent,
             "result": None,
         }
@@ -118,7 +113,7 @@ def result(root: Path, change: str, round_id: str | None, verdict: str, blockers
             )
         _require_critic(root, change, round_, run)
         round_["result"] = {
-            "at": now(),
+            "at": clock.now(),
             "verdict": checked_verdict,
             "blockers": [b[:TEXT_LIMIT] for b in blockers],
             "notes": (notes or "").strip()[:TEXT_LIMIT * 3] or None,

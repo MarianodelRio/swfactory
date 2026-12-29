@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory.core import clock, system
+from swfactory.core.clock import now as now
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain.records import (
     RunAgentState,
@@ -63,10 +64,6 @@ _run_cache_lock = threading.Lock()
 _run_cache: dict[str, dict[str, tuple[int, int, Run]]] = {}
 
 
-def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def root_from_env() -> Path | None:
     """The state folder the launcher passed to an agent (and its hooks), or None outside one."""
     value = os.environ.get(STATE_VARIABLE, "").strip()
@@ -99,14 +96,20 @@ def _mask(value: Any) -> Any:
     return value
 
 
-def _write(root: Path, run: Run) -> None:
-    """Mask and write atomically. The control token is ours (random hex), not content: left as is."""
+def _masked(run: Run) -> Run:
+    """Return a masked copy of `run`, keeping its random control token intact."""
     control = run.get("control")
     token = control.get("token") if control else None
-    masked = _mask(run)
-    if token is not None:
-        masked["control"]["token"] = token
-    system.write_atomic(_path(root, run["id"]), json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
+    masked = cast(Run, _mask(run))
+    masked_control = masked.get("control")
+    if token is not None and masked_control is not None:
+        masked_control["token"] = token
+    return masked
+
+
+def _write(root: Path, run: Run) -> None:
+    """Mask and write atomically. The control token is ours (random hex), not content: left as is."""
+    system.write_atomic(_path(root, run["id"]), json.dumps(_masked(run), indent=2, ensure_ascii=False) + "\n")
     with _run_cache_lock:
         if cached := _run_cache.get(str(root)):
             cached.pop(run["id"], None)
@@ -168,7 +171,7 @@ def create_run(root: Path, spec: RunSpec) -> Run:
             "resume_session": spec.resume_session, "setup": spec.setup, "subagents": [], "replies": [],
         }
         _write(root, run)
-    return read(root, run_id) or run
+    return _masked(run)
 
 
 def _prompt_path(root: Path, run_id: str) -> Path:
@@ -269,7 +272,7 @@ def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
         edited = copy.deepcopy(current)
         updated = fn(edited) or edited
         _write(root, updated)
-    return read(root, run_id) or updated
+    return _masked(updated)
 
 
 def list_runs(root: Path, subject: RunSubject | None = None) -> list[Run]:
@@ -337,7 +340,7 @@ def liveness(run: Run, at: datetime | None = None) -> str:
         return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
     if run["status"] == "created" and not wrapper:
         since = run.get("opened_at") or run["created_at"]  # a reopened run counts from its new terminal
-        age = (at or datetime.now(UTC)) - datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        age = (at or datetime.now(UTC)) - clock.parse(since)
         terminal = run.get("terminal")
         manual = terminal is not None and terminal.get("opener") == "manual"
         if age.total_seconds() > (MANUAL_GRACE_SECONDS if manual else CREATED_GRACE_SECONDS):
@@ -421,6 +424,38 @@ def _asked_by_tool(payload: dict[str, Any]) -> str | None:
     return " ".join(str(text).split()) if text else ""
 
 
+def _resolve_agent_state(
+    run: Run, name: str, kind: str, payload: dict[str, Any]
+) -> RunAgentState | None:
+    state: RunAgentState | None
+    if name == "notification":
+        run["notification"] = short(payload.get("message", ""))
+        state = ("waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt"
+                 else "working" if kind in WORKING_NOTIFICATIONS else None)
+    elif name == "stopfailure":
+        state = "limited" if str(payload.get("error", "")) in RATE_LIMIT_ERRORS else "error"
+    elif name in ("subagentstart", "subagentstop") and not payload.get("agent_type"):
+        state = None  # the agent's own helpers (prompt suggestions, side questions) say nothing
+    else:
+        state = EVENT_STATES.get(name)
+    question = _asked_by_tool(payload) if name in ("permissionrequest", "pretooluse") else None
+    if question is not None:  # the agent put a question to the person through its question tool
+        state = "asking"
+        run["question"] = short(question, 200) or None
+    elif name == "stop" and run["role"] in QUESTION_ROLES and asks_question(payload.get("last_assistant_message")):
+        state = "asking"
+        run["question"] = question_of(payload["last_assistant_message"])
+    current = run.get("agent_state")
+    if current == "asking" and name == "notification" and state == "waiting":
+        return None  # the dialog of a question already known says nothing more
+    if current in NEEDS_PERSON and (state == "idle" and name == "notification"
+                                    or name in ("subagentstart", "subagentstop")):
+        return None  # a helper or a idle reminder says nothing about an agent that waits or failed
+    if name == "sessionend":  # Claude fires it on /clear and on resume: the launcher says when it ended
+        return None if current in ("error", "limited") else "idle"  # a failure stays until it works again
+    return state
+
+
 def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -> None:
     """Put one hook event in the run: its session, transcript, state and, for Stop, the last message."""
     name = event.lower()
@@ -436,32 +471,7 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             run["session_id"] = payload["session_id"]
         if isinstance(payload.get("transcript_path"), str):
             run["transcript_path"] = payload["transcript_path"]
-        state: RunAgentState | None
-        if name == "notification":
-            run["notification"] = short(payload.get("message", ""))
-            state = ("waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt"
-                     else "working" if kind in WORKING_NOTIFICATIONS else None)
-        elif name == "stopfailure":
-            state = "limited" if str(payload.get("error", "")) in RATE_LIMIT_ERRORS else "error"
-        elif name in ("subagentstart", "subagentstop") and not payload.get("agent_type"):
-            state = None  # the agent's own helpers (prompt suggestions, side questions) say nothing
-        else:
-            state = EVENT_STATES.get(name)
-        question = _asked_by_tool(payload) if name in ("permissionrequest", "pretooluse") else None
-        if question is not None:  # the agent put a question to the person through its question tool
-            state = "asking"
-            run["question"] = short(question, 200) or None
-        elif name == "stop" and run["role"] in QUESTION_ROLES and asks_question(payload.get("last_assistant_message")):
-            state = "asking"
-            run["question"] = question_of(payload["last_assistant_message"])
-        current = run.get("agent_state")
-        if current == "asking" and name == "notification" and state == "waiting":
-            state = None  # the dialog of a question already known says nothing more
-        if current in NEEDS_PERSON and (state == "idle" and name == "notification"
-                                        or name in ("subagentstart", "subagentstop")):
-            state = None  # a helper or a idle reminder says nothing about an agent that waits or failed
-        if name == "sessionend":  # Claude fires it on /clear and on resume: the launcher says when it ended
-            state = None if current in ("error", "limited") else "idle"  # a failure stays until it works again
+        state = _resolve_agent_state(run, name, kind, payload)
         if state:
             run["agent_state"] = state
             if state != "asking":
