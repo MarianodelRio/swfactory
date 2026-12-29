@@ -44,8 +44,9 @@ def start(since: str | None, all_sessions: bool, agent: str | None,
             "/factory-improve --all" if all_sessions else f"/factory-improve --since {since}",
             lead, ROLE, cfg,
         )
-        launched = spawn.start(ctx.store.root, SUBJECT.copy(), ROLE, lead, prompt, str(ctx.main_checkout), TITLE,
-                               chosen["model"], chosen["effort"], where, mcp=mcp)
+        spec = runs.RunSpec(SUBJECT.copy(), ROLE, lead, prompt, str(ctx.main_checkout), TITLE,
+                            chosen["model"], chosen["effort"], mcp=mcp)
+        launched = spawn.start(ctx.store.root, spec, where)
         shown = {"agent": lead, "model": chosen["model"], "run": launched["id"], "scope": scope,
                  **spawn.receipt(launched),
                  "message": f"analysis started; {spawn.message(launched, conversation=False)}"}

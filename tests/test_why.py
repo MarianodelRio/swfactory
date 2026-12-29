@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -449,7 +450,7 @@ def test_app_why_to_merge_without_ci_is_partial(project, store, capsys) -> None:
 def test_explain_task_explicit_landing_none_does_not_read_lock(project, store, monkeypatch) -> None:  # noqa: F811
     from conftest import TASK
 
-    from swfactory.app import task_catalog, task_context
+    from swfactory.app import snapshot, task_catalog, task_context
     from swfactory.app import why as app_why
     from swfactory.store import locks
 
@@ -465,9 +466,11 @@ def test_explain_task_explicit_landing_none_does_not_read_lock(project, store, m
         return real_landing(root)
 
     monkeypatch.setattr(locks, "landing_holder", counted_landing)
-    app_why.explain_task(task, None, ctx, all_tasks=all_tasks, landing=None)
+    repo = replace(snapshot.read(ctx, catalog=all_tasks), landing=None)
+    calls = 0
+    app_why.explain_task(task, None, ctx, repo=repo)
     assert calls == 0
-    app_why.explain_task(task, None, ctx, all_tasks=all_tasks)
+    app_why.explain_task(task, None, ctx)
     assert calls == 1
 
 
@@ -558,7 +561,7 @@ def test_app_why_detects_open_subagent_without_status_key(project, store) -> Non
     from conftest import TASK
     from launcher_support import set_liveness
 
-    from swfactory.app import planning, task_catalog, task_context
+    from swfactory.app import planning, snapshot, task_catalog, task_context
     from swfactory.app import why as app_why
     from swfactory.store import runs
     from swfactory.store.state import empty_state
@@ -575,13 +578,15 @@ def test_app_why_detects_open_subagent_without_status_key(project, store) -> Non
         "attempts": [{"id": 1, "agent": "claude", "run": lead["id"], "started_at": AT}],
     }, "claim")
     all_tasks = task_catalog.catalog(ctx, sync=False)
-    lead_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, all_tasks=all_tasks, at=AT)
+    repo = snapshot.read(ctx, catalog=all_tasks)
+    lead_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, repo=repo, at=AT)
     assert lead_why["code"] == "working"
 
     # A stale unclosed subagent (> 45 min) no longer counts as running
     stale_at = "2026-12-28T23:00:00Z"
     runs.update(store.root, lead["id"], lambda r: r["subagents"][0].update(started="2026-12-28T20:00:00Z"))
-    stale_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, all_tasks=all_tasks, at=stale_at)
+    stale_repo = snapshot.read(ctx, catalog=all_tasks)
+    stale_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, repo=stale_repo, at=stale_at)
     assert stale_why["code"] == "agent_idle"
 
     # Idea-linked designer idle with an open subagent is seen by explain_changes too

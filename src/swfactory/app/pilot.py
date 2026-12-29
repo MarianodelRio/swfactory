@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git
-from swfactory.app import planning, task_catalog, task_context
+from swfactory.app import planning, snapshot, task_catalog, task_context
 from swfactory.app import why as app_why
 from swfactory.app.pilot_actions import ACTIONS, execute_action
-from swfactory.app.pilot_facts import RUNNING_STATES, UNSET, collect_facts, effective_max, facts_from_snapshot
+from swfactory.app.pilot_facts import RUNNING_STATES, collect_facts, effective_max, facts_from_snapshot
+from swfactory.app.snapshot import RepoSnapshot, TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import say
@@ -21,7 +22,6 @@ from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states
 from swfactory.store import pilot as store_pilot
-from swfactory.store import runs
 from swfactory.store.state import State
 
 __all__ = [
@@ -61,33 +61,14 @@ def activity_log(state_dir: Path, limit: int = ACTIVITY_LIMIT) -> list[dict[str,
 def _pilot_next(
     ctx: Context,
     pilot_state: Mapping[str, Any],
+    repo: RepoSnapshot,
     *,
     rows: Sequence[Mapping[str, Any]] | None = None,
     usage_entries: Sequence[Mapping[str, Any]] | None = None,
-    cfg: Mapping[str, Any] | None = None,
-    plan: Mapping[str, Any] | None = None,
-    catalog: Mapping[str, Mapping[str, Any]] | None = None,
-    records: Mapping[str, State | None] | None = None,
-    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-    places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = UNSET,
-    accounts: dict[str, Any] | None = None,
     active_action: tuple[str, str] | None = None,
 ) -> tuple[domain_pilot.PilotFacts, domain_pilot.Decision]:
     facts = collect_facts(
-        ctx,
-        pilot_state,
-        rows=rows,
-        usage_entries=usage_entries,
-        cfg=cfg,
-        plan=plan,
-        catalog=catalog,
-        records=records,
-        run_index=run_index,
-        places=places,
-        landing=landing,
-        accounts=accounts,
-        active_action=active_action,
+        ctx, pilot_state, repo=repo, rows=rows, usage_entries=usage_entries, active_action=active_action,
     )
     return facts, domain_pilot.decide(facts, pilot_state, clock.now())
 
@@ -96,21 +77,15 @@ def board_payload(
     ctx: Context,
     rows: list[dict[str, Any]],
     usage_entries: list[dict[str, Any]] | None,
-    cfg: Mapping[str, Any],
-    plan: Mapping[str, Any],
+    repo: RepoSnapshot,
     *,
     active_action: tuple[str, str] | None = None,
-    catalog: Mapping[str, Mapping[str, Any]] | None = None,
-    records: Mapping[str, State | None] | None = None,
-    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-    landing: Mapping[str, Any] | None = UNSET,
 ) -> dict[str, Any]:
     """The `pilot` object included in `/api/board`; the board passes what it already read."""
     pilot_state, warning = store_pilot.load(ctx.store.root)
-    max_running, max_source = effective_max(pilot_state, cfg)
+    max_running, max_source = effective_max(pilot_state, repo.cfg)
     facts, decision = _pilot_next(
-        ctx, pilot_state, rows=rows, usage_entries=usage_entries, cfg=cfg, plan=plan, active_action=active_action,
-        catalog=catalog, records=records, run_index=run_index, landing=landing,
+        ctx, pilot_state, repo, rows=rows, usage_entries=usage_entries, active_action=active_action,
     )
     engine = store_pilot.engine_status(ctx.store.root)
     if warning and not engine.get("error"):
@@ -142,7 +117,7 @@ def status(ctx: Context, *, full: bool = False) -> tuple[dict[str, Any], list[st
     pilot_state, warning = store_pilot.load(ctx.store.root)
     warnings = [warning] if warning else []
     max_running, max_source = effective_max(pilot_state, cfg)
-    facts, decision = _pilot_next(ctx, pilot_state, cfg=cfg, plan=plan)
+    facts, decision = _pilot_next(ctx, pilot_state, snapshot.read(ctx, cfg=cfg, planning_doc=plan))
     engine = store_pilot.engine_status(ctx.store.root)
     if warning and not engine.get("error"):
         engine = {**engine, "error": warning}
@@ -178,15 +153,7 @@ def status(ctx: Context, *, full: bool = False) -> tuple[dict[str, Any], list[st
 def status_summary(
     ctx: Context,
     rows: list[dict[str, Any]],
-    cfg: Mapping[str, Any],
-    plan: Mapping[str, Any],
-    *,
-    catalog: Mapping[str, Mapping[str, Any]] | None = None,
-    records: Mapping[str, State | None] | None = None,
-    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-    places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = None,
-    accounts: dict[str, Any] | None = None,
+    repo: RepoSnapshot,
 ) -> dict[str, Any] | None:
     """Summary for `swfactory status`; None when mode is copilot with no merge requested and no engine error."""
     pilot_state, warning = store_pilot.load(ctx.store.root)
@@ -194,20 +161,8 @@ def status_summary(
     err = engine.get("error") or warning
     if pilot_state["mode"] == "copilot" and not pilot_state["merge_requests"] and not err:
         return None
-    max_running, _ = effective_max(pilot_state, cfg)
-    facts, decision = _pilot_next(
-        ctx,
-        pilot_state,
-        rows=rows,
-        cfg=cfg,
-        plan=plan,
-        catalog=catalog,
-        records=records,
-        run_index=run_index,
-        places=places,
-        landing=landing,
-        accounts=accounts,
-    )
+    max_running, _ = effective_max(pilot_state, repo.cfg)
+    facts, decision = _pilot_next(ctx, pilot_state, repo, rows=rows)
     return {
         "mode": pilot_state["mode"],
         "paused": pilot_state["paused"],
@@ -364,7 +319,7 @@ def request_merge(ctx: Context, task_id: str, *, changed_by: str = "cli") -> tup
         record = ctx.store.update_task(task_id, forget, "merge_retry")
     held = {tid: entry for tid, entry in (store_pilot.read(ctx.store.root).get("held") or {}).items()
             if tid != task_id}
-    found = app_why.explain_task(task, record, ctx, ask_ci=True, pilot_held=held)
+    found = app_why.explain_task(task, record, ctx, extras=TaskExtras(pilot_held=held), ask_ci=True)
     if found["code"] in domain_pilot.REQUEST_BLOCKERS:
         raise FactoryError("merge_blocked", f"{task_id} cannot be merged: {found['text']} {found['next']}",
                            EXIT_PRECONDITION, next=found.get("command"))

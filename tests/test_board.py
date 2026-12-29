@@ -2257,9 +2257,9 @@ def test_a_designer_with_no_session_is_replaced_by_a_new_one(live, project, monk
     _, _, state, run = awaiting_designer(live, project, session=None)
     started = []
 
-    def start(root, subject, role, provider, prompt, cwd, title, model, effort, where, **kw):
-        record = runs.create(root, subject, role, provider, prompt, cwd, title)
-        started.append((subject, role, prompt))
+    def start(root, spec, opener):
+        record = runs.create_run(root, spec)
+        started.append((spec.subject, spec.role, spec.prompt))
         return record
 
     monkeypatch.setattr(planning.spawn, "start", start)

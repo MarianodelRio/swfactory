@@ -28,10 +28,10 @@ def claimed(project, store, capsys):
 def _fake_spawn(monkeypatch, state_dir, project_root):
     started = []
 
-    def fake_start(root, subject, role, provider, prompt, cwd, title, model=None, effort=None, where=None, **kw):
-        run = runs.create(root, subject, role, provider, prompt, str(cwd), title, model=model, effort=effort)
+    def fake_start(root, spec, opener):
+        run = runs.create_run(root, spec)
         runs.update(root, run["id"], lambda r: r.update(terminal={"opener": "manual", "ref": None}))
-        started.append((run, prompt))
+        started.append((run, spec.prompt))
         return runs.read(root, run["id"])
 
     monkeypatch.setattr(spawn, "start", fake_start)

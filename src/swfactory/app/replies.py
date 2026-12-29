@@ -31,10 +31,10 @@ def resume_in_new_run(ctx: Context, run: runs.Run, prompt: str) -> runs.Run:
         raise FactoryError("session_unknown", f"{run['id']} {why}, so it cannot be resumed", EXIT_PRECONDITION)
     terminal = run.get("terminal")
     where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
-    return spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
-                       run["title"], run.get("model"), run.get("effort"), where,
-                       review_id=run.get("review_id"), attempt=run.get("attempt"),
-                       resume_session=run["session_id"], mcp=run.get("mcp", "all"))
+    spec = runs.RunSpec(run["subject"], run["role"], run["provider"], prompt, run["cwd"], run["title"],
+                        run.get("model"), run.get("effort"), review_id=run.get("review_id"),
+                        attempt=run.get("attempt"), resume_session=run["session_id"], mcp=run.get("mcp", "all"))
+    return spawn.start(ctx.store.root, spec, where)
 
 
 def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kind: str = "answer",

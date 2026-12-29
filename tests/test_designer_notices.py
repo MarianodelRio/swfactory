@@ -288,9 +288,9 @@ def test_redesign_resumes_designer_closed_on_approval(project, monkeypatch):  # 
 
     resumed: list[tuple[str, str]] = []
 
-    def fake_start(root, subject, role, provider, prompt, cwd, title, model, effort, opener, **kw):
-        rec = runs.create(root, subject, role, provider, prompt, cwd, title)
-        resumed.append((kw.get("resume_session"), prompt))
+    def fake_start(root, spec, opener):
+        rec = runs.create_run(root, spec)
+        resumed.append((spec.resume_session, spec.prompt))
         return rec
 
     monkeypatch.setattr(spawn, "start", fake_start)

@@ -13,14 +13,15 @@ from swfactory.app import (
     limits,
     planning,
     review_status,
+    snapshot,
     task_approvals,
     task_cards,
-    task_catalog,
     task_cleanup,
     task_context,
     task_remote_checks,
     task_views,
 )
+from swfactory.app.snapshot import RepoSnapshot, TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time
@@ -31,11 +32,9 @@ from swfactory.domain.why import explain_task as domain_explain_task
 from swfactory.domain.why_planning import ChangeFacts, IdeaFacts, designer_busy
 from swfactory.domain.why_planning import explain_change as domain_explain_change
 from swfactory.domain.why_planning import explain_idea as domain_explain_idea
-from swfactory.store import designs, locks, runs
+from swfactory.store import designs, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
-
-_UNSET: Any = object()
 
 
 def compact_why(why: Why) -> dict[str, Any]:
@@ -99,62 +98,24 @@ def build_task_facts(
     task: Mapping[str, Any],
     record: State | None,
     ctx: Context,
+    repo: RepoSnapshot,
     *,
-    cfg: dict[str, Any],
-    all_tasks: Mapping[str, Mapping[str, Any]],
-    records: Mapping[str, State | None],
-    run_index: dict[tuple[str, str], list[runs.Run]],
-    planning_doc: Mapping[str, Any],
-    verify_places: Mapping[str, Mapping[str, Any]],
-    landing: Mapping[str, Any] | None,
-    accounts: dict[str, Any] | None,
+    extras: TaskExtras | None = None,
     ask_ci: bool = False,
     ask_base: bool = True,
-    liveness: str | None = None,
-    broken: bool | None = None,
-    statuses: Mapping[str, str] | None = None,
-    ci: Mapping[str, Any] | None = None,
-    scanning: Mapping[str, Any] | None = None,
-    merge_wait_error: str | None = None,
-    merge_wait_checked_at: str | None = None,
-    start_failed: Mapping[str, Any] | None = None,
-    starting_since: str | None = None,
-    pilot_held: Mapping[str, Any] | None = None,
-    sensitive: list[dict[str, Any]] | None = None,
-    unpublished: bool | None = None,
-    _visited: frozenset[str] = frozenset(),
     facts_cache: dict[str, TaskFacts] | None = None,
-    task_extras: Mapping[str, Mapping[str, Any]] | None = None,
+    task_extras: Mapping[str, TaskExtras] | None = None,
     at: str | None = None,
+    _visited: frozenset[str] = frozenset(),
 ) -> TaskFacts:
     task_id = str(task["id"])
     if facts_cache is not None and task_id in facts_cache:
         return facts_cache[task_id]
-    if task_extras is not None and (extra := task_extras.get(task_id)) is not None:
-        if liveness is None:
-            liveness = extra.get("liveness")
-        if broken is None:
-            broken = extra.get("broken")
-        if statuses is None:
-            statuses = extra.get("statuses")
-        if ci is None:
-            ci = extra.get("ci")
-        if scanning is None:
-            scanning = extra.get("scanning")
-        if merge_wait_error is None:
-            merge_wait_error = extra.get("merge_wait_error")
-        if merge_wait_checked_at is None:
-            merge_wait_checked_at = extra.get("merge_wait_checked_at")
-        if start_failed is None:
-            start_failed = extra.get("start_failed")
-        if starting_since is None:
-            starting_since = extra.get("starting_since")
-        if pilot_held is None:
-            pilot_held = extra.get("pilot_held")
-        if sensitive is None:
-            sensitive = extra.get("sensitive")
-        if unpublished is None:
-            unpublished = extra.get("unpublished")
+    extras = extras or (task_extras or {}).get(task_id) or TaskExtras()
+    cfg, records, run_index, planning_doc = repo.cfg, repo.records, repo.run_index, repo.planning_doc
+    accounts, landing = repo.accounts, repo.landing
+    liveness, broken, statuses, sensitive = extras.liveness, extras.broken, extras.statuses, extras.sensitive
+    ci, scanning = extras.ci, extras.scanning
     state = task_views.task_state(task, record, records)
     depends_on = tuple(str(d) for d in (task.get("depends_on") or ()))
     dep_states: dict[str, str] = {}
@@ -164,7 +125,7 @@ def build_task_facts(
         next_visited = _visited | {task_id}
         for dep_id in depends_on:
             dep_rec = records.get(dep_id)
-            dep_task = all_tasks.get(dep_id)
+            dep_task = repo.catalog.get(dep_id)
             dep_states[dep_id] = task_views.task_state(dep_task, dep_rec, records) if dep_task else (
                 str(dep_rec["state"]) if dep_rec else "pending")
             if dep_task and dep_states[dep_id] != "done":
@@ -174,10 +135,7 @@ def build_task_facts(
                     dep_facts[dep_id] = facts_cache[dep_id]
                 else:
                     dep_facts[dep_id] = build_task_facts(
-                        dep_task, dep_rec, ctx,
-                        cfg=cfg, all_tasks=all_tasks, records=records,
-                        run_index=run_index, planning_doc=planning_doc,
-                        verify_places=verify_places, landing=landing, accounts=accounts,
+                        dep_task, dep_rec, ctx, repo,
                         ask_ci=False, ask_base=ask_base, _visited=next_visited,
                         facts_cache=facts_cache, task_extras=task_extras, at=at,
                     )
@@ -222,7 +180,7 @@ def build_task_facts(
         if expired_item:
             sensitive_expired = str(expired_item["category"])
 
-    place = verify_places.get(task_id) or {}
+    place = repo.verify_places.get(task_id) or {}
     pause_note = next(
         (n for n in (record.get("notes") or []) if not n.get("read") and n.get("pause")),
         None,
@@ -278,7 +236,8 @@ def build_task_facts(
             if scanning.get("mode") == "block" and scanning.get("status") == "pending":
                 scanning_pending = True
 
-    held_entry = (pilot_held or {}).get(task_id) if isinstance(pilot_held, Mapping) else None
+    held = extras.pilot_held
+    held_entry = held.get(task_id) if isinstance(held, Mapping) else None
     if not isinstance(held_entry, Mapping):
         held_entry = None
     facts = TaskFacts(
@@ -305,13 +264,13 @@ def build_task_facts(
         liveness=liveness,
         lead_run=lead_run,
         reviewer_run=reviewer_run,
-        start_failed_reason=start_failed.get("reason") if start_failed else None,
-        start_failed_at=start_failed.get("at") if start_failed else None,
+        start_failed_reason=extras.start_failed.get("reason") if extras.start_failed else None,
+        start_failed_at=extras.start_failed.get("at") if extras.start_failed else None,
         pilot_held_action=str(held_entry["action"]) if held_entry and held_entry.get("action") else None,
         pilot_held_error=str(held_entry.get("error") or "") if held_entry else None,
         pilot_held_at=str(held_entry["at"]) if held_entry and held_entry.get("at") else None,
         pilot_held_code=str(held_entry["code"]) if held_entry and held_entry.get("code") else None,
-        starting_since=starting_since,
+        starting_since=extras.starting_since,
         sensitive_waiting=sensitive_waiting,
         sensitive_expired=sensitive_expired,
         verify_state=place.get("state"),
@@ -332,7 +291,7 @@ def build_task_facts(
         checkpoint_at=cp.get("at") if cp else None,
         checkpoint_next=cp.get("next") if cp else None,
         attempt_started_at=attempt.get("started_at"),
-        unpublished=unpublished if unpublished is not None else task_views.unpublished(record),
+        unpublished=extras.unpublished if extras.unpublished is not None else task_views.unpublished(record),
         published_at=record.get("published_at") if record else None,
         base_branch=task_views.base_name(ctx, ask=ask_base),
         pr_number=pr.get("number") if pr else None,
@@ -343,8 +302,8 @@ def build_task_facts(
         ci_error=ci_error,
         scanning_blocked_count=scanning_blocked_count,
         scanning_pending=scanning_pending,
-        merge_wait_error=merge_wait_error,
-        merge_wait_checked_at=merge_wait_checked_at,
+        merge_wait_error=extras.merge_wait_error,
+        merge_wait_checked_at=extras.merge_wait_checked_at,
         merge_failed=_merge_failed(record),
     )
     if facts_cache is not None and not cycle_hit:
@@ -357,60 +316,26 @@ def explain_task(
     record: State | None,
     ctx: Context,
     *,
-    cfg: dict[str, Any] | None = None,
+    repo: RepoSnapshot | None = None,
+    extras: TaskExtras | None = None,
     at: str | None = None,
-    all_tasks: Mapping[str, Mapping[str, Any]] | None = None,
-    records: Mapping[str, State | None] | None = None,
-    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-    planning_doc: Mapping[str, Any] | None = None,
-    verify_places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = _UNSET,
-    accounts: dict[str, Any] | None = None,
     ask_ci: bool = False,
     ask_base: bool = True,
-    liveness: str | None = None,
-    broken: bool | None = None,
-    statuses: Mapping[str, str] | None = None,
-    ci: Mapping[str, Any] | None = None,
-    scanning: Mapping[str, Any] | None = None,
-    merge_wait_error: str | None = None,
-    merge_wait_checked_at: str | None = None,
-    start_failed: Mapping[str, Any] | None = None,
-    starting_since: str | None = None,
-    pilot_held: Mapping[str, Any] | None = None,
-    sensitive: list[dict[str, Any]] | None = None,
-    unpublished: bool | None = None,
     facts_cache: dict[str, TaskFacts] | None = None,
-    task_extras: Mapping[str, Mapping[str, Any]] | None = None,
+    task_extras: Mapping[str, TaskExtras] | None = None,
 ) -> Why:
-    """Explain one task's current state."""
-    cfg = cfg or task_context.task_config(ctx)
-    all_tasks = all_tasks if all_tasks is not None else task_catalog.catalog(ctx, sync=False)
-    if records is None:
-        records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
-    run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
-    planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
-    verify_places = verify_places if verify_places is not None else locks.verify_places(ctx.store.root)
-    resolved_landing: Mapping[str, Any] | None = (
-        locks.landing_holder(ctx.store.root) if landing is _UNSET else landing
-    )
-    if pilot_held is None:
-        pilot_held = store_pilot.read(ctx.store.root).get("held") or {}
+    """Explain one task's current state. Without `repo` it reads the repository now."""
+    repo = repo or snapshot.read(ctx)
     task_id = str(task["id"])
+    extras = extras or (task_extras or {}).get(task_id) or TaskExtras()
+    if extras.pilot_held is None:
+        extras = replace(extras, pilot_held=store_pilot.read(ctx.store.root).get("held") or {})
     now_at = at or clock_now()
     if facts_cache is not None and task_id in facts_cache:
         facts = facts_cache[task_id]
     else:
         facts = build_task_facts(
-            task, record, ctx,
-            cfg=cfg, all_tasks=all_tasks, records=records,
-            run_index=run_index, planning_doc=planning_doc,
-            verify_places=verify_places, landing=resolved_landing, accounts=accounts,
-            ask_ci=ask_ci, ask_base=ask_base, liveness=liveness, broken=broken,
-            statuses=statuses, ci=ci, scanning=scanning,
-            merge_wait_error=merge_wait_error, merge_wait_checked_at=merge_wait_checked_at,
-            start_failed=start_failed, starting_since=starting_since,
-            pilot_held=pilot_held, sensitive=sensitive, unpublished=unpublished,
+            task, record, ctx, repo, extras=extras, ask_ci=ask_ci, ask_base=ask_base,
             facts_cache=facts_cache if facts_cache is not None else {},
             task_extras=task_extras, at=now_at,
         )

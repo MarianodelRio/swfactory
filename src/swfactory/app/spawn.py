@@ -20,7 +20,7 @@ from swfactory.adapters import hosts, terminals
 from swfactory.adapters.agents import commands as agents
 from swfactory.core.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import language
-from swfactory.domain.records import RunRole, RunSetup, RunSubject, RunTerminal
+from swfactory.domain.records import RunRole, RunSubject, RunTerminal
 from swfactory.store import runs
 
 
@@ -150,23 +150,19 @@ def close(run: runs.Run | None, handle: str | None = None) -> bool:
     return found.close(str(ref)) if found is not None else False
 
 
-def start(root: Path, subject: RunSubject, role: RunRole, provider: str, prompt: str, cwd: str, title: str,
-          model: str | None, effort: str | None, opener: terminals.Opener, review_id: str | None = None,
-          attempt: int | None = None, resume_session: str | None = None,
-          setup: RunSetup | None = None, mcp: str | list[str] = "all") -> runs.Run:
-    """Create the run and open its terminal in the folder `cwd` with `opener` (nothing for a manual one);
-    with `setup` the launcher runs that hook before the agent. The run, with the opener and the terminal's
+def start(root: Path, spec: runs.RunSpec, opener: terminals.Opener) -> runs.Run:
+    """Create the run and open its terminal in the folder `spec.cwd` with `opener` (nothing for a manual one);
+    with `spec.setup` the launcher runs that hook before the agent. The run, with the opener and the terminal's
     reference stored in it."""
     try:
-        run = runs.create(root, subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
-                          resume_session, setup, mcp=mcp)
+        run = runs.create_run(root, spec)
     except OSError as exc:
         raise FactoryError("launch_failed", f"the run could not be recorded: {exc}", EXIT_ERROR) from exc
     run_id = run["id"]
     try:
         try:
-            runs.put_prompt(root, run_id, prompt)
-            handle = opener.open(title, Path(cwd), launcher_argv(run_id), run_id)
+            runs.put_prompt(root, run_id, spec.prompt)
+            handle = opener.open(spec.title, Path(spec.cwd), launcher_argv(run_id), run_id)
         except OSError as exc:
             raise FactoryError("launch_failed", f"the agent could not be started: {exc}", EXIT_ERROR) from exc
     except FactoryError as exc:

@@ -174,9 +174,9 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
         mcp = cfg["agents"]["mcp"]
         warnings += agents.warnings(lead, mcp, ctx.main_checkout)
         prompt = spawn.launch_prompt(design_brief(idea), lead, "designer", cfg)
-        launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
-                               prompt, str(ctx.main_checkout), f"{idea['id']} · design",
-                               chosen["model"], chosen["effort"], where, mcp=mcp)
+        spec = runs.RunSpec({"kind": "idea", "id": idea["id"]}, "designer", lead, prompt, str(ctx.main_checkout),
+                            f"{idea['id']} · design", chosen["model"], chosen["effort"], mcp=mcp)
+        launched = spawn.start(ctx.store.root, spec, where)
         idea["state"] = "designing"
         idea["designing"] = {"agent": lead, "model": chosen["model"], "run": launched["id"],
                              "started_at": now()}
@@ -300,8 +300,9 @@ def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[s
         )
         terminal = run.get("terminal")
         where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
-        started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
-                              run.get("model"), run.get("effort"), where, mcp=run.get("mcp", "all"))
+        spec = runs.RunSpec(run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
+                            run.get("model"), run.get("effort"), mcp=run.get("mcp", "all"))
+        started = spawn.start(root, spec, where)
         excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
 
         def set_prompt(current: runs.Run) -> None:
@@ -338,9 +339,9 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
         f"/factory-design revise {change}: requested by {task_id}: {text}",
         lead, "designer", cfg,
     )
-    started = spawn.start(root, {"kind": "change", "id": change}, "designer", lead, brief,
-                          str(ctx.main_checkout), f"{change} · design",
-                          chosen["model"], chosen["effort"], where, mcp=mcp)
+    spec = runs.RunSpec({"kind": "change", "id": change}, "designer", lead, brief, str(ctx.main_checkout),
+                        f"{change} · design", chosen["model"], chosen["effort"], mcp=mcp)
+    started = spawn.start(root, spec, where)
     excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
 
     def set_prompt(current: runs.Run) -> None:
