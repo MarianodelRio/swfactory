@@ -8,6 +8,7 @@ from test_claim_launch import orca_calls
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 
+from swfactory.board import timeline
 from swfactory.core.output import is_secret_file, mask_secrets
 from swfactory.store.state import TaskStore
 
@@ -175,3 +176,71 @@ def test_a_number_under_a_secret_name_is_masked_and_null_or_booleans_are_kept():
     assert parsed == {"password": "[redacted]", "token": None, "secret": True}
     inner = json.loads(json.loads(mask_secrets(json.dumps({"inner": json.dumps({"password": 1234})})))["inner"])
     assert inner == {"password": "[redacted]"}
+
+
+@pytest.mark.parametrize(("text", "secret"), [
+    ("SECRET_KEY=django-insecure-abc123", "django-insecure"),
+    ("SECRET_KEY_BASE=0123456789abcdef", "0123456789abcdef"),
+    ("ENCRYPTION_KEY=0123456789abcdef", "0123456789abcdef"),
+    ("redis://:hunter2pass@localhost:6379/0", "hunter2pass"),
+    ("postgres://app:p@ssw0rd@db/x", "ssw0rd"),
+    ("Authorization: token 0123456789abcdef0123", "0123456789abcdef0123"),
+    ("npm_abcdefghijklmnopqrstuvwxyz0123456789", "npm_abcdefghij"),
+    ("hf_abcdefghijklmnopqrstuvwxyz012345", "hf_abcdefghij"),
+    ("pypi-AgEIcHlwaS5vcmc" + "a1B2" * 10, "a1B2a1B2"),
+    ("AccountName=x;AccountKey=abcdefghij0123456789==", "abcdefghij"),
+    ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----", "lQOYBF"),
+    ('password=",x y"', ",x y"),
+    ('password="}x y"', "}x y"),
+    ("password='a\"b c'", "b c"),
+])
+def test_further_secret_shapes_are_masked(text, secret):
+    assert secret not in mask_secrets(text)
+    assert secret not in json.loads(mask_secrets(json.dumps({"a": text, "b": 1})))["a"]
+
+
+@pytest.mark.parametrize("text", [
+    "https://u@host/x",
+    "pypi-publish-and-release-workflow-for-the-package",
+    "npm_config_registry and hf_hub_download are settings",
+    "the primary_key = id column",
+])
+def test_lookalikes_are_untouched(text):
+    assert mask_secrets(text) == text
+
+
+def test_a_url_password_does_not_take_the_query():
+    assert mask_secrets("https://u:pw@host?mail=a@b.com") == "https://u:[redacted]@host?mail=a@b.com"
+
+
+ENDINGS = ["password:", "Password: ", "token=", "secret:", "api_key =", 'token: "', "password='", 'password="x',
+           "password:\\", "--password", "Authorization:", "redis://:", "-----BEGIN RSA PRIVATE KEY-----"]
+FOLLOWERS = ["x", "it's \"quoted\"", "a, b} c]", ", ", "}", ":", "", "-----END RSA PRIVATE KEY-----", "u@h", 5,
+             None, True, {"k": "v'"}, ["'", 1]]
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_one_line_json_stays_json(ending):
+    value = f"I need the {ending}"
+    for follower in FOLLOWERS:
+        for payload in ({"m": value, "next": follower}, {"m": [value, follower], "z": "'\""},
+                        {"a": {"m": value}, "next": follower}, {value: follower, "z": 1}):
+            for separators in (None, (",", ":")):
+                text = json.dumps(payload, separators=separators)
+                assert json.loads(mask_secrets(text)).keys() and mask_secrets(text).count("\n") == 0, text
+                nested = json.loads(mask_secrets(json.dumps({"inner": text})))["inner"]
+                json.loads(nested)
+
+
+def test_a_value_ending_like_a_secret_name_keeps_the_next_field():
+    payload = {"message": "Password:", "next": "x", "note": "the token=", "n": 1}
+    assert json.loads(mask_secrets(json.dumps(payload))) == payload
+
+
+def test_a_note_ending_like_a_secret_name_stays_in_the_timeline(tmp_path):
+    store = TaskStore(tmp_path, "me")
+    store.update_task("CHG-0001-01", lambda s: {**s, "notes": [{"text": "I still need the token:", "at": "x"}],
+                                                "blocked_reason": "waiting for the token:"}, "note")
+    for line in (tmp_path / "CHG-0001-01.events.jsonl").read_text(encoding="utf-8").splitlines():
+        json.loads(line)
+    assert timeline.task_timeline(tmp_path, "CHG-0001-01")["rounds"]
