@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import PurePath
 from typing import Any, NamedTuple
 
@@ -14,6 +16,26 @@ EXIT_USAGE = 2
 EXIT_PRECONDITION = 3
 EXIT_CONFLICT = 4
 EXIT_UNAVAILABLE = 5
+
+
+_ERROR_SINK: contextvars.ContextVar[Callable[[str], Any] | None] = contextvars.ContextVar("error_sink", default=None)
+
+
+@contextlib.contextmanager
+def capture_errors(sink: Callable[[str], Any]) -> Iterator[None]:
+    """Route background read failures in this context to `sink`."""
+    token = _ERROR_SINK.set(sink)
+    try:
+        yield
+    finally:
+        _ERROR_SINK.reset(token)
+
+
+def report_error(message: str) -> None:
+    """Send a background failure message to the active `capture_errors` sink, if any."""
+    sink = _ERROR_SINK.get()
+    if sink is not None:
+        sink(message)
 
 
 class FactoryError(Exception):

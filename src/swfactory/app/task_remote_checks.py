@@ -15,7 +15,7 @@ from swfactory.adapters import git, runner
 from swfactory.app import landing, task_catalog, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, report_error
 from swfactory.domain.records import DeployEntry, DeployStatus
 from swfactory.store import config
 from swfactory.store.state import State, now
@@ -34,7 +34,8 @@ def pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, A
         return None
     try:
         return call(int(pull_request["number"]))
-    except FactoryError:
+    except FactoryError as exc:
+        report_error(f"pr_call PR #{pull_request['number']}: {exc.message}")
         return None
 
 
