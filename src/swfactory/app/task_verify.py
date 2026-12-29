@@ -12,7 +12,6 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import statistics
@@ -95,16 +94,6 @@ def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> t
             expected, light = needed.expected, needed.light
         with locks.shared_verify(ctx.store.root, task_id, expected, slots):
             return _run_verify_quick(task_id, ctx, only, shared=True, light=light)
-
-
-def policy_digest(cfg: dict[str, Any]) -> str:
-    """Digest of file-policy settings and `[workspace.env]`, so changing either invalidates reused results."""
-    base = file_policy.digest(cfg)
-    ws_env = (cfg.get("workspace") or {}).get("env") or {}
-    if not ws_env:
-        return base
-    payload = json.dumps({"policy": base, "workspace_env": ws_env}, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
@@ -273,7 +262,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     selected = None if only is None else _selected(only, entries)
     partial = not force
-    policy_hash = policy_digest(cfg)
+    policy_hash = task_evidence.policy_digest(cfg)
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)

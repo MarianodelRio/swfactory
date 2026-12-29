@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -65,13 +67,23 @@ def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: s
     return outdated
 
 
+def policy_digest(cfg: dict[str, Any]) -> str:
+    """Digest of file-policy settings and `[workspace.env]`, so changing either invalidates reused results."""
+    base = file_policy.digest(cfg)
+    ws_env = (cfg.get("workspace") or {}).get("env") or {}
+    if not ws_env:
+        return base
+    payload = json.dumps({"policy": base, "workspace_env": ws_env}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: Path, cfg: dict[str, Any],
                    ctx: Context) -> list[str]:
     """Why the task's checks do not prove the current code; empty when they do. `finish` and every
     review require it."""
     problems: list[str] = []
     checks: Mapping[str, Any] = record.get("checks") or {}
-    if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
+    if checks.get("policy_digest", policy_digest(cfg)) != policy_digest(cfg):
         problems.append("memory/freshness policy changed: verify again")
     if not cfg["checks"]:
         problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
