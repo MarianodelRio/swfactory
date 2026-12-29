@@ -95,6 +95,14 @@ def _merge_failed(record: State | None) -> Mapping[str, Any] | None:
     return failed if failed and failed.get("commit") == (commits[-1] if commits else None) else None
 
 
+def _with_holds(own: TaskExtras | None, parent: TaskExtras) -> TaskExtras | None:
+    """A dependency's extras carrying the Pilot's holds its dependent was given: they are repository-wide, and a
+    dependency explained without them would say "Ready to start" for a task the Pilot could not start."""
+    if parent.pilot_held is None or (own is not None and own.pilot_held is not None):
+        return own
+    return replace(own, pilot_held=parent.pilot_held) if own is not None else TaskExtras(pilot_held=parent.pilot_held)
+
+
 def build_task_facts(
     task: Mapping[str, Any],
     record: State | None,
@@ -136,7 +144,7 @@ def build_task_facts(
                     dep_facts[dep_id] = facts_cache[dep_id]
                 else:
                     dep_facts[dep_id] = build_task_facts(
-                        dep_task, dep_rec, ctx, repo,
+                        dep_task, dep_rec, ctx, repo, extras=_with_holds((task_extras or {}).get(dep_id), extras),
                         ask_ci=False, ask_base=ask_base, _visited=next_visited,
                         facts_cache=facts_cache, task_extras=task_extras, at=at,
                     )
