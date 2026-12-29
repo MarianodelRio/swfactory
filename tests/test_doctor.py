@@ -513,3 +513,27 @@ def test_the_init_skill_proposes_max_parallel_and_parallel_tests():
     assert "busy_cores" in text and "peak_memory_mb" in text
     assert "other load" in text.lower()
     assert "ci_parallel_tests" in text or "parallel test runner" in text.lower()
+
+
+def test_doctor_setup_hint(project, capsys):
+    assert "setup_hint" not in doctor(capsys)
+
+    (project.root / "uv.lock").write_text("")
+    assert doctor(capsys)["setup_hint"] == "uv sync"
+
+    assert main(["doctor", "--json"]) == 0
+    compact = json.loads(capsys.readouterr().out)["data"]
+    assert compact["setup_hint"] == "uv sync"
+
+    assert main(["doctor"]) == 0
+    human = capsys.readouterr().out.splitlines()
+    assert "setup: suggest `uv sync`" in human
+
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[workspace]\nsetup = "make setup"\n')
+    assert "setup_hint" not in doctor(capsys)
+    assert main(["doctor", "--json"]) == 0
+    assert "setup_hint" not in json.loads(capsys.readouterr().out)["data"]
+    assert main(["doctor"]) == 0
+    assert not any(line.startswith("setup: suggest ") for line in capsys.readouterr().out.splitlines())
+

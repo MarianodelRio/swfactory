@@ -243,3 +243,28 @@ def test_quiet_command_matches_with_runner_prefix() -> None:
     assert init_detect.quiet_command("uv run pytest") == "uv run pytest -q --no-header -rN --tb=short"
     assert init_detect.quiet_command("poetry run ruff check .") == "poetry run ruff check . --output-format=concise"
     assert init_detect.quiet_command("pdm run mypy src") == "pdm run mypy src --no-pretty --hide-error-context"
+
+
+SETUP_HINT_CASES: list[tuple[str, dict[str, str], dict[str, Any] | None, str | None]] = [
+    ("none", {}, None, None),
+    ("uv", {"uv.lock": ""}, None, "uv sync"),
+    ("poetry", {"poetry.lock": ""}, None, "poetry install"),
+    ("pdm", {"pdm.lock": ""}, None, "pdm install"),
+    ("bun-lock", {"bun.lock": ""}, None, "bun install --frozen-lockfile"),
+    ("bun-lockb", {"bun.lockb": ""}, None, "bun install --frozen-lockfile"),
+    ("pnpm", {"pnpm-lock.yaml": ""}, None, "pnpm install --frozen-lockfile"),
+    ("yarn", {"yarn.lock": ""}, None, "yarn install --frozen-lockfile"),
+    ("npm", {"package-lock.json": ""}, None, "npm ci"),
+    ("first-match", {"uv.lock": "", "package-lock.json": ""}, None, "uv sync"),
+    ("already-configured", {"uv.lock": ""}, {"workspace": {"setup": "make setup"}}, None),
+]
+
+
+@pytest.mark.parametrize(("name", "files", "configured", "expected"), SETUP_HINT_CASES,
+                         ids=[c[0] for c in SETUP_HINT_CASES])
+def test_setup_hint(
+    tmp_path: Path, name: str, files: dict[str, str], configured: dict[str, Any] | None, expected: str | None
+) -> None:
+    _write_files(tmp_path, files)
+    assert init_detect.setup_hint(tmp_path, configured) == expected, f"case {name}"
+

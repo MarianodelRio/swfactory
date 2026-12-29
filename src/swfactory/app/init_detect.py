@@ -20,6 +20,15 @@ CHECK_KINDS = ("test", "lint", "typecheck", "build")
 PYTHON_RUNNERS = (("uv.lock", "uv run "), ("poetry.lock", "poetry run "), ("pdm.lock", "pdm run "))
 NODE_RUNNERS = ("bun", "pnpm", "yarn", "npm")
 NODE_LOCKFILES = (("bun.lock", "bun"), ("bun.lockb", "bun"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
+_SETUP_COMMANDS: dict[str, str] = {
+    "uv": "uv sync",
+    "poetry": "poetry install",
+    "pdm": "pdm install",
+    "bun": "bun install --frozen-lockfile",
+    "pnpm": "pnpm install --frozen-lockfile",
+    "yarn": "yarn install --frozen-lockfile",
+    "npm": "npm ci",
+}
 NODE_SCRIPT_NAMES: dict[str, tuple[str, ...]] = {
     "test": ("test",),
     "lint": ("lint",),
@@ -134,6 +143,18 @@ def checks(root: Path, configured: dict[str, Any] | None) -> dict[str, str]:
     sources = [team, _make_checks(root), _just_checks(root), _node_checks(root),
                _python_checks(root), _go_checks(root), _rust_checks(root)]
     return {kind: next((s[kind] for s in sources if kind in s), "ask") for kind in CHECK_KINDS}
+
+
+def setup_hint(root: Path, configured: dict[str, Any] | None) -> str | None:
+    """Install command suggested by the root lockfile when `[workspace] setup` is unset, or None."""
+    if (configured or {}).get("workspace", {}).get("setup"):
+        return None
+    candidates = [
+        *((lock, cmd.split()[0]) for lock, cmd in PYTHON_RUNNERS),
+        *NODE_LOCKFILES,
+        ("package-lock.json", "npm"),
+    ]
+    return next((_SETUP_COMMANDS[tool] for lock, tool in candidates if (root / lock).exists()), None)
 
 
 def _node_checks(root: Path) -> dict[str, str]:

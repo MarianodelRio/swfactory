@@ -17,7 +17,8 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    Orca when it is installed (it is optional), the agents installed and whether each one trusts the
    repository, `gh`, the projects of the repository and the commands they offer, proposed `[checks]`
    (from config, `Makefile`, `justfile`, `package.json`, Python tools/lockfiles, `go.mod` or
-   `Cargo.toml`), CI jobs (and
+   `Cargo.toml`), `setup_hint` (an install command from the root lockfile when `[workspace] setup`
+   is not set), CI jobs (and
    `ci_parallel_tests`, whether CI runs `pytest` with `-n` or `--shard` while the local test
    command does not), Compose services, worktree hooks, GitHub's settings, instructions and
    documentation, and a previous swfactory installation.

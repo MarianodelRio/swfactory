@@ -81,6 +81,8 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings.append("[checks] is empty in .factory/config.toml: a task needs at least one to finish")
     report["trust"] = init_detect.trust_facts(main_checkout, terminal, warnings)
     report["agent_settings"] = init_detect.agent_settings(root, configured, report["agents"])
+    if (hint := init_detect.setup_hint(root, configured)) is not None:
+        report["setup_hint"] = hint
     report["quiet_checks"] = {kind: {"command": command, "quiet": quiet}
                               for kind, command in report["checks"].items()
                               if (quiet := init_detect.quiet_command(command))}
