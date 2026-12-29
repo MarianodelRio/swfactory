@@ -5,6 +5,7 @@ Everything else is platform-neutral."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import importlib
 import json
@@ -29,6 +30,19 @@ WINDOWS = sys.platform == "win32"
 BATCH_UNSAFE = set('\r\n"%^&|<>!')
 RETRY_SECONDS = 0.02
 RETRIES = 250  # about 5 s: Windows refuses to replace a file another process has open
+_process_starts: contextvars.ContextVar[dict[int, str | None] | None] = contextvars.ContextVar(
+    "process_starts", default=None,
+)
+
+
+@contextlib.contextmanager
+def caching_process_starts() -> Iterator[None]:
+    """Memoise `process_start` and `process_alive` by pid for the duration of one refresh."""
+    token = _process_starts.set({})
+    try:
+        yield
+    finally:
+        _process_starts.reset(token)
 
 
 def powershell(argv: list[str]) -> str:
@@ -303,14 +317,21 @@ def process_start(pid: int) -> str | None:
     pid (its start time), or None if no such process runs. A zombie counts as gone. Never raises."""
     if not isinstance(pid, int) or pid <= 0:
         return None
+    memo = _process_starts.get()
+    if memo is not None and pid in memo:
+        return memo[pid]
     try:
         if sys.platform == "win32":
-            return _windows_process_start(pid)
-        if sys.platform.startswith("linux"):
-            return _linux_process_start(pid)
-        return _ps_process_start(pid)
+            start = _windows_process_start(pid)
+        elif sys.platform.startswith("linux"):
+            start = _linux_process_start(pid)
+        else:
+            start = _ps_process_start(pid)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):  # ps may time out
-        return None
+        start = None
+    if memo is not None:
+        memo[pid] = start
+    return start
 
 
 def _linux_process_start(pid: int) -> str | None:
@@ -387,7 +408,15 @@ def _windows_process_start(pid: int) -> str | None:
 def process_alive(pid: int | None, start: str | None) -> bool:
     """Whether the process `pid` that started at `start` (from `process_start`) still runs: a
     different start token means the pid now belongs to someone else."""
-    return bool(pid) and start is not None and process_start(pid or 0) == start
+    if not pid or start is None:
+        return False
+    memo = _process_starts.get()
+    if memo is not None and pid in memo:
+        return memo[pid] == start
+    actual = process_start(pid)
+    if memo is not None:
+        memo[pid] = actual
+    return actual == start
 
 
 def same_path(first: Any, second: Any) -> bool:

@@ -4,6 +4,9 @@ the stale-while-revalidate snapshot and the ETag."""
 import gzip
 import http.client
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -16,11 +19,11 @@ from conftest import CHANGE, DESIGN, FOLDER, build_once
 from test_board import board_task, collect, get, home, live, post, run_page  # noqa: F401
 
 from swfactory.adapters import git as swgit
-from swfactory.app import sync, task_catalog, task_context
+from swfactory.app import sync, task_catalog, task_context, task_status
 from swfactory.board import cache
 from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
-from swfactory.core import file_policy
+from swfactory.core import file_policy, system
 from swfactory.domain import design_model, verification
 from swfactory.store import config, locks, runs
 from swfactory.store.state import TaskStore, empty_state
@@ -834,3 +837,101 @@ use({ repo: "demo", tasks: [tasks[79]], changes: [changes[79]], counts: { planni
 if (Object.keys(ui.tokens).length !== 1 || !ui.tokens["T-79"]) throw new Error("expected removed tasks pruned");
 if (Object.keys(ui.design).length !== 1 || !ui.design["C-79"]) throw new Error("expected removed changes pruned");
 """)
+
+
+def test_warm_collect_checks_each_wrapper_pid_once(twenty, home, monkeypatch):  # noqa: F811
+    repo, store, workspaces = twenty
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        pids = [os.getpid(), os.getpid(), os.getpid(), child.pid, child.pid]
+        starts = {os.getpid(): system.process_start(os.getpid()), child.pid: system.process_start(child.pid)}
+        for number, pid in enumerate(pids, 1):
+            task_id = f"{CHANGE}-{number:02}"
+            run = runs.create(store.root, {"kind": "task", "id": task_id}, "lead", "claude", "hi",
+                              str(workspaces[task_id]), task_id)
+            runs.update(store.root, run["id"], lambda r, p=pid, s=starts[pid]: r.update(
+                status="running", wrapper={"pid": p, "start": s},
+            ))
+            store.update_task(task_id, lambda rec, rid=run["id"]: {
+                **rec, "attempts": [{**rec["attempts"][0], "run": rid}],
+            }, "link run")
+
+        board_collect._rows.clear()
+        collect(repo, home)  # warm caches
+
+        calls: list[int] = []
+        real_process_start = system.process_start
+        monkeypatch.setattr(system, "process_start", lambda pid: calls.append(pid) or real_process_start(pid))
+
+        collect(repo, home)
+        assert len(calls) == 2
+        assert set(calls) == {os.getpid(), child.pid}
+
+        # Memo is per-refresh only, never shared across collects
+        collect(repo, home)
+        assert len(calls) == 4
+    finally:
+        child.terminate()
+        child.wait(timeout=5)
+
+
+def test_row_age_offset_applies_only_on_first_compute(twenty, home, monkeypatch):  # noqa: F811
+    repo, _, _ = twenty
+    board_collect._rows.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(board_collect.time, "monotonic", lambda: clock[0])
+
+    seen: dict[str, list[float]] = {}
+    real_task_row = task_status.task_row
+
+    def counted_task_row(task, *args, **kwargs):
+        seen.setdefault(task["id"], []).append(clock[0])
+        return real_task_row(task, *args, **kwargs)
+
+    monkeypatch.setattr(task_status, "task_row", counted_task_row)
+    collect(repo, home)
+    for _ in range(60):  # 5 minutes, 5 s at a time
+        clock[0] += 5.0
+        collect(repo, home)
+
+    checked = 0
+    for number, state in enumerate(STATES, 1):
+        if state is None:
+            continue
+        task_id = f"{CHANGE}-{number:02}"
+        times = seen[task_id]
+        assert len(times) >= 4
+        checked += 1
+        for prev, curr in zip(times[1:], times[2:], strict=False):
+            assert curr - prev >= board_collect.ROW_SECONDS, (
+                f"{task_id} recomputed after {curr - prev}s (< {board_collect.ROW_SECONDS}s): {times}"
+            )
+    assert checked == sum(1 for s in STATES if s is not None)
+
+
+def test_sensitive_cache_entries_computed_together_expire_across_polls(twenty, home, monkeypatch):  # noqa: F811
+    repo, _, _ = twenty
+    settings = repo.root / ".factory" / "config.toml"
+    settings.write_text('[approvals.categories.auth]\npaths = ["src/auth/**"]\n')
+    board_collect._rows.clear()
+    board_collect._sensitive_cache.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(board_collect.time, "monotonic", lambda: clock[0])
+
+    pending_calls: list[Path] = []
+    real_pending = swgit.pending_paths
+    monkeypatch.setattr(swgit, "pending_paths", lambda cwd: pending_calls.append(cwd) or real_pending(cwd))
+
+    collect(repo, home)  # initializes all active tasks' sensitive cache together
+    assert len(pending_calls) == ACTIVE
+
+    per_poll: list[int] = []
+    for _ in range(5):  # 15 s total, 3 s per poll
+        clock[0] += 3.0
+        pending_calls.clear()
+        collect(repo, home)
+        per_poll.append(len(pending_calls))
+
+    assert sum(per_poll) == ACTIVE
+    assert max(per_poll) < sum(per_poll), f"all sensitive entries expired in one poll: {per_poll}"
+

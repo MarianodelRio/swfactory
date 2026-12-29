@@ -269,3 +269,27 @@ def test_process_start_survives_a_probe_that_fails_or_times_out(monkeypatch):
     monkeypatch.setattr(system, "_ps_process_start", slow)
     monkeypatch.setattr(system, "_windows_process_start", slow)
     assert system.process_start(os.getpid()) is None
+
+
+def test_caching_process_starts_memoizes_within_scope_only(monkeypatch):
+    probes = []
+    monkeypatch.setattr(system, "_linux_process_start", lambda pid: probes.append(pid) or f"start-{pid}")
+    monkeypatch.setattr(system, "_ps_process_start", lambda pid: probes.append(pid) or f"start-{pid}")
+    monkeypatch.setattr(system, "_windows_process_start", lambda pid: probes.append(pid) or f"start-{pid}")
+
+    with system.caching_process_starts():
+        assert system.process_start(10) == "start-10"
+        assert system.process_start(10) == "start-10"
+        assert system.process_alive(10, "start-10")
+        assert not system.process_alive(10, "other")
+        assert probes == [10]
+
+    # Outside the scope or in a new scope, it probes again
+    assert system.process_start(10) == "start-10"
+    assert probes == [10, 10]
+
+    with pytest.raises(RuntimeError), system.caching_process_starts():
+        assert system.process_start(20) == "start-20"
+        raise RuntimeError("boom")
+    assert system.process_start(20) == "start-20"
+    assert probes == [10, 10, 20, 20]
