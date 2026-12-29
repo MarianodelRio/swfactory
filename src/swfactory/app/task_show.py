@@ -16,6 +16,7 @@ from swfactory.app import (
     models,
     review_status,
     reviewers,
+    snapshot,
     task_approvals,
     task_cards,
     task_catalog,
@@ -31,6 +32,7 @@ from swfactory.app import memory as project_memory
 from swfactory.app import (
     why as app_why,
 )
+from swfactory.app.snapshot import TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import design_parse, task_states
@@ -90,7 +92,8 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         scanning = (task_remote_checks.code_scanning_status(record, ctx)
                     if record and record.get("published_at") else None)
         why_data = app_why.explain_task(
-            task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=True, ci=ci, scanning=scanning,
+            task, record, ctx, repo=snapshot.read(ctx, cfg=cfg), ask_ci=True,
+            extras=TaskExtras(statuses=statuses, ci=ci, scanning=scanning),
         )
         return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
                 "setup": task_launch.setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
@@ -131,7 +134,8 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         workspace = stored.get("workspace")
         pull_request = stored.get("pull_request")
         why_data = app_why.explain_task(
-            task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=False, ask_base=False,
+            task, record, ctx, repo=snapshot.read(ctx, cfg=cfg), ask_ci=False, ask_base=False,
+            extras=TaskExtras(statuses=statuses),
         )
         data: dict[str, Any] = {
             "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],

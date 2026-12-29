@@ -28,6 +28,7 @@ from swfactory.app import (
 from swfactory.app import (
     why as app_why,
 )
+from swfactory.app.snapshot import RepoSnapshot, TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.core import file_policy
 from swfactory.core.clock import now as clock_now
@@ -76,6 +77,8 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
     now_at = clock_now()
     pilot_state = store_pilot.read(ctx.store.root)
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"
+    repo = RepoSnapshot(cfg=cfg, catalog=all_tasks, records=records, run_index=run_index, planning_doc=planning_doc,
+                        verify_places=places, landing=landing, accounts=accounts)
     prepared: list[tuple[dict[str, Any], State | None, str | None, bool | None, dict[str, Any]]] = []
     remote_due: list[tuple[str, State, bool]] = []
     for task in all_tasks.values():
@@ -115,10 +118,9 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
             row["verify_lock"] = place
         row["why"] = app_why.explain_task(
             task, record, ctx,
-            cfg=cfg, at=now_at, all_tasks=all_tasks, records=records,
-            run_index=run_index, planning_doc=planning_doc, verify_places=places,
-            landing=landing, accounts=accounts, ask_ci=observe, liveness=liveness, broken=broken,
-            statuses=row["review_status"], ci=ci, scanning=scanning,
+            repo=repo, at=now_at, ask_ci=observe,
+            extras=TaskExtras(liveness=liveness, broken=broken, statuses=row["review_status"], ci=ci,
+                              scanning=scanning),
         )
         row["merge_requested"] = task["id"] in pilot_state["merge_requests"]
         row["card"] = domain_card.card(
@@ -133,11 +135,7 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
     lingering = _lingering_agents(rows, run_index)
     changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc, cfg=cfg)
     changes = [{**change, "card": domain_card.card(change["why"], mode, "change")} for change in changes]
-    pilot_summary = app_pilot.status_summary(
-        ctx, rows, cfg, planning_doc,
-        catalog=all_tasks, records=records, run_index=run_index,
-        places=places, landing=landing, accounts=accounts,
-    )
+    pilot_summary = app_pilot.status_summary(ctx, rows, repo)
     return {
         "summary": summary,
         "tasks": rows,

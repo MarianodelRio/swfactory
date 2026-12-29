@@ -150,8 +150,8 @@ def test_config_validates_the_value(project: Any) -> None:
 
 
 def start(root: Path, opener: terminals.Opener, cwd: Path) -> runs.Run:
-    return spawn.start(root, {"kind": "task", "id": "T-1"}, "lead", "claude", "prompt", str(cwd), "T-1 · lead",
-                       None, None, opener)
+    spec = runs.RunSpec({"kind": "task", "id": "T-1"}, "lead", "claude", "prompt", str(cwd), "T-1 · lead")
+    return spawn.start(root, spec, opener)
 
 
 def test_an_os_terminal_run_stores_its_opener_and_ref(tmp_path: Path) -> None:

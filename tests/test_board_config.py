@@ -10,6 +10,7 @@ import pytest
 from test_board import get, home, live, post, run_page  # noqa: F401
 
 from swfactory.app import pilot as app_pilot
+from swfactory.app import snapshot
 from swfactory.app.task_context import Context
 from swfactory.board import collect as board_collect
 from swfactory.board import page as board_page
@@ -145,7 +146,7 @@ def test_activity_log_filters_to_facts_newest_first(tmp_path: Path) -> None:
 
     ctx = Context(tmp_path, TaskStore(state_dir))
     cfg = store_config.load_config(tmp_path / ".factory" / "config.toml")
-    payload = app_pilot.board_payload(ctx, [], None, cfg, {"todo": []})
+    payload = app_pilot.board_payload(ctx, [], None, snapshot.read(ctx, cfg=cfg, planning_doc={"todo": []}))
     assert payload["activity"] == facts
 
 

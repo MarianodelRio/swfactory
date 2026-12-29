@@ -21,6 +21,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -116,29 +117,55 @@ def _lock(root: Path, run_id: str) -> Any:
     return system.exclusive_lock(_dir(root) / f".{run_id}.mutex")
 
 
+@dataclass(frozen=True)
+class RunSpec:
+    """What a new run is made of: who runs what, where, with which choices."""
+
+    subject: RunSubject
+    role: RunRole
+    provider: str
+    prompt: str
+    cwd: str
+    title: str
+    model: str | None = None
+    effort: str | None = None
+    review_id: str | None = None
+    attempt: int | None = None
+    resume_session: str | None = None  # the launcher resumes this session at its first start
+    setup: RunSetup | None = None
+    mcp: str | list[str] = "all"
+
+
 def create(root: Path, subject: RunSubject, role: RunRole, provider: str, prompt: str, cwd: str, title: str,
            model: str | None = None, effort: str | None = None, review_id: str | None = None,
            attempt: int | None = None, resume_session: str | None = None,
            setup: RunSetup | None = None, mcp: str | list[str] = "all") -> Run:
+    """`create_run` with the fields of its `RunSpec` as arguments."""
+    return create_run(root, RunSpec(subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
+                                    resume_session, setup, mcp))
+
+
+def create_run(root: Path, spec: RunSpec) -> Run:
     """A new run in state `created`, with the next free id `<subject>-<role>-<n>`. With
     `resume_session` its launcher resumes that session at its first start instead of opening a new one.
     With `setup` (`{"command", "env", "exit_code": None, "at": None}`) its launcher runs that hook in `cwd`
     first, records how it ended there, and only starts the agent if it succeeded."""
-    stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject['id']}-{role}")
+    stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{spec.subject['id']}-{spec.role}")
     with system.exclusive_lock(_dir(root) / ".create.mutex"):
         sweep_prompts(root)
         taken = {int(m.group(1)) for p in _dir(root).glob(f"{stem}-*.json")
                  if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
         run_id = f"{stem}-{max(taken, default=0) + 1}"
         run: Run = {
-            "schema_version": SCHEMA_VERSION, "id": run_id, "subject": cast(RunSubject, dict(subject)), "role": role,
-            "review_id": review_id, "attempt": attempt, "provider": provider, "model": model, "effort": effort,
-            "mcp": mcp, "prompt": prompt, "cwd": cwd, "title": title, "created_at": now(), "status": "created",
+            "schema_version": SCHEMA_VERSION, "id": run_id, "subject": cast(RunSubject, dict(spec.subject)),
+            "role": spec.role, "review_id": spec.review_id, "attempt": spec.attempt, "provider": spec.provider,
+            "model": spec.model, "effort": spec.effort, "mcp": spec.mcp, "prompt": spec.prompt, "cwd": spec.cwd,
+            "title": spec.title, "created_at": now(), "status": "created",
             "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
             "last_message": None, "question": None, "notification": None, "error": None, "terminal": None,
-            "resume_session": resume_session, "setup": setup, "subagents": [], "replies": [],
+            "resume_session": spec.resume_session, "setup": spec.setup, "subagents": [], "replies": [],
         }
         _write(root, run)
     return read(root, run_id) or run

@@ -86,7 +86,7 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 
 Application workflows and use cases; may import `core/` through `store/`.
 
-- **Tasks & context**: `app/task_context.py`, `app/task_catalog.py`, `app/task_claim.py`, `app/task_launch.py`, `app/task_branch.py`, `app/task_blocks.py`, `app/task_recover.py`, `app/task_resume.py`, `app/task_finish.py`, `app/task_publish.py`, `app/task_merges.py`, `app/task_cleanup.py`, `app/task_show.py`, `app/task_status.py`, `app/task_views.py`, `app/task_cards.py`, `app/why.py`.
+- **Tasks & context**: `app/task_context.py`, `app/task_catalog.py`, `app/task_claim.py`, `app/task_launch.py`, `app/task_branch.py`, `app/task_blocks.py`, `app/task_recover.py`, `app/task_resume.py`, `app/task_finish.py`, `app/task_publish.py`, `app/task_merges.py`, `app/task_cleanup.py`, `app/task_show.py`, `app/task_status.py`, `app/task_views.py`, `app/task_cards.py`, `app/why.py`, `app/snapshot.py` (the records `why` and the Pilot pass around).
 - **Verification, freshness & approvals**: `app/task_execution.py`, `app/task_verify.py`, `app/task_evidence.py`, `app/task_approvals.py`, `app/task_remote_checks.py`, `app/freshness.py` (ADR 0002 incoming-file rule, runs no `git` itself), `app/memory.py` (`swfactory memory check`).
 - **Reviews & landing**: `app/reviews.py`, `app/review_status.py`, `app/reviewers.py`, `app/landing.py` (serial per-repo PR merge), `app/pr_body.py`, `app/sync.py`.
 - **Design, planning & quick mode**: `app/design.py` (with `command_check.py`), `app/planning.py`, `app/quick.py`, `app/quick_records.py`.

@@ -13,7 +13,7 @@ from conftest import TASK
 from test_board import get, home, live, post, run_page  # noqa: F401
 
 from swfactory.app import pilot as app_pilot
-from swfactory.app import planning, task_context
+from swfactory.app import planning, snapshot, task_context
 from swfactory.app.task_context import Context
 from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page
@@ -65,7 +65,7 @@ def test_board_payload_includes_last_tick_at(tmp_path: Path) -> None:
     store_pilot.write_holder(ctx.store.root, started_at="2026-12-27T10:00:00Z", last_tick_at="2026-12-27T10:05:00Z")
     cfg = json.loads(json.dumps({"agents": {"lead": "claude", "reviewer": "codex"}, "pilot": {"max_running": 3},
                                  "git": {"ci_fix": "once"}}))
-    payload = app_pilot.board_payload(ctx, [], None, cfg, {"todo": []})
+    payload = app_pilot.board_payload(ctx, [], None, snapshot.read(ctx, cfg=cfg, planning_doc={"todo": []}))
     assert payload["engine"]["last_tick_at"] == "2026-12-27T10:05:00Z"
 
 

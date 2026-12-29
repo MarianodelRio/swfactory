@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,19 +11,19 @@ from swfactory.adapters import names
 from swfactory.app import (
     activity,
     limits,
-    planning,
     task_cards,
     task_catalog,
-    task_context,
     task_views,
 )
 from swfactory.app import (
     why as app_why,
 )
+from swfactory.app.snapshot import RepoSnapshot, TaskExtras
+from swfactory.app.snapshot import read as read_snapshot
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.domain import pilot as domain_pilot
-from swfactory.store import locks, runs
+from swfactory.store import runs
 from swfactory.store.state import State
 
 RUNNING_STATES = frozenset({"in_progress", "in_review", "blocked", "interrupted"})
@@ -110,23 +111,13 @@ def _lead_busy(
     return row is not None and row.get("liveness") == "alive"
 
 
-UNSET: Any = object()  # `landing` not given (None means: no landing runs)
-
-
 def collect_facts(
     ctx: Context,
     pilot_state: Mapping[str, Any],
     *,
+    repo: RepoSnapshot | None = None,
     rows: Sequence[Mapping[str, Any]] | None = None,
     usage_entries: Sequence[Mapping[str, Any]] | None = None,
-    cfg: Mapping[str, Any] | None = None,
-    plan: Mapping[str, Any] | None = None,
-    catalog: Mapping[str, Mapping[str, Any]] | None = None,
-    records: Mapping[str, State | None] | None = None,
-    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-    places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = UNSET,
-    accounts: dict[str, Any] | None = None,
     snapshot_error: str | None = None,
     active_action: tuple[str, str] | None = None,
     at: str | None = None,
@@ -137,14 +128,12 @@ def collect_facts(
             snapshot_error=str(snapshot_error),
             active_action=active_action,
         )
-    cfg = cfg or task_context.task_config(ctx)
-    plan = plan if plan is not None else planning.read(ctx.store.root)
-    todo_order = {tid: idx for idx, tid in enumerate(plan.get("todo") or []) if isinstance(tid, str)}
-    catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
-    records = records if records is not None else {tid: ctx.store.read_task(tid) for tid in catalog}
-    run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
-    landing_info = locks.landing_holder(ctx.store.root) if landing is UNSET else landing
-    accounts = accounts if accounts is not None else ctx.accounts()
+    repo = repo or read_snapshot(ctx)
+    cfg, catalog, records, run_index = repo.cfg, repo.catalog, repo.records, repo.run_index
+    todo_order = {tid: idx for idx, tid in enumerate(repo.planning_doc.get("todo") or []) if isinstance(tid, str)}
+    landing_info = repo.landing
+    accounts = repo.accounts if repo.accounts is not None else ctx.accounts()
+    repo = replace(repo, accounts=accounts)
     effective_max_val, _ = effective_max(pilot_state, cfg)
     quota_threshold = int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD)
     default_lead = pilot_state.get("lead") or cfg["agents"]["lead"] or None
@@ -175,29 +164,22 @@ def collect_facts(
         if isinstance(raw_why, Mapping):
             why_dict: Mapping[str, Any] = raw_why
         elif task_def is not None:
-            if places is None:
-                places = locks.verify_places(ctx.store.root)
             why_dict = app_why.explain_task(
                 task_def,
                 record,
                 ctx,
-                cfg=dict(cfg),
+                repo=repo,
+                extras=TaskExtras(
+                    liveness=row.get("liveness") if row is not None else None,
+                    broken=row.get("broken_link") if row is not None else None,
+                    statuses=(row.get("review_status") or {}) if row is not None else None,
+                    ci=row.get("ci") if row is not None else None,
+                    scanning=row.get("code_scanning") if row is not None else None,
+                    pilot_held=held,
+                ),
                 at=now_at,
-                all_tasks=catalog,
-                records=records,
-                run_index=run_index,
-                planning_doc=plan,
-                verify_places=places,
-                landing=landing_info,
-                accounts=accounts,
                 ask_ci=False,
                 ask_base=False,
-                liveness=row.get("liveness") if row is not None else None,
-                broken=row.get("broken_link") if row is not None else None,
-                statuses=(row.get("review_status") or {}) if row is not None else None,
-                ci=row.get("ci") if row is not None else None,
-                scanning=row.get("code_scanning") if row is not None else None,
-                pilot_held=held,
             )
         else:
             why_dict = {"code": "unknown", "who": "nobody", "text": "", "next": ""}
@@ -293,10 +275,9 @@ def facts_from_snapshot(
     return collect_facts(
         ctx,
         pilot_state,
+        repo=read_snapshot(ctx, cfg=dict(cfg) if cfg else None, planning_doc=plan),
         rows=rows,
         usage_entries=usage_entries,
-        cfg=cfg,
-        plan=plan,
         active_action=active_action,
         at=at,
     )

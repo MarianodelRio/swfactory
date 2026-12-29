@@ -454,10 +454,11 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     mcp = cfg["agents"]["mcp"]
     warnings += agents.warnings(str(agent), mcp, cwd)
     try:
-        started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
-                              f"{task_context.short_id(task_id)} · review", model, effort,
-                              where, review_id=run["id"], attempt=attempt["id"],
-                              setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
+        spec = runs.RunSpec(subject, "reviewer", str(agent), prompt, str(cwd),
+                            f"{task_context.short_id(task_id)} · review", model, effort,
+                            review_id=run["id"], attempt=attempt["id"],
+                            setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
+        started = spawn.start(ctx.store.root, spec, where)
     except FactoryError as exc:
         # Only an opener that did not confirm leaves it unknown; one that failed did not open.
         status = "launch_unknown" if exc.unconfirmed else "launch_failed"

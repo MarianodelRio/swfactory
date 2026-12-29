@@ -32,6 +32,7 @@ from swfactory.app import (
 from swfactory.app import (
     why as app_why,
 )
+from swfactory.app.snapshot import RepoSnapshot, TaskExtras
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import changes as board_changes
@@ -144,7 +145,9 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"  # paused: nothing acts by itself
     now_at = now()
     rows: list[dict[str, Any]] = []
-    task_extras: dict[str, dict[str, Any]] = {}
+    task_extras: dict[str, TaskExtras] = {}
+    repo = RepoSnapshot(cfg=cfg, catalog=catalog, records=records, run_index=run_index, planning_doc=plan,
+                        verify_places=places, landing=landing, accounts=accounts)
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
@@ -192,31 +195,27 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in approvals]
         row["merge_requested"] = task["id"] in pilot_state.get("merge_requests", {})
-        task_extras[task["id"]] = {
-            "liveness": row["liveness"],
-            "broken": row["broken_link"],
-            "statuses": row["review_status"] or {},
-            "ci": row["ci"],
-            "scanning": row["code_scanning"],
-            "merge_wait_error": (row["merge_wait"] or {}).get("error"),
-            "merge_wait_checked_at": (row["merge_wait"] or {}).get("checked_at"),
-            "start_failed": row["start_failed"],
-            "starting_since": (row["starting"] or {}).get("since"),
-            "pilot_held": pilot_held,
-            "sensitive": row["sensitive"],
-            "unpublished": row["unpublished"],
-        }
+        task_extras[task["id"]] = TaskExtras(
+            liveness=row["liveness"],
+            broken=row["broken_link"],
+            statuses=row["review_status"] or {},
+            ci=row["ci"],
+            scanning=row["code_scanning"],
+            merge_wait_error=(row["merge_wait"] or {}).get("error"),
+            merge_wait_checked_at=(row["merge_wait"] or {}).get("checked_at"),
+            start_failed=row["start_failed"],
+            starting_since=(row["starting"] or {}).get("since"),
+            pilot_held=pilot_held,
+            sensitive=row["sensitive"],
+            unpublished=row["unpublished"],
+        )
         rows.append(row)
     facts_cache: dict[str, TaskFacts] = {}
     for row in rows:
         tid = row["id"]
-        extra = task_extras[tid]
         row["why"] = app_why.explain_task(
             catalog[tid], records[tid], ctx,
-            cfg=cfg, at=now_at, all_tasks=catalog, records=records,
-            run_index=run_index, planning_doc=plan, verify_places=places,
-            landing=landing, accounts=accounts, ask_ci=False, ask_base=False,
-            facts_cache=facts_cache, task_extras=task_extras, **extra,
+            repo=repo, at=now_at, ask_ci=False, ask_base=False, facts_cache=facts_cache, task_extras=task_extras,
         )
         row["card"] = domain_card.card(
             row["why"], mode, "task", merge_requested=row["merge_requested"],
@@ -278,8 +277,7 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
                       "machine": {"lead": pilot_state["lead"], "reviewer": pilot_state["reviewer"]}},
         "config": {"git": {"cleanup": bool(cfg["git"]["cleanup"])}},
         "analysis": improve_run.board_state(run_index),
-        "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan, catalog=catalog, records=records,
-                                         run_index=run_index, landing=landing, active_action=active_action),
+        "pilot": app_pilot.board_payload(ctx, rows, usage_list, repo, active_action=active_action),
     }
 
 

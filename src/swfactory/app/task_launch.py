@@ -136,9 +136,10 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     warnings += agents.warnings(agent, mcp, task_context.workspace_path(record))
     task_cleanup.retire_idle_agents(ctx.store.root, task_id)
     try:
-        launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
-                               f"{task_context.short_id(task_id)} · lead", model, effort, where,
-                               attempt=number, setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
+        spec = runs.RunSpec(subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
+                            f"{task_context.short_id(task_id)} · lead", model, effort,
+                            attempt=number, setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
+        launched = spawn.start(ctx.store.root, spec, where)
     except FactoryError as exc:
         if exc.unconfirmed:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
