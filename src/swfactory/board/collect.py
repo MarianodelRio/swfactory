@@ -32,12 +32,13 @@ from swfactory.app import (
     why as app_why,
 )
 from swfactory.app.task_context import Context
+from swfactory.board import audit as board_audit
 from swfactory.board import changes as board_changes
 from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
 from swfactory.board import usage, watch
 from swfactory.core.languages import say
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, capture_errors, mask_secrets
 from swfactory.domain import card as domain_card
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states, verification
@@ -86,9 +87,10 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
     run_index = runs.by_subject(ctx.store.root)
     stamps, records = {}, {}
-    for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
-        stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
-        records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
+    with capture_errors(lambda msg: board_audit.log_failure(ctx.store.root, msg)):
+        for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
+            stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
+            records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
     done_ids = {tid for tid, rec in records.items() if rec is not None and rec["state"] == "done"}
     _prune(ctx, catalog, done_ids)
     watch.fetch_ci(ctx, records)
@@ -267,7 +269,8 @@ def _quick_items(state_dir: Path) -> list[dict[str, Any]]:
     """Open and published quick changes, plus the last 5 merged (newest first)."""
     try:
         entries = [e for e in reversed(quick_records.read(state_dir)["entries"]) if isinstance(e, dict)]
-    except FactoryError:
+    except FactoryError as exc:
+        board_audit.log_failure(state_dir, f"quick_records.read: {exc.message}")
         return []
     recent = iso(time.time() - QUICK_OPEN_DAYS * 86400)  # an older open one was forgotten
     active = [e for e in entries if e.get("state") == "published"
@@ -398,7 +401,8 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
             _sensitive_cache[cache_key] = (key, pending, now_mono, cached[3])
             return cached[3]
         found = task_approvals.sensitive_state(record, base, cwd, cfg)
-    except FactoryError:  # the board shows the task anyway
+    except FactoryError as exc:  # the board shows the task anyway
+        board_audit.log_failure(ctx.store.root, f"sensitive {task_id}: {exc.message}")
         return []
     _sensitive_cache[cache_key] = (key, pending, time.monotonic(), found)
     return found

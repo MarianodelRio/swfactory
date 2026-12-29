@@ -22,7 +22,7 @@ from swfactory.adapters import transcripts
 from swfactory.adapters.agents.base import content_text
 from swfactory.adapters.names import NAMES
 from swfactory.app import activity, task_cards, task_catalog, task_context
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, report_error
 from swfactory.domain import limit_text, task_states
 from swfactory.domain.records import Limit
 from swfactory.store.state import State, iso
@@ -202,7 +202,8 @@ def _refresh(task_id: str, ctx: Context, home: Path | None = None,
     record = ctx.store.read_task(task_id)
     try:
         return _apply(task_id, record, ctx, home or Path.home(), run_index=run_index)
-    except Exception:  # noqa: BLE001 - looking at a task must work whatever the transcripts hold
+    except Exception as exc:  # noqa: BLE001 - looking at a task must work whatever the transcripts hold
+        report_error(f"limits.refresh {task_id}: {type(exc).__name__}: {exc}")
         return record, None
 
 
