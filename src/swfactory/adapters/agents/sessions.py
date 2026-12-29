@@ -38,8 +38,8 @@ SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 
 @dataclass
 class Tally:
-    """What the Claude transcripts of one report accumulate. A resumed session repeats what it continues,
-    so `seen_tools`, `seen_usage` and `pending` can be shared between tallies; `damaged` collects gaps."""
+    """What the Claude and Antigravity transcripts of one report accumulate. A resumed session repeats what it
+    continues, so `seen_tools`, `seen_usage` and `pending` can be shared between tallies; `damaged` collects gaps."""
     damaged: list[str]
     tool_calls: Counter[str] = field(default_factory=Counter)
     command_counts: Counter[str] = field(default_factory=Counter)

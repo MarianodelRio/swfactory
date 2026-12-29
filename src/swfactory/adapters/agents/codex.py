@@ -27,7 +27,6 @@ from swfactory.adapters.agents.base import (
     content_text,
     env_dir,
     is_number,
-    jsonl_entries,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
@@ -346,9 +345,6 @@ class Codex(AgentProvider):
         for event in CODEX_EVENTS:
             arguments += ["-c", f"hooks.{event}=" + _toml([{"hooks": [_codex_hook(program, event, windows)]}])]
         return arguments
-
-    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
-        return jsonl_entries(path, size, tail=tail)
 
     def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                       gaps: list[str], *, folders: list[Path] | None = None,

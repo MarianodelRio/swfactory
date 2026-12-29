@@ -22,6 +22,7 @@ from swfactory.adapters import transcripts
 from swfactory.adapters.agents.base import content_text
 from swfactory.adapters.names import NAMES
 from swfactory.app import activity, task_cards, task_catalog, task_context
+from swfactory.core import clock
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, report_error
 from swfactory.domain import limit_text, task_states
 from swfactory.domain.records import Limit
@@ -64,7 +65,7 @@ def reset_from_text(text: str, seen: datetime) -> datetime | None:
                                     minutes=int(duration.group("minutes") or 0),
                                     seconds=int(duration.group("seconds") or 0))
     if iso_match := ISO_RESET.search(text):
-        if parsed := limit_text.parse_time(iso_match.group(1).rstrip(".")):
+        if parsed := clock.parse_time(iso_match.group(1).rstrip(".")):
             return parsed
     match = RESET.search(text)
     if not match or not (match["half"] or match["minute"]):
@@ -130,7 +131,7 @@ def scan(record: State, ctx: Context, home: Path,
     something, the limit message it stopped at (if that was the last thing) and, for a reviewer,
     the review it was launched for."""
     workspace = task_context.workspace_path(record)
-    started = limit_text.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
+    started = clock.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()
     runs = [r["id"] for r in record.get("review_runs", [])]
@@ -155,7 +156,7 @@ def evaluate(record: State, ctx: Context, sessions: list[dict[str, Any]]) -> dic
     for session in sorted(sessions, key=lambda s: s["at"]):
         if session["review_id"] is None or session["review_id"] in unfinished:
             newest[session["review_id"]] = session
-    acknowledged = limit_text.parse_time(record.get("limit_ack"))
+    acknowledged = clock.parse_time(record.get("limit_ack"))
     limited = [s for s in newest.values()
                if s["limit"] is not None and (acknowledged is None or s["at"] > acknowledged)]
     if not limited:
@@ -172,7 +173,7 @@ def evaluate(record: State, ctx: Context, sessions: list[dict[str, Any]]) -> dic
 def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     window = "weekly" if "weekly" in session["limit"].lower() else "session"
     usage = (ctx.accounts().get(session["provider"]) or {}).get(window) or {}
-    reported = limit_text.parse_time(usage.get("resets_at"))
+    reported = clock.parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
     adapter = agent_providers.find(session["provider"])
@@ -216,9 +217,9 @@ def _apply(task_id: str, record: State | None, ctx: Context, home: Path,
     found = evaluate(record, ctx, sessions)
     blocked = task_states.limited(record)
     limit = record.get("limit")
-    seen = limit_text.parse_time(limit.get("seen_at") if limit else None)
+    seen = clock.parse_time(limit.get("seen_at") if limit else None)
     if found:
-        latest = limit_text.parse_time(found["seen_at"])
+        latest = clock.parse_time(found["seen_at"])
         if blocked and seen and latest and latest <= seen:
             return record, found
     elif not (blocked and seen and any(s["at"] > seen for s in sessions)):
@@ -254,7 +255,7 @@ def _apply(task_id: str, record: State | None, ctx: Context, home: Path,
 
 
 def _passed(limit: Mapping[str, Any]) -> bool:
-    resets = limit_text.parse_time(limit.get("resets_at"))
+    resets = clock.parse_time(limit.get("resets_at"))
     return resets is not None and resets <= datetime.now(UTC)
 
 

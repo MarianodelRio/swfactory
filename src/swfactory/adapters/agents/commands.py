@@ -1,7 +1,7 @@
 """The command line of each agent program: pure functions, no process is started here.
 
 `supervisor/launcher.py` runs what these return. The program comes from `system.tool_command`, so a test (or a
-person) can point `SWFACTORY_CLAUDE` / `SWFACTORY_CODEX` at another program.
+person) can point `SWFACTORY_CLAUDE` / `SWFACTORY_CODEX` / `SWFACTORY_ANTIGRAVITY` at another program.
 
 Raises FactoryError `session_unknown` (EXIT_PRECONDITION) when a session cannot be resumed because
 its id is not known (Codex tells it only once it started).
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.adapters.agents.base import HOOK_TIMEOUT, Mcp, Settings
+from swfactory.adapters.agents.base import Mcp, Settings
 from swfactory.adapters.agents.claude import CLAUDE_EVENTS, mcp_config
 from swfactory.adapters.agents.codex import CODEX_EVENTS
 from swfactory.core import system
@@ -23,7 +23,6 @@ from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 __all__ = [
     "CLAUDE_EVENTS",
     "CODEX_EVENTS",
-    "HOOK_TIMEOUT",
     "Mcp",
     "Settings",
     "hook_settings",

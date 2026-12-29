@@ -504,9 +504,6 @@ class Antigravity(AgentProvider):
             record=translate(event, payload, current_state, transcript_path=transcript_path),
         )
 
-    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
-        return jsonl_entries(path, size, tail=tail)
-
     def tokens(self, path: Path) -> dict[str, float]:
         found: dict[str, float] = {}
         for row in jsonl(path):
