@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import json
 import os
 import re
 import socket
@@ -18,7 +17,8 @@ from pathlib import Path
 from typing import Any, TypedDict, cast
 
 from swfactory.core import system
-from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_ERROR, FactoryError
+from swfactory.store import json_file
 
 SCHEMA_VERSION = 1
 BLOCK_SIZE = 10
@@ -53,22 +53,14 @@ def _defaults() -> dict[str, Any]:
 
 def _read(root: Path) -> dict[str, Any]:
     path = _file(root)
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return _defaults()
-    except (OSError, ValueError) as exc:
-        raise FactoryError("workspaces_corrupted", f"{path} is unreadable: {exc}", EXIT_ERROR) from exc
-    if not isinstance(loaded, dict):
-        raise FactoryError("workspaces_corrupted", f"{path} is not a JSON object", EXIT_ERROR)
-    data = {**_defaults(), **loaded}
+    data = json_file.read(path, defaults=_defaults, error_code="workspaces_corrupted")
     if not isinstance(data["workspaces"], dict) or not isinstance(data["used_ids"], list):
         raise FactoryError("workspaces_corrupted", f"{path} has an invalid structure", EXIT_ERROR)
     return data
 
 
 def _write(root: Path, data: dict[str, Any]) -> None:
-    system.write_atomic(_file(root), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
+    json_file.write(_file(root), data)
 
 
 def _same_folder(a: Path, b: Path) -> bool:

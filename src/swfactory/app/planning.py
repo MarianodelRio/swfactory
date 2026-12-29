@@ -18,24 +18,21 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any
 
 from swfactory.adapters.agents import commands as agents
 from swfactory.app import design, replies, reviewers, run_control, spawn, task_catalog, task_context
 from swfactory.app.task_context import Context
-from swfactory.core import clock, system
+from swfactory.core import clock
 from swfactory.core.output import (
-    EXIT_ERROR,
     EXIT_PRECONDITION,
     EXIT_USAGE,
     FactoryError,
-    mask_secrets,
 )
 from swfactory.domain import design_model
 from swfactory.domain.records import (
@@ -45,57 +42,17 @@ from swfactory.domain.records import (
     PlanningDocument,
     QuickIdea,
 )
+from swfactory.store import planning as store_planning
 from swfactory.store import runs
+from swfactory.store.planning import SCHEMA_VERSION as SCHEMA_VERSION
+from swfactory.store.planning import read as read
+from swfactory.store.planning import update as _update
 from swfactory.store.state import now
 
-_T = TypeVar("_T")
-SCHEMA_VERSION = 1
 IDEA_MAX = 1000
 IDEA_TITLE_MAX = 80
 GROUP_MAX = 60
 APPROVAL_CLOSE_GRACE = 300  # seconds after approval/last activity before an idle designer closes
-
-
-def _file(state_dir: Path) -> Path:
-    return state_dir / "planning.json"
-
-
-def _defaults() -> PlanningDocument:
-    return {"schema_version": SCHEMA_VERSION, "next_idea": 1, "ideas": [], "groups": {}, "todo": []}
-
-
-def read(state_dir: Path) -> PlanningDocument:
-    """The whole planning document with defaults filled in; a missing file is an empty document."""
-    path = _file(state_dir)
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return _defaults()
-    except (OSError, ValueError) as exc:
-        raise FactoryError("planning_corrupted", f"{path} is unreadable: {exc}", EXIT_ERROR) from exc
-    if not isinstance(loaded, dict):
-        raise FactoryError("planning_corrupted", f"{path} is not a JSON object", EXIT_ERROR)
-    data = {**_defaults(), **loaded}
-    shapes: dict[str, type] = {"ideas": list, "groups": dict, "todo": list, "next_idea": int}
-    for key, kind in shapes.items():
-        if not isinstance(data[key], kind):
-            raise FactoryError("planning_corrupted", f"{path}: '{key}' has the wrong type", EXIT_ERROR)
-    return cast(PlanningDocument, data)
-
-
-def _write(state_dir: Path, data: PlanningDocument) -> None:
-    system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
-
-
-def _update(state_dir: Path, change: Callable[[PlanningDocument], _T]) -> _T:
-    """Read, apply `change` and write back, all under the planning lock. If `change` raises,
-    nothing is written."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with system.exclusive_lock(state_dir / ".planning.mutex"):
-        data = read(state_dir)
-        result = change(data)
-        _write(state_dir, data)
-        return result
 
 
 def _find(data: PlanningDocument, idea_id: str) -> IdeaRecord:
@@ -448,7 +405,7 @@ def set_todo(task_id: str, remove: bool, ctx: Context) -> tuple[dict[str, Any], 
 
 def prune_todo(state_dir: Path, keep: Callable[[str], bool]) -> None:
     """Drop the to-do ids for which `keep` is False (e.g. tasks that have since been started)."""
-    if not _file(state_dir).exists():
+    if not store_planning.file_path(state_dir).exists():
         return
 
     def apply(data: PlanningDocument) -> None:

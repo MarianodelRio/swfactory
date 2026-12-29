@@ -36,6 +36,7 @@ BRAND_LITERALS: set[str] = {
 _T_CALL_RE = re.compile(r"""(?<![.\w])trn?\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1""")
 _SAY_RE = re.compile(r"""(?:(?<![.\w])|languages\.)say\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1""")
 _FACTORY_ERROR_RE = re.compile(r"""FactoryError\(\s*(["'])([a-z0-9_]+)\1""")
+_ERROR_CODE_ARG_RE = re.compile(r"""error_code\s*=\s*(["'])([a-z0-9_]+)\1""")
 _HTML_I18N_RE = re.compile(r'data-i18n(?:-[a-z-]+)?="([^"]+)"')
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 _UNWRAPPED_ATTR_RE = re.compile(r'(?:\btitle|\bplaceholder)\s*:\s*"([A-Z][^"\\]*(?:\\.[^"\\]*)*)"')
@@ -76,8 +77,9 @@ def _known_error_codes() -> set[str]:
     codes: set[str] = set()
     for py_path in sorted(_src_dir().rglob("*.py")):
         text = py_path.read_text(encoding="utf-8")
-        for match in _FACTORY_ERROR_RE.finditer(text):
-            codes.add(match.group(2))
+        for regex in (_FACTORY_ERROR_RE, _ERROR_CODE_ARG_RE):
+            for match in regex.finditer(text):
+                codes.add(match.group(2))
     return codes
 
 
