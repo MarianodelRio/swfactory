@@ -264,3 +264,15 @@ def test_report_reads_checks_in_their_cwd_and_masks_the_command(tmp_path, tools)
     tools.add("nothing")
     _, found = command_check.report([task("CHG-1.1", f"nothing {secret}")], tmp_path, {})
     assert secret not in found[0]["command"]
+
+
+def test_the_makefile_is_named_as_on_disk_whatever_the_filesystem(tmp_path, monkeypatch):
+    """On macOS and Windows `makefile` also finds `Makefile`: the finding must name the real file."""
+    from swfactory.app import command_check
+
+    (tmp_path / "Makefile").write_text("build:\n\ttrue\n")
+    real_is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda self: real_is_file(self.with_name("Makefile"))
+                        if self.name.lower() == "makefile" else real_is_file(self))
+    problem = command_check.check("make test", tmp_path, "", [])
+    assert problem is not None and (problem.code, problem.file) == ("target_missing", "Makefile")
