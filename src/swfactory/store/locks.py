@@ -359,6 +359,14 @@ def landing_turn(root: Path, who: str) -> Iterator[tuple[bool, dict[str, Any]]]:
 
 
 @contextlib.contextmanager
+def publishing(root: Path, task_id: str) -> Iterator[bool]:
+    """Take `task_id`'s publish lock without waiting and yield whether it was free. A publish (and so a
+    merge) and a rework of the same task hold it, so neither happens during the other."""
+    with system.try_lock(root / "locks" / f"publish-{task_id}.lock") as free:
+        yield free
+
+
+@contextlib.contextmanager
 def _holding(lock: Path, task_id: str) -> Iterator[None]:
     """Say who holds `lock` while the block runs."""
     path = lock.with_suffix(".holder")
