@@ -1,0 +1,240 @@
+"""The board's GitHub and fetch work runs in its own thread, never inside a poll (#540)."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+from conftest import TASK
+from test_board import get, home, live, post, working  # noqa: F401 (fixtures)
+from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_publish import done as finished  # noqa: F401
+
+from swfactory.adapters import git
+from swfactory.app import planning, sync, task_context, task_merges, task_remote_checks
+from swfactory.board import cache as board_cache
+from swfactory.board import collect as board_collect
+from swfactory.board import merges as board_merges
+from swfactory.board import pilot as board_pilot
+from swfactory.board import server as board_server
+from swfactory.board import watch
+from swfactory.board.jobs import Jobs
+from swfactory.store import pilot as store_pilot
+from swfactory.store.state import TaskStore, empty_state
+
+PASSED = {"status": "passed", "failed": [], "pending": []}
+
+
+@pytest.fixture(autouse=True)
+def forget_answers():
+    for cache in (watch.ci_cache, watch.scan_cache, board_merges._merge_checks, board_merges._merge_error_codes):
+        cache.clear()
+
+
+class GitHub:
+    """A fake GitHub that counts what it is asked and answers only while `open` is set."""
+
+    def __init__(self, monkeypatch):
+        self.asked: list[str] = []
+        self.open = threading.Event()
+        self.open.set()
+        monkeypatch.setattr(git, "pr_state", lambda number, cwd: self._answer("pr", {"state": "OPEN"}))
+        monkeypatch.setattr(task_remote_checks, "ci_status", lambda record, ctx: self._answer("ci", PASSED))
+        monkeypatch.setattr(task_remote_checks, "code_scanning_status",
+                            lambda record, ctx: self._answer("scan", None))
+        monkeypatch.setattr(sync, "fetch", lambda *_a, **_kw: [])
+        monkeypatch.setattr(task_merges, "_merged", lambda *_a: None)  # its branch has nothing of its own
+
+    def _answer(self, what, answer):
+        self.asked.append(what)
+        assert self.open.wait(30)
+        return answer
+
+
+def to_merge(root, **fields):
+    store = TaskStore(root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {
+        **(s or empty_state(TASK)), "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}, **fields}, "x")
+    return store
+
+
+def row(board):
+    return next(t for t in board["tasks"] if t["id"] == TASK)
+
+
+def until(found, seconds=20.0):
+    deadline = time.monotonic() + seconds
+    while not (result := found()):
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
+    return result
+
+
+def test_an_action_shows_at_once_while_github_is_slow(project, live, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    github.open.clear()
+    to_merge(project.root, workspace={"path": str(project.add_worktree("w-slow")), "branch": "w-slow"})
+    url, token, _ = live
+    try:
+        get(url + "api/board")  # the first board: GitHub is asked behind it, and never answers
+        until(lambda: github.asked)
+        status, body = post(url + board_server.ADD_IDEA[1:], {"text": "quick"}, token)
+        assert status == 200, body
+        started = time.monotonic()
+        board = json.loads(get(url + "api/board")[1])
+        seconds = time.monotonic() - started
+        assert [i["text"] for i in board["ideas"]] == ["quick"]
+        assert not github.open.is_set()
+        print(f"action -> fresh board: {seconds:.3f}s")
+        assert seconds < 1
+    finally:
+        github.open.set()
+
+
+def test_github_is_asked_by_the_jobs_and_never_by_the_board(working, home, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    to_merge(working.root)
+    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    first = row(board_collect.collect(ctx, home, fetch_remote=False))
+    assert github.asked == [] and first["ci"] is None
+
+    changes = []
+    jobs = Jobs(working.root, ctx.store.root, lambda: changes.append(1))
+    jobs.run_due()
+    assert sorted(github.asked) == ["ci", "pr", "scan"] and changes == [1]
+    assert row(board_collect.collect(ctx, home, fetch_remote=False))["ci"] == PASSED
+
+
+def test_an_answer_lasts_until_the_commit_or_publication_changes(working, home, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    store = to_merge(working.root)
+    ctx = task_context.Context(working.root, store)
+    Jobs(working.root, store.root).run_due()
+    github.asked.clear()
+
+    store.update_task(TASK, lambda s: {**s}, "x")
+    assert row(board_collect.collect(ctx, home, fetch_remote=False))["ci"] == PASSED
+    stale = time.monotonic() - watch.CI_SECONDS - 1
+    key = (str(store.root), TASK)
+    watch.ci_cache[key] = (watch.ci_cache[key][0], stale, PASSED)
+    assert row(board_collect.collect(ctx, home, fetch_remote=False))["ci"] == PASSED  # until replaced
+    assert github.asked == []
+
+    store.update_task(TASK, lambda s: {**s, "commits": [*(s.get("commits") or []), "abc"]}, "x")
+    assert row(board_collect.collect(ctx, home, fetch_remote=False))["ci"] is None
+
+
+def test_jobs_run_once_at_a_time_and_say_nothing_when_nothing_is_due(working, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    store = to_merge(working.root)
+    changes = []
+    jobs = Jobs(working.root, store.root, lambda: changes.append(1))
+    github.open.clear()
+    threads = [threading.Thread(target=jobs.run_due, daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    until(lambda: github.asked)
+    github.open.set()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(github.asked) == ["ci", "pr", "scan"]
+    assert changes == [1]
+    jobs.run_due()
+    assert changes == [1]
+
+
+def test_the_pilot_runs_the_due_jobs_before_it_decides(working, monkeypatch):  # noqa: F811
+    state = working.root / ".factory" / "state"
+    store_pilot.update(state, lambda s: {**s, "mode": "autopilot"})
+    order = []
+    jobs = Jobs(working.root, state)
+    monkeypatch.setattr(jobs, "run_due", lambda: order.append("jobs"))
+    snapshot = board_cache.Snapshot(lambda: order.append("board") or {"tasks": []})
+    engine = board_pilot.PilotEngine(working.root, state, snapshot, threading.Lock(), threading.Event(), jobs)
+    monkeypatch.setattr(board_pilot.domain_pilot, "decide",
+                        lambda *_a: order.append("decide") or {"action": "none", "reason": "idle", "clear": []})
+    monkeypatch.setattr(engine, "_apply_stale_cleanup", lambda _d: None)
+    monkeypatch.setattr(engine, "_maybe_log_waiting", lambda *_a: None)
+    engine.tick()
+    assert order.index("jobs") < order.index("decide") and order[order.index("decide") - 1] == "board"
+    snapshot.close()
+
+
+@pytest.mark.parametrize("module", [watch, board_merges])
+def test_prune_copes_with_answers_arriving_meanwhile(module):
+    caches = [watch.ci_cache, watch.scan_cache] if module is watch else [board_merges._merge_checks]
+    stop = threading.Event()
+
+    def insert():
+        n = 0
+        while not stop.is_set():
+            for cache in caches:
+                cache[("root", f"T-{n}")] = (None, 0.0, None)
+            n += 1
+            if n % 2000 == 0:
+                for cache in caches:
+                    cache.clear()
+
+    thread = threading.Thread(target=insert, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            module.prune("root", set())
+    finally:
+        stop.set()
+        thread.join(10)
+        for cache in caches:
+            cache.clear()
+
+
+def test_close_returns_while_a_job_is_stuck(working, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    github.open.clear()
+    store = to_merge(working.root)
+    jobs = Jobs(working.root, store.root)
+    jobs.start()
+    jobs.poke()
+    until(lambda: github.asked)
+    try:
+        jobs.close(timeout=0.2)
+    finally:
+        github.open.set()
+
+
+def test_a_watched_pull_request_is_not_asked_twice(working, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    monkeypatch.setattr(task_remote_checks, "record_deploys", lambda _ctx: [])
+    monkeypatch.setattr(planning, "close_approved_designers", lambda _ctx: None)
+    store = to_merge(working.root)
+    Jobs(working.root, store.root).run_due()
+    assert github.asked.count("pr") == 1
+
+
+@pytest.mark.parametrize("answer", [{"state": "OPEN"}, None])
+def test_a_commit_already_in_the_base_records_the_merge_without_asking(finished, monkeypatch, answer):  # noqa: F811
+    def pr_state(number, cwd):
+        raise AssertionError("asked again")
+
+    repo, store = finished["repo"], finished["store"]
+    ctx = task_context.Context(repo.root, store)
+    store.update_task(TASK, lambda s: {
+        **(s or empty_state(TASK)), "state": "to_merge", "pull_request": {"number": 7, "url": "u"}}, "x")
+    monkeypatch.setattr(git, "pr_state", pr_state)
+    monkeypatch.setattr(task_merges, "_merged", lambda *_a: "2026-10-02T09:00:00Z" if answer else None)
+    task_merges.record_merges(ctx, watched={TASK})
+    assert store.read_task(TASK)["state"] == ("done" if answer else "to_merge")
+
+
+def test_a_closed_or_unrecorded_pull_request_is_still_asked(working, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    store = to_merge(working.root, pull_request={"number": 7, "url": "u", "closed": True})
+    ctx = task_context.Context(working.root, store)
+    task_merges.record_merges(ctx, watched={TASK})
+    store.update_task(TASK, lambda s: {**s, "state": "done", "merged_at": None,
+                                       "pull_request": {**s["pull_request"], "closed": False}}, "x")
+    task_merges.record_merges(ctx, watched={TASK})
+    assert github.asked == ["pr", "pr"]

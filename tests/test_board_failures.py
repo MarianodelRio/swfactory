@@ -46,7 +46,7 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
         fetch_calls += 1
         raise RuntimeError(f"fetch boom {TOKEN_LIKE}")
 
-    def working_merges(_ctx):
+    def working_merges(_ctx, **_kwargs):
         nonlocal merges_calls
         merges_calls += 1
         return [f"merge warning {TOKEN_LIKE}"]
@@ -55,7 +55,7 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
     monkeypatch.setattr(task_merges, "record_merges", working_merges)
     monkeypatch.setattr(task_remote_checks, "record_deploys", lambda _ctx: [])
     monkeypatch.setattr(planning, "close_approved_designers", lambda _ctx: None)
-    monkeypatch.setattr(board_merges, "watch_merges", lambda *_a, **_kw: [])
+    monkeypatch.setattr(board_merges, "watch_merges", lambda *_a, **_kw: (0, []))
     orig_snapshot = board_cache.Snapshot
     monkeypatch.setattr(board_cache, "Snapshot",
                         lambda compute, **kw: orig_snapshot(compute, interval=0.05, **kw))
@@ -75,7 +75,7 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
             time.sleep(0.02)
         assert info, "board did not start"
 
-        # First GET builds without jobs; second GET after CACHE_SECONDS triggers background refresh with jobs=True.
+        # Each computed board pokes the jobs thread.
         status, body = _get_json(info["url"] + "api/board")
         assert status == 200 and "tasks" in body
 
@@ -166,10 +166,10 @@ def test_endpoints_unexpected_error_return_json_500_masked(live, monkeypatch):  
 def test_cache_refresh_error_logged_once_per_distinct_error(tmp_path):
     calls = 0
 
-    def compute(jobs: bool) -> dict:
+    def compute() -> dict:
         nonlocal calls
         calls += 1
-        if jobs:
+        if calls > 1:
             raise RuntimeError(f"refresh boom {TOKEN_LIKE}")
         return {"tasks": []}
 

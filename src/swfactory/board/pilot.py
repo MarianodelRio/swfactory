@@ -13,6 +13,7 @@ from swfactory.app import pilot as app_pilot
 from swfactory.app import pilot_facts, task_context
 from swfactory.app.task_context import Context
 from swfactory.board import cache as board_cache
+from swfactory.board import jobs as board_jobs
 from swfactory.board import starts as board_starts
 from swfactory.core import clock
 from swfactory.core.languages import say
@@ -109,6 +110,7 @@ class PilotEngine:
         snapshot_cache: board_cache.Snapshot,
         acting_lock: threading.Lock,
         stopping: threading.Event,
+        jobs: board_jobs.Jobs,
         *,
         tick_seconds: float | None = None,
         poll_seconds: float | None = None,
@@ -118,6 +120,7 @@ class PilotEngine:
         self.snapshot_cache = snapshot_cache
         self.acting_lock = acting_lock
         self.stopping = stopping
+        self.jobs = jobs
         self._tick_seconds = tick_seconds
         self._poll_seconds = poll_seconds
         self._wake = threading.Event()
@@ -531,7 +534,8 @@ class PilotEngine:
         if mtime != self._seen_mtime:  # a new mode or a continue: the board kept is older than it
             self._seen_mtime = mtime
             self.snapshot_cache.invalidate()
-        snapshot = self.snapshot_cache.data(fresh=True, with_jobs=True)  # never decide on an old board
+        self.jobs.run_due()  # what GitHub says, asked now rather than whenever the jobs thread gets to it
+        snapshot = self.snapshot_cache.data(fresh=True)  # never decide on an old board
         ctx = Context(self.main_checkout, TaskStore(self.state_dir, {"via": "pilot"}))
         facts = app_pilot.facts_from_snapshot(
             snapshot, ctx, pilot_state, active_action=self.active_action(), at=at,

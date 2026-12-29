@@ -140,6 +140,7 @@ def test_pilot_ci_fix_launch_tells_the_agent_the_person_language(finished, fake_
 
     from swfactory.board import cache as board_cache
     from swfactory.board import collect
+    from swfactory.board import jobs as board_jobs
     from swfactory.board import pilot as board_pilot
 
     repo = finished["repo"]
@@ -152,11 +153,12 @@ def test_pilot_ci_fix_launch_tells_the_agent_the_person_language(finished, fake_
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     home = tmp_path / "home"
     home.mkdir()
-    snapshot = board_cache.Snapshot(lambda _jobs: collect.collect(
+    snapshot = board_cache.Snapshot(lambda: collect.collect(
         task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state")),
         home, fetch_antigravity=False,
     ))
-    engine = board_pilot.PilotEngine(repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event())
+    engine = board_pilot.PilotEngine(repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event(),
+                                     board_jobs.Jobs(repo.root, ctx.store.root))
     with store_pilot.engine_lock(ctx.store.root):
         engine.tick()
     snapshot.close()
