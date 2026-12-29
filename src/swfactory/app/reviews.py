@@ -603,7 +603,7 @@ def _tell_lead(task: dict[str, Any], record: State, saved: ReviewReport, ctx: Co
     try:
         leads = [r for r in runs.by_subject(ctx.store.root).get(("task", task_id), []) if r["role"] == "lead"]
         lead = leads[-1] if leads else None
-        # Only a lead that ended its turn: a note would resume the session over a question the person has not answered.
+        # Only a lead that ended its turn: a note would resume the session over an unanswered question.
         if (lead is None or lead.get("agent_state") != "idle" or runs.liveness(lead) != "alive"
                 or run_control.reply_refusal(lead, None)):
             return []
