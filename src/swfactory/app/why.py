@@ -29,7 +29,7 @@ from swfactory.domain import design_model, limit_text, review_policy, task_state
 from swfactory.domain.card import Card
 from swfactory.domain.why import RunFact, TaskFacts, Why
 from swfactory.domain.why import explain_task as domain_explain_task
-from swfactory.domain.why_planning import ChangeFacts, IdeaFacts
+from swfactory.domain.why_planning import ChangeFacts, IdeaFacts, designer_busy
 from swfactory.domain.why_planning import explain_change as domain_explain_change
 from swfactory.domain.why_planning import explain_idea as domain_explain_idea
 from swfactory.store import locks, runs
@@ -232,10 +232,9 @@ def build_task_facts(
         if accounts is not None and record is not None:
             limit_can_resume = limits.can_resume(record, accounts)
 
-    revising = False
+    busy = False
     if state == "blocked" and record and record.get("blocked_reason") == task_states.DESIGN_CHANGE_REQUESTED:
-        revising = planning.revising(
-            ctx.store.root, str(task["change"]), designers=planning_doc.get("designers")) is not None
+        busy = designer_busy(_change_designer(run_index, str(task["change"]), planning_doc, at=at))
 
     sensitive_waiting = None
     sensitive_expired = None
@@ -318,7 +317,7 @@ def build_task_facts(
         broken_link=bool(broken),
         blocked_reason=record.get("blocked_reason") if record else None,
         blocked_suggestion=record.get("blocked_suggestion") if record else None,
-        revising=revising,
+        designer_busy=busy,
         limit_name=limit_name,
         limit_until=limit_until,
         limit_resets_at=limit_resets_at,
@@ -450,7 +449,6 @@ def explain_changes(
     now_at = at or clock_now()
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
     planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
-    designers = planning_doc.get("designers") or {}
     rows_by_change: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         rows_by_change.setdefault(str(row["change"]), []).append(row)
@@ -477,16 +475,12 @@ def explain_changes(
                     if text and phase == "awaiting_approval" else None)
         critique_running = bool(critique and critique.get("status") == "running")
         blockers_count = len((critique or {}).get("blockers") or [])
-        found = designers.get(change_id) if isinstance(designers, Mapping) else None
-        idea_id = found.get("idea") if isinstance(found, Mapping) and isinstance(found.get("idea"), str) else None
-        designer_run = _latest_designer(run_index, change_id, idea_id, at=now_at)
-        revising = planning.revising(ctx.store.root, change_id, designers=designers) is not None
+        designer_run = _change_designer(run_index, change_id, planning_doc, at=now_at)
         task_whys = tuple((str(r["id"]), r["why"]) for r in own if "why" in r)
         facts = ChangeFacts(
             id=change_id,
             phase=phase,
             reapproval=(phase == "awaiting_approval" and approval is not None),
-            revising=revising,
             critique_running=critique_running,
             blockers_count=blockers_count,
             designer=designer_run,
@@ -494,6 +488,20 @@ def explain_changes(
         )
         out.append({"id": change_id, "why": domain_explain_change(facts, now_at)})
     return out
+
+
+def _change_designer(
+    run_index: Mapping[tuple[str, str], list[runs.Run]],
+    change_id: str,
+    planning_doc: Mapping[str, Any],
+    *,
+    at: str | None = None,
+) -> RunFact | None:
+    """The last designer run of the change or of the idea it came from."""
+    designers = planning_doc.get("designers")
+    found = designers.get(change_id) if isinstance(designers, Mapping) else None
+    idea_id = found.get("idea") if isinstance(found, Mapping) and isinstance(found.get("idea"), str) else None
+    return _latest_designer(run_index, change_id, idea_id, at=at)
 
 
 def _latest_designer(
@@ -523,9 +531,6 @@ def explain_change(
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
     planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
     change_id = str(change["id"])
-    designers = planning_doc.get("designers") or {}
-    found = designers.get(change_id) if isinstance(designers, Mapping) else None
-    idea_id = found.get("idea") if isinstance(found, Mapping) and isinstance(found.get("idea"), str) else None
     critique = change.get("critique") if isinstance(change.get("critique"), Mapping) else None
     rejection = change.get("rejection") if isinstance(change.get("rejection"), Mapping) else None
     own = [r for r in rows if r.get("change") == change_id and "why" in r]
@@ -534,10 +539,9 @@ def explain_change(
         phase=str(change.get("phase") or "in_design"),
         rejected_reason=str(rejection.get("reason")) if rejection and rejection.get("reason") else None,
         reapproval=bool(change.get("reapproval")),
-        revising=bool(change.get("revising")),
         critique_running=bool(critique and critique.get("status") == "running"),
         blockers_count=len((critique or {}).get("blockers") or []),
-        designer=_latest_designer(run_index, change_id, idea_id, at=now_at),
+        designer=_change_designer(run_index, change_id, planning_doc, at=now_at),
         tasks=tuple((str(r["id"]), r["why"]) for r in own),
     )
     return domain_explain_change(facts, now_at)

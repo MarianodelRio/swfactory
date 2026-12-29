@@ -200,14 +200,27 @@ def test_non_utf8_bytes_in_json_and_events_are_recovered(tmp_path):
     assert updated["state"] == "ready"
 
 
-@pytest.mark.parametrize("task_id", ["../outside", "a/b", "a\\b", "", ".hidden", "..", "CHG-1/../../x"])
+@pytest.mark.parametrize(
+    "task_id",
+    ["../outside", "a/b", "a\\b", "", ".hidden", "..", "CHG-1/../../x", "x/../../../escaped"],
+)
 def test_a_task_id_that_is_not_a_file_name_is_refused(tmp_path, task_id):
     from swfactory.core.output import EXIT_USAGE, FactoryError
     from swfactory.store.state import TaskStore
 
-    root = tmp_path / "state"
-    root.mkdir()
-    with pytest.raises(FactoryError) as caught:
-        TaskStore(root).read_task(task_id)
-    assert caught.value.code == "invalid_task_id" and caught.value.exit_code == EXIT_USAGE
-    assert list(tmp_path.rglob("*.json*")) == []
+    base = tmp_path / "sandbox"
+    root = base / "b" / "state"
+    root.mkdir(parents=True)
+    store = TaskStore(root)
+    calls = [
+        lambda: store.read_task(task_id),
+        lambda: store.update_task(task_id, lambda s: s, "bump"),
+        lambda: store.release_claim(task_id),
+        lambda: store.reassign_claim(task_id, 1),
+    ]
+    for call in calls:
+        with pytest.raises(FactoryError) as caught:
+            call()
+        assert caught.value.code == "invalid_task_id" and caught.value.exit_code == EXIT_USAGE
+    assert [p for p in base.rglob("*") if p.is_file()] == []
+    assert list(root.iterdir()) == []

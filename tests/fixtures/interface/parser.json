@@ -841,6 +841,21 @@
               "metavar": null
             },
             {
+              "class": "_StoreAction",
+              "option_strings": [
+                "--digest"
+              ],
+              "dest": "digest",
+              "nargs": null,
+              "const": null,
+              "default": null,
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "the digest of the design the person saw (`design show`); refused if it moved",
+              "metavar": null
+            },
+            {
               "class": "_StoreTrueAction",
               "option_strings": [
                 "--confirm-critique"

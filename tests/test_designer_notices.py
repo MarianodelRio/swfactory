@@ -57,7 +57,7 @@ def test_working_designer_suppresses_design_ready_and_disables_approve(working, 
     assert chg["why"]["who"] == "person"
 
 
-def test_reapproval_with_working_designer_shows_revising_and_no_attention(working, home):  # noqa: F811
+def test_reapproval_with_working_designer_is_designing_and_raises_no_attention(working, home):  # noqa: F811
     state = working.root / ".factory" / "state"
     design_file = working.root / ".factory" / "changes" / "CHG-0012" / "design.md"
     design_file.write_text(design_file.read_text(encoding="utf-8") + "\nEdited in chat.\n", encoding="utf-8")
@@ -68,7 +68,7 @@ def test_reapproval_with_working_designer_shows_revising_and_no_attention(workin
     assert chg["phase"] == "awaiting_approval"
     assert chg["reapproval"] is True
     assert chg["card"]["button"] is None and not chg["card"]["notify"]
-    assert chg["why"]["code"] == "design_revising"
+    assert chg["why"]["code"] == "designing"
     assert chg["why"]["who"] == "agent"
 
 
@@ -131,7 +131,7 @@ def test_post_approval_designer_asking_raises_neither_attention_nor_why(working,
 
 
 @pytest.mark.integration
-def test_board_js_disables_approve_and_hides_ready_while_designer_busy(tmp_path):
+def test_board_js_keeps_approve_and_shows_designing_while_designer_busy(tmp_path):
     run_page(tmp_path, """(() => {
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
 data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
@@ -142,7 +142,7 @@ const busyWorking = {
   id: "CHG-0012",
   title: "Feat",
   phase: "awaiting_approval",
-  revising: false,
+  digest: "sha256:card",
   reapproval: false,
   tasks: [],
   agent: { run: "r1", role: "designer", provider: "claude", state: "working", active: true, subagent_running: false },
@@ -155,8 +155,8 @@ const busySubagent = {
 };
 for (const chg of [busyWorking, busySubagent]) {
   const btn = approveControl(chg, "Approve", "Confirm");
-  if (!("disabled" in btn.attrs) || btn.attrs.disabled === null || btn.attrs.disabled === false) {
-    throw new Error("approveControl must be disabled while designer is busy: " + JSON.stringify(btn.attrs));
+  if (btn.attrs.disabled) {
+    throw new Error("a working designer must not block Approve: " + JSON.stringify(btn.attrs));
   }
   const row = featureRow(chg);
   if (row.textContent.includes("Designer needs you") || row.textContent.includes("Awaiting approval")) {
@@ -167,15 +167,20 @@ for (const chg of [busyWorking, busySubagent]) {
     throw new Error("designSummary wrong while designer busy: " + sum.textContent);
   }
 }
+ui.drawer = null;
+ui.design[busyWorking.id] = { digest: "sha256:viewer" };
+if (seenDigest(busyWorking) !== "sha256:card") throw new Error("viewer closed: the card's digest");
+ui.drawer = { kind: "change", id: busyWorking.id };
+if (seenDigest(busyWorking) !== "sha256:viewer") throw new Error("viewer open: its digest");
 })();""", token="tok")
 
 
-def test_board_approval_closes_idle_designer_and_clears_revising(live, project, monkeypatch):  # noqa: F811
+def test_board_approval_closes_idle_designer_and_ignores_an_old_revising_key(live, project, monkeypatch):  # noqa: F811
     url, token, state, run = awaiting_designer(live, project)
-    # Set stale revising mark in planning.json
-    planning._update(state, lambda d: d["designers"]["CHG-0012"].__setitem__(
-        "revising", {"run": run, "at": "2026-12-20T09:00:00Z"}
-    ))
+    path = state / "planning.json"  # written by an older version
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored["designers"]["CHG-0012"]["revising"] = {"run": run, "at": "2026-12-20T09:00:00Z"}
+    path.write_text(json.dumps(stored), encoding="utf-8")
     runs.update(state, run, lambda r: r.update(last_event_at="2026-12-20T10:00:00Z"))
     stopped: list[str] = []
     closed: list[str] = []
@@ -186,7 +191,6 @@ def test_board_approval_closes_idle_designer_and_clears_revising(live, project, 
     assert status == 200, answer
     assert stopped == [run]
     assert closed == [run]
-    assert "revising" not in planning.read(state)["designers"]["CHG-0012"]
 
 
 def test_cli_approval_closes_idle_designer_unless_run_inside_designer(live, project, capsys, monkeypatch):  # noqa: F811
@@ -298,32 +302,15 @@ def test_redesign_resumes_designer_closed_on_approval(project, monkeypatch):  # 
     assert "Add field" in resumed[0][1]
 
 
-def test_revising_designer_can_approve_from_its_own_run_only(live, project, capsys, monkeypatch):  # noqa: F811
+def test_a_working_designer_does_not_block_approval_but_a_running_critique_does(live, project, capsys):  # noqa: F811
     url, token, state, run = awaiting_designer(live, project)
-    planning._mark_revising(state, "CHG-0012", run)
     runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
-
-    # No run: refused
-    monkeypatch.delenv(runs.RUN_VARIABLE, raising=False)
-    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
-    assert code == 3 and out["error"]["code"] == "design_revising"
-
-    # Another run: refused
-    monkeypatch.setenv(runs.RUN_VARIABLE, "other-run")
-    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
-    assert code == 3 and out["error"]["code"] == "design_revising"
-
-    # Marked revising run, but with an open subagent: refused
-    monkeypatch.setenv(runs.RUN_VARIABLE, run)
-    runs.record_event(state, run, "SubagentStart", {"agent_id": "sub-1", "agent_type": "Explore"})
-    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
-    assert code == 3 and out["error"]["code"] == "design_revising"
-
-    # Board is still refused even when SWFACTORY_RUN is the marked revising run
-    runs.record_event(state, run, "SubagentStop", {"agent_id": "sub-1", "agent_type": "Explore"})
+    code, out = cli(capsys, "design", "critique", "start", "CHG-0012")
+    assert code == 0, out
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
-    assert (status, answer["error"]["code"]) == (409, "design_revising")
-
-    # Marked revising run with no open subagent: allowed
-    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert (status, answer["error"]["code"]) == (409, "critique_running")
+    code, out = cli(capsys, "design", "critique", "result", "CHG-0012", "--round", "C1", "--verdict", "pass")
+    assert code == 0, out
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012",
+                    "--confirm-critique")
     assert code == 0, out

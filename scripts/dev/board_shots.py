@@ -4,7 +4,7 @@ What it is:
     Serves the real swfactory board HTML with Playwright request interception and staged
     /api/* data (no board server, agent, or .factory state is touched), opens it in
     Chromium, and saves screenshots of Planning, an open feature, its design, Development, an open
-    task panel, the dark theme, and a mobile width while checking for page/console errors.
+    task panel, ⚙ Config, Activity, the dark theme, and a mobile width while checking for page/console errors.
 
 When to use it:
     Run this after a board UI change to visually inspect the rendered pages across viewports.
@@ -223,19 +223,19 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
 
         page.evaluate("closeDrawer()")
         page.wait_for_timeout(200)
-        page.click("#usage-btn")
-        page.wait_for_selector("#usage-panel:not([hidden])")
+        page.click("#config-btn")  # usage, agents, execution, theme and alerts live in ⚙ Config
+        page.wait_for_selector("#config-drawer.open")
         page.wait_for_timeout(200)
-        page.screenshot(path=str(out_dir / "7-usage.png"))
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(150)
-        page.click("#theme")
+        page.screenshot(path=str(out_dir / "7-config.png"))
+        page.evaluate("chooseTheme('dark')")
         page.wait_for_timeout(300)
-        page.screenshot(path=str(out_dir / "5-dark.png"))
-        page.click("#usage-btn")
-        page.wait_for_selector("#usage-panel:not([hidden])")
+        page.screenshot(path=str(out_dir / "8-config-dark.png"))
+        page.evaluate("setConfigOpen(false)")
         page.wait_for_timeout(200)
-        page.screenshot(path=str(out_dir / "8-usage-dark.png"))
+        page.screenshot(path=str(out_dir / "5-dark.png"))
+        page.click("#activity-btn")
+        page.wait_for_timeout(200)
+        page.screenshot(path=str(out_dir / "10-activity-dark.png"))
 
         mobile_ctx = browser.new_context(viewport={"width": 390, "height": 800}, color_scheme="dark")
         mobile_ctx.route("**/*", handler)
@@ -251,10 +251,10 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
         mobile.screenshot(path=str(out_dir / "6-phone.png"))
         mobile.evaluate("closeDrawer()")
         mobile.wait_for_timeout(200)
-        mobile.click("#usage-btn")
-        mobile.wait_for_selector("#usage-panel:not([hidden])")
+        mobile.click("#config-btn")
+        mobile.wait_for_selector("#config-drawer.open")
         mobile.wait_for_timeout(200)
-        mobile.screenshot(path=str(out_dir / "9-usage-phone.png"))
+        mobile.screenshot(path=str(out_dir / "9-config-phone.png"))
         overflow = mobile.evaluate("document.documentElement.scrollWidth")
 
         # About the width of Orca's browser pane beside a terminal: the header must still fit.
