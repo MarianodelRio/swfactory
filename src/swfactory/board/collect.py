@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import re
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,12 @@ from swfactory.store.state import parse as parse_stamp
 
 QUICK_OPEN_DAYS = 7
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+
+
+def _row_age_offset(task_id: str) -> float:
+    """A fixed head start in [0, ROW_SECONDS/2) for a task's row, so rows that were computed together
+    expire at different refreshes instead of all in one (a row is never older than ROW_SECONDS)."""
+    return (zlib.crc32(task_id.encode()) % 1000) / 1000 * ROW_SECONDS / 2
 SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when the git index is unchanged
 
 
@@ -346,7 +353,7 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
     cached = _rows.get(cache_key)
     if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
         row = compute()
-        _rows[cache_key] = (key, time.monotonic(), row)
+        _rows[cache_key] = (key, time.monotonic() - _row_age_offset(task["id"]), row)
         return dict(row)
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint")

@@ -57,6 +57,7 @@ WAIT_MAX_SECONDS = review_status.WAIT_MAX_SECONDS
 LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
 DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits before it delivers or closes
 DELIVERY_GRACE = 5.0
+CLOSE_CEILING = 60.0  # seconds after completed_at before closing a reviewer that is still working
 
 
 def delivery_grace() -> float:
@@ -672,7 +673,8 @@ def deliver(root: Path, agent: runs.Run) -> str:
 def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
     """What the launcher of a reviewer's agent asks about every second (`ended`: the agent is gone): deliver
     the saved report once the agent has been idle for the grace, and say whether the review is over (recorded
-    or cancelled, for the grace) so that the launcher closes the agent. Never raises."""
+    and idle past the grace or past `CLOSE_CEILING`, or cancelled past the grace; `ended` closes at once) so
+    that the launcher closes the agent. Never raises."""
     grace = delivery_grace()
     task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
     if agent.get("role") != "reviewer" or not task_id or not run_id:
@@ -681,10 +683,16 @@ def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
     run = next((r for r in (stored.get("review_runs", []) if stored else []) if r["id"] == run_id), None)
     if run is None:
         return False
-    if run["status"] in ("completed", "cancelled"):
-        return ended or review_status.age(run.get("completed_at") or run.get("cancelled_at")) >= grace
-    if ended or (agent.get("agent_state") == "idle" and review_status.age(agent.get("last_event_at")) >= grace):
-        return deliver(root, agent) == "delivered" and ended
+    is_ended = ended or agent.get("agent_state") == "ended"
+    if run["status"] == "cancelled":
+        return is_ended or review_status.age(run.get("cancelled_at")) >= grace
+    if run["status"] == "completed":
+        if is_ended:
+            return True
+        since_done = review_status.age(run.get("completed_at"))
+        return since_done >= CLOSE_CEILING or (agent.get("agent_state") == "idle" and since_done >= grace)
+    if is_ended or (agent.get("agent_state") == "idle" and review_status.age(agent.get("last_event_at")) >= grace):
+        return deliver(root, agent) == "delivered" and is_ended
     return False
 
 

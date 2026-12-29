@@ -1351,9 +1351,46 @@ def _changed_files(wt_path: Path) -> list[str]:
     return sorted(set(committed) | set(local))
 
 
-def _tests_for(wt_path: Path, changed: list[str]) -> list[str]:
-    """The test files to run for `changed`: changed tests, tests named after changed modules, and the
-    fixed groups of CHECK_BY_PREFIX; only those that exist."""
+CHECK_AREA_LIMIT = 6  # an area prefix (`init` of `init_detect`) adds its tests only when it names this few files
+CHECK_IMPORT_LIMIT = 12  # a module imported by more test files than this is left to the unit tier
+
+
+def _imported_modules(test_file: Path) -> set[str]:
+    """The modules a test file imports (`import a.b`, `from a import b` gives both `a` and `a.b`)."""
+    try:
+        tree = ast.parse(test_file.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return found
+
+
+def _module_tests(tests_dir: Path, path: Path, notes: list[str]) -> set[str]:
+    """Test files for a changed module `src/swfactory/<pkg>/<stem>.py`: named after it (`test_<stem>*.py`),
+    named after its area (`test_<first word>*.py`, if few), or importing it (if few; else a note in `notes`)."""
+    stem = path.stem
+    found = {p.name for p in (*tests_dir.glob(f"test_{stem}.py"), *tests_dir.glob(f"test_{stem}_*.py"))}
+    area = sorted(p.name for p in tests_dir.glob(f"test_{stem.split('_')[0]}*.py"))
+    if len(area) <= CHECK_AREA_LIMIT:
+        found.update(area)
+    module = ".".join(path.with_suffix("").parts[1:])  # swfactory.app.init_detect
+    importing = sorted(p.name for p in tests_dir.glob("test_*.py") if module in _imported_modules(p))
+    if len(importing) <= CHECK_IMPORT_LIMIT:
+        found.update(importing)
+    else:
+        notes.append(f"{path.name} is imported by {len(importing)} test files: left to the unit tier and CI")
+    return {f"tests/{name}" for name in found}
+
+
+def _tests_for(wt_path: Path, changed: list[str], notes: list[str]) -> list[str]:
+    """The test files to run for `changed`: changed tests, the tests of changed modules (`_module_tests`),
+    and the fixed groups of CHECK_BY_PREFIX; only those that exist."""
     wanted: set[str] = set(CHECK_ALWAYS)
     tests_dir = wt_path / "tests"
     for rel in changed:
@@ -1361,8 +1398,7 @@ def _tests_for(wt_path: Path, changed: list[str]) -> list[str]:
         if rel.startswith("tests/test_") and rel.endswith(".py"):
             wanted.add(rel)
         elif rel.startswith("src/swfactory/") and path.suffix == ".py" and path.stem != "__init__":
-            wanted.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem}.py"))
-            wanted.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem}_*.py"))
+            wanted.update(_module_tests(tests_dir, path, notes))
         for prefix, tests in CHECK_BY_PREFIX:
             if rel.startswith(prefix):
                 wanted.update(tests)
@@ -1374,7 +1410,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     the unit tier; print one line per step and fail if any fails."""
     wt_path = Path(args.worktree).resolve()
     changed = _changed_files(wt_path)
-    tests = _tests_for(wt_path, changed)
+    notes: list[str] = []
+    tests = _tests_for(wt_path, changed, notes)
     pytest = ["run", "pytest", "-q", "-o", "addopts=", "-n", "3"]
     steps: list[tuple[str, list[str]]] = [
         ("ruff", ["run", "ruff", "check", "."]),
@@ -1385,6 +1422,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not args.no_unit:
         steps.append(("unit tier", [*pytest, "-m", "unit"]))
     print(f"{len(changed)} changed files; tests: {' '.join(t.removeprefix('tests/') for t in tests)}")
+    for note in notes:
+        print(f"note: {note}")
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"} | CHECK_ENV  # the worktree's own .venv
     failed = 0
     for name, uv_args in steps:

@@ -114,6 +114,8 @@ def test_every_command_and_flag_a_skill_names_exists():
             if words[0] == "swfactory":
                 parser, rest = root, words[1:]
                 while rest and subcommands(parser):
+                    if rest[0].startswith("<"):  # a placeholder: `swfactory <group> --help`
+                        break
                     if rest[0] not in subcommands(parser):
                         unknown.append(f"{path}: {span} (no command {rest[0]})")
                         break

@@ -33,8 +33,9 @@ a few seconds (`SWFACTORY_DELIVERY_GRACE`, default 5) and the review is still op
 reads the file and completes the review through the same `complete()` as the reviewer would. A file that
 is missing or refused is not an error of the launcher: why is kept in the review run (`delivery`), and
 the file is read again only if it changes (the agent may be spoken to and go idle later). A review that
-is completed or cancelled is never recorded again. When the review is over for the same few seconds the
-launcher stops its agent and ends without waiting for Enter.
+is completed or cancelled is never recorded again. When a review is completed, the launcher stops its
+agent once it is `idle` past the grace (or after 60 s if still working, or at once if it has ended) and
+ends without waiting for Enter.
 
 `task wait` returns early, with `pending: false`, a `stalled` reason and a `next_step` that cancels the
 review and requests another, when the reviewer's agent has been idle or ended for 45 s without a valid
@@ -56,8 +57,9 @@ reviewer cannot get cheaply: the task, commit and base; the path of the design s
 `git diff --stat` (without lockfiles and files marked `linguist-generated`) and `git log --oneline`
 of the change, with the command to read hunks file by file; each requirement with its status and
 evidence path; the open findings of earlier reviews; for Antigravity reviewers, a note to run
-`swfactory` commands with `BypassSandbox: true` and read diffs one file at a time (since `agy` cuts
-long command output); and the report command and schema. It is a few
+`swfactory` commands with `BypassSandbox: true`, read diffs one file at a time (since `agy` cuts
+long command output), and search with its search tool or `grep` (`rg` may not be installed); and the
+report command and schema. It is a few
 kilobytes. Over 24 KB it is written to `review-<run id>.md` next to the evidence and a short prompt
 pointing there is launched.
 

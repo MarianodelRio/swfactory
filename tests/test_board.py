@@ -38,6 +38,7 @@ from swfactory.board import merges as board_merges
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
 from swfactory.board import starts as board_starts
+from swfactory.cli.spec import task_context as cli_context
 from swfactory.core import system
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import design_model, task_states
@@ -205,7 +206,7 @@ def test_a_change_being_designed_and_one_awaiting_approval(working, home):
 
 
 def test_groups_and_ideas_come_from_the_planning_file(working, home, capsys):
-    assert cli(capsys, "design", "group", "CHG-0012", "Phase 1")[0] == 0
+    planning.set_group("CHG-0012", "Phase 1", cli_context())
     assert cli(capsys, "idea", "add", "Import from a calendar")[0] == 0
     data = collect(working, home)
     assert (data["changes"][0]["group"], data["groups"]) == ("Phase 1", ["Phase 1"])
@@ -1118,9 +1119,9 @@ def test_board_idea_title_and_edit_api(live, project, fake_orca):  # noqa: F811
 
 def test_groups_are_alphabetical_whatever_changed_last(working, home, capsys):
     (working.root / ".factory/changes/CHG-0013-room-capacity").mkdir()
-    assert cli(capsys, "design", "group", "CHG-0012", "beta")[0] == 0
-    assert cli(capsys, "design", "group", "CHG-0013", "Alpha")[0] == 0
-    assert cli(capsys, "design", "group", "CHG-0012", "zeta")[0] == 0
+    planning.set_group("CHG-0012", "beta", cli_context())
+    planning.set_group("CHG-0013", "Alpha", cli_context())
+    planning.set_group("CHG-0012", "zeta", cli_context())
     assert collect(working, home)["groups"] == ["Alpha", "zeta"]
 
 

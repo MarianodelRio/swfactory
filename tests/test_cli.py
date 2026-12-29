@@ -108,6 +108,13 @@ def test_error_without_json_goes_to_stderr(capsys, monkeypatch):
       ("--model", "--effort", "--reviewer-model", "--reviewer-effort")],
     ["task", "review", "CHG-0012-01", "--model", "x"],
     ["idea", "design", "1", "--model", "x"],
+    ["design", "group", "CHG-1", "g"],
+    ["idea", "edit", "I-1", "--title", "t"],
+    ["idea", "drop", "I-1"],
+    ["improve", "start", "--all"],
+    ["task", "session-attach", "CHG-0012-01", "--provider", "claude", "--session", "s", "--role", "lead"],
+    ["agent", "stop", "r"],
+    ["agent", "restart", "r"],
 ])
 def test_removed_cli_options_and_commands_are_gone(argv):
     # a removed model flag is refused itself, while the command around it still exists
@@ -152,6 +159,8 @@ def test_design_register_refuses_slug_with_a_change(capsys):
 
 @pytest.mark.parametrize("argv, expected_next", [
     (["idea", "show"], "swfactory idea list"),
+    (["idea", "edit", "I-1", "--title", "t"], "swfactory board open"),
+    (["idea", "drop", "I-1"], "swfactory board open"),
     (["task", "notes"], "swfactory task show <id>"),
     (["task", "review", "--show"], "swfactory task show <id>"),
     (["task", "review", "CHG-1.1", "--show"], "swfactory task show <id>"),

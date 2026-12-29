@@ -17,6 +17,7 @@ from records_check import check
 from review_support import commit_work, prove
 
 from swfactory.app import planning, pr_body, quick_records, review_status
+from swfactory.cli.spec import task_context
 from swfactory.domain import review_policy
 from swfactory.domain.records import (
     CritiqueRecord,
@@ -123,7 +124,7 @@ def test_full_planning_flow_matches_schema(project, fake_orca, capsys) -> None:
     assert cli(capsys, "idea", "add", "Idea two")[0] == 0
     assert cli(capsys, "idea", "design", "1", "--agent", "claude")[0] == 0
     assert cli(capsys, "design", "register", "--slug", "from-idea", "--idea", "I-1")[0] == 0
-    assert cli(capsys, "design", "group", CHANGE, "Core")[0] == 0
+    planning.set_group(CHANGE, "Core", task_context())
     assert cli(capsys, "task", "todo", TASK)[0] == 0
 
     doc = planning.read(project.root / ".factory" / "state")
