@@ -23,7 +23,7 @@ Describe what you want, in your own words:
    without this conversation? The agent records the review (`swfactory design critique start
    CHG-1`, then `design critique result CHG-1 --verdict pass|blockers --blocker "..."`), fixes
    any blockers and validates the design again if needed.
-5. Presents a summary, gives the path to `design.md` and tells you how to approve it.
+5. Presents a short summary in your words first, then the details and the path to `design.md`, and asks whether it is what you want; it tells you how to approve it once you have answered.
 
 ## What a design contains
 

@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@30 -->
+<!-- factory-template: skills/factory-design@31 -->
 
 # /factory-design
 
@@ -50,9 +50,10 @@ request.
    the blockers, validate again if needed, and record a second round only to confirm the fix. A
    verdict is only what a critic answered (`critique_no_critic`: launch it, never judge your own). After
    editing a design that was already critiqued, validate and run a short new critique round.
-9. **Present** goal, decisions, risks, plain ACs and tasks, open the file (`orca file open <path>` in
-   Orca, else give its path) and
-   say how to approve: "approve <id>" ("apruebo <id>").
+9. **Present** first a summary of three to six lines in the person's words (what changes, for whom,
+   why), then decisions, risks, plain ACs and tasks (titles that name outcomes), open the file
+   (`orca file open <path>` in Orca, else give its path), and ask whether it is what they want. Say how
+   to approve ("approve <id>" / "apruebo <id>") only after they have answered.
 
 **The person asked for changes before approving** (in your terminal, or a message sent to you, that asks for
 changes to a design that waits for approval): it is not an approval. Revise the same design file in place; do
