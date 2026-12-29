@@ -93,7 +93,7 @@ def test_constraints_cannot_disappear_from_a_pass():
 def test_duplicate_ac_ids_are_rejected_before_approval():
     from test_design_parse import KNOWN, VALID
 
-    from swfactory.app.design import parse_design
+    from swfactory.domain.design_parse import parse_design
 
     text = VALID.replace("## Approach", "- AC-01: a second conflicting definition\n\n## Approach")
     with pytest.raises(FactoryError, match="problem"):

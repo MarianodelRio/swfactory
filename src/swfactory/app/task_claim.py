@@ -28,8 +28,8 @@ from swfactory.app import (
 )
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
-from swfactory.domain import design_model, task_states
-from swfactory.store import workspace_numbers
+from swfactory.domain import task_states
+from swfactory.store import designs, workspace_numbers
 from swfactory.store.state import State
 
 
@@ -113,8 +113,8 @@ def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
     """The ref a task workspace starts from: `origin/<base>` when the approval is already there,
     else the local base branch (an approval that could not be pushed yet)."""
-    folder = design_model.change_folder(ctx.changes_dir, change_id)
-    approval = (design_model.approval_of(folder) if folder else None) or {}
+    folder = designs.change_folder(ctx.changes_dir, change_id)
+    approval = (designs.approval_of(folder) if folder else None) or {}
     for ref in (f"origin/{base}", base):
         on_ref = git.show_file(ref, f".factory/changes/{folder.name if folder else change_id}/approval.json",
                                ctx.main_checkout)

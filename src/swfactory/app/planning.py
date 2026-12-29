@@ -42,8 +42,8 @@ from swfactory.domain.records import (
     PlanningDocument,
     QuickIdea,
 )
+from swfactory.store import designs, runs
 from swfactory.store import planning as store_planning
-from swfactory.store import runs
 from swfactory.store.planning import SCHEMA_VERSION as SCHEMA_VERSION
 from swfactory.store.planning import read as read
 from swfactory.store.planning import update as _update
@@ -269,10 +269,11 @@ def finish_approval(root: Path, change_id: str) -> list[str]:
 def close_approved_designers(ctx: Context, *, at: str | None = None) -> None:
     """Close the designers that stayed idle for `APPROVAL_CLOSE_GRACE` after their design's approval."""
     now = clock.parse_time(at) or datetime.now(UTC)
-    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+    for change_id, folder in designs.change_folders(ctx.changes_dir):
         try:
-            approval = design_model.approval_of(folder)
-            if not approval or (folder / "rejection.json").exists() or not design_model.is_current(folder):
+            meta = designs.read_change_meta(folder)
+            approval = meta.approval
+            if not approval or meta.rejected or not meta.is_current:
                 continue
             run = _designer_run(ctx.store.root, change_id)
             if run is None or not runs.is_idle(run, now):
@@ -361,7 +362,7 @@ def _group_name(name: str | None) -> str | None:
 def set_group(change_id: str, name: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Name the group a change belongs to on the board; no name clears it."""
     change = design.full_id(change_id)
-    if not design_model.CHANGE_ID.match(change) or design_model.change_folder(ctx.changes_dir, change) is None:
+    if not design_model.CHANGE_ID.match(change) or designs.change_folder(ctx.changes_dir, change) is None:
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     group = _group_name(name)
 

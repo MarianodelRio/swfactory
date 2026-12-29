@@ -20,7 +20,6 @@ from typing import Any, cast
 from swfactory.adapters import git
 from swfactory.adapters.agents import commands as agents
 from swfactory.app import (
-    design,
     freshness,
     limits,
     models,
@@ -43,9 +42,10 @@ from swfactory.core.output import (
     mask_secrets,
 )
 from swfactory.domain import design_model, proof, review_policy, task_states, verification
+from swfactory.domain.design_parse import parse_design
 from swfactory.domain.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
 from swfactory.domain.review_policy import REVIEW
-from swfactory.store import config, paths, runs
+from swfactory.store import config, designs, paths, runs
 from swfactory.store.state import State, TaskStore, empty_state, now
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
@@ -332,7 +332,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     last_behavior = git.last_code_commit(base, cwd, cfg)
     judge = task_context.freshness_judge(record, cfg, ctx)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
-    parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
+    parsed = parse_design(text, task["change"], designs.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])
     definition = next((t for t in parsed["tasks"] if t["id"] == task_id), None)
     if definition != design_model.definition(task):

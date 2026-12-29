@@ -12,11 +12,10 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
 from swfactory.adapters import runner
-from swfactory.app import design
 from swfactory.app.command_check import command_warnings
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
-from swfactory.domain import verification
+from swfactory.domain import design_parse, verification
 
 
 def command(counter, exit_code=0):
@@ -100,7 +99,7 @@ def test_design_rejects_bad_references(value):
     text = VALID.replace('AC-01: "pytest tests/bookings/test_recurrence.py::test_weekly"',
                          'AC-01: ' + json.dumps(value))
     with pytest.raises(FactoryError) as exc:
-        design.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})
+        design_parse.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})
     assert exc.value.code == "design_invalid"
 
 
@@ -108,7 +107,7 @@ def test_design_rejects_bad_references(value):
 def test_design_rejects_invalid_named_commands(named):
     text = VALID.replace("  scope:", "  verification: " + json.dumps(named) + "\n  scope:", 1)
     with pytest.raises(FactoryError):
-        design.parse_design(text, "CHG-0012", KNOWN)
+        design_parse.parse_design(text, "CHG-0012", KNOWN)
 
 
 def test_config_change_invalidates_previously_passed_evidence(ready_to_finish, capsys):
@@ -131,7 +130,7 @@ def test_design_accepts_named_verification_and_check_references():
     text = VALID.replace("  scope:", '  verification: {suite: "pytest tests/test_suite.py"}\n  scope:', 1)
     text = text.replace('AC-01: "pytest tests/bookings/test_recurrence.py::test_weekly"',
                         'AC-01: {verification: suite}').replace("AC-02: manual", "AC-02: {check: test}")
-    task = design.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})["tasks"][0]
+    task = design_parse.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})["tasks"][0]
     plan = verification.plan(task, {"test": {"command": "pytest", "cwd": ""}})
     assert {p["id"] for p in plan} == {"check:test", "verification:suite"}
 

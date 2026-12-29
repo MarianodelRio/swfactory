@@ -1,5 +1,6 @@
-"""Changes: the task block of `design.md`, approval, critiques and design checks (the pure model of a
-change, its ids, sections and digest, is in `design_model`).
+"""Changes: approval, rejection, critiques and design checks (the pure model of a change is in
+`domain/design_model`, its parsing and validation in `domain/design_parse`, its files are read by
+`store/designs`).
 
 Raises FactoryError with these codes:
 - design_invalid (EXIT_PRECONDITION): the task block or the acceptance criteria are not valid;
@@ -18,13 +19,10 @@ Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import re
-import shlex
 import unicodedata
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,26 +30,21 @@ from typing import Any
 from swfactory.adapters import git
 from swfactory.app import command_check, sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
-from swfactory.core import system
 from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
-from swfactory.domain import design_model, language, verification
+from swfactory.domain import design_model, language
+from swfactory.domain.design_parse import (
+    TITLE,
+    brief_warnings,
+    parse_design,
+    scope_overlaps,
+    task_block,
+)
 from swfactory.domain.records import CritiqueRound
-from swfactory.store import config, critiques, runs
+from swfactory.store import config, critiques, designs, runs
 from swfactory.store.state import TaskStore, now
 
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
-TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
-AC_ID = re.compile(r"^AC-\d{2,}$")
-
-AC_LINE = design_model.requirement_line("AC")
-FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
-
-COMPLEXITIES = ("trivial", "normal", "complex")
-# `review` is true or false; designs written before 3.5 list these types instead.
-OLD_REVIEW_TYPES = ("quality", "conformance")
-
-
 CRITIQUE_STALE_MINUTES = 45  # a critique started and never answered after this long is abandoned
 
 
@@ -194,8 +187,8 @@ def resolve_changes_dir(
     main_changes = main / ".factory" / "changes"
     if workspaces.same_folder(local_changes, main_changes):
         return local_changes
-    local_folder = design_model.change_folder(local_changes, change_id)
-    main_folder = design_model.change_folder(main_changes, change_id)
+    local_folder = designs.change_folder(local_changes, change_id)
+    main_folder = designs.change_folder(main_changes, change_id)
     if local_folder is None:
         return main_changes if (fallback_to_main and main_folder is not None) else local_changes
     if main_folder is not None and _folder_snapshot(local_folder) != _folder_snapshot(main_folder):
@@ -226,303 +219,11 @@ def slugify(text: str, words: int = 4, length: int = 32) -> str:
 def next_change_id(changes_dir: Path) -> str:
     """The next free `CHG-N` after the highest change number (also counting reserved numbers, the
     empty `.CHG-N.reserved` folders, which Git does not track)."""
-    numbers = [int(change_id.removeprefix("CHG-")) for change_id, _ in design_model.change_folders(changes_dir)]
+    numbers = [int(change_id.removeprefix("CHG-")) for change_id, _ in designs.change_folders(changes_dir)]
     if changes_dir.is_dir():
         numbers += [int(m.group(1)) for entry in changes_dir.iterdir()
                     if (m := re.fullmatch(r"\.CHG-(\d+)\.reserved", entry.name))]
     return f"CHG-{max(numbers, default=0) + 1}"
-
-
-def parse_design(design_md: str, change_id: str, known_tasks: set[str],
-                 checks: dict[str, config.Check] | None = None) -> dict[str, Any]:
-    """Validate the acceptance criteria and the task block of a change and return both.
-
-    `known_tasks` are task ids of other changes that `depends_on` may refer to.
-    """
-    text = design_model.normalize(design_md)
-    errors: list[str] = []
-
-    criteria_body = design_model.section(text, "Acceptance criteria")
-    criteria: list[str] = []
-    if criteria_body is None:
-        errors.append("missing section '## Acceptance criteria'")
-    else:
-        criteria = []
-        for line in criteria_body.splitlines():
-            if m := AC_LINE.match(line):
-                criteria.append(m.group(1))
-                if not m.group(2):
-                    errors.append(f"{m.group(1)} has no text")
-        if len(set(criteria)) != len(criteria):
-            errors.append("acceptance criterion ids must be unique")
-    constraints = design_model.section(text, "Constraints") or ""
-    constraint_ids = re.findall(r"^\s*-\s*(C-\d{2,}):\s*\S", constraints, re.MULTILINE)
-    if len(set(constraint_ids)) != len(constraint_ids):
-        errors.append("constraint ids must be unique")
-
-    tasks = task_block(text, errors)
-    if tasks is not None:
-        _validate_tasks(tasks, change_id, known_tasks, criteria, errors, checks or {})
-
-    if errors:
-        message = f"the design of {change_id} has {len(errors)} problem(s)"
-        raise FactoryError("design_invalid", message, EXIT_PRECONDITION, errors)
-    assert tasks is not None
-    return {"acceptance_criteria": criteria, "tasks": tasks}
-
-
-def task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
-    import yaml
-
-    body = design_model.section(text, "Tasks")
-    if body is None:
-        errors.append("missing section '## Tasks'")
-        return None
-    fence = FENCE.search(body)
-    if fence is None:
-        errors.append("the '## Tasks' section has no ```yaml block")
-        return None
-    try:
-        tasks = copy.deepcopy(design_model.load_yaml(fence.group(1)))
-    except yaml.YAMLError as exc:
-        errors.append(f"the task block is not valid YAML: {exc}")
-        return None
-    if not isinstance(tasks, list) or not tasks or not all(isinstance(t, dict) for t in tasks):
-        errors.append("the task block must be a non-empty list of tasks")
-        return None
-    return tasks
-
-
-# (field, valid when, what is wrong), checked in this order on the fields a task has.
-FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ...] = (
-    ("title", lambda v: isinstance(v, str) and v.strip(), lambda _: "title must be a non-empty text"),
-    ("complexity", lambda v: v in COMPLEXITIES,
-     lambda v: f"complexity '{v}' must be one of {', '.join(COMPLEXITIES)}"),
-    ("review", lambda v: isinstance(v, bool) or (isinstance(v, list) and all(r in OLD_REVIEW_TYPES for r in v)),
-     lambda v: f"review {v!r} must be true or false"),
-    ("scope", lambda v: isinstance(v, list) and all(isinstance(g, str) and g for g in v),
-     lambda _: "scope must be a list of path globs"),
-    ("brief", lambda v: isinstance(v, str) and v.strip(), lambda _: "brief must be a non-empty text"),
-    ("ci_checks", lambda v: v == "local", lambda v: f"ci_checks {v!r} must be 'local' (leave it out otherwise)"),
-)
-
-
-def _validate_tasks(
-    tasks: list[dict[str, Any]],
-    change_id: str,
-    known_tasks: set[str],
-    criteria: list[str],
-    errors: list[str],
-    checks: dict[str, config.Check],
-) -> None:
-    id_pattern = re.compile(rf"^{re.escape(change_id)}(?:\.[1-9]\d*|-\d{{2,}})$")
-    ids = [str(t.get("id")) for t in tasks]
-    own = set(ids)
-    covered: set[str] = set()
-
-    for position, task in enumerate(tasks, start=1):
-        name = str(task.get("id", f"task #{position}"))
-        for field in design_model.REQUIRED:
-            if field not in task:
-                errors.append(f"{name}: missing field '{field}'")
-        for field in task:
-            if field not in design_model.REQUIRED + design_model.OPTIONAL:
-                errors.append(f"{name}: unknown field '{field}'")
-
-        if "id" in task and not id_pattern.match(str(task["id"])):
-            errors.append(f"{name}: id must be {change_id}.N (for example {change_id}.1)")
-        if "id" in task and ids.count(str(task["id"])) > 1:
-            errors.append(f"{name}: duplicated task id")
-        for field, valid, describe in FIELD_RULES:
-            if field in task and not valid(task[field]):
-                errors.append(f"{name}: {describe(task[field])}")
-
-        depends = task.get("depends_on")
-        if "depends_on" in task:
-            if not isinstance(depends, list):
-                errors.append(f"{name}: depends_on must be a list of task ids")
-            else:
-                for dep in depends:
-                    if str(dep) not in own and str(dep) not in known_tasks:
-                        errors.append(f"{name}: depends on unknown task '{dep}'")
-
-        named = task.get("verification", {})
-        if not isinstance(named, dict):
-            errors.append(f"{name}: verification must map names to commands")
-            named = {}
-        for key, command in named.items():
-            if not isinstance(key, str) or not verification.NAME.fullmatch(key):
-                errors.append(f"{name}: verification names must contain letters, numbers, underscores or dashes")
-            if not isinstance(command, str) or not command.strip():
-                errors.append(f"{name}: verification {key} needs a command")
-            elif problem := command_problem(command):
-                errors.append(f"{name}: verification {key} {problem}")
-
-        acceptance = task.get("acceptance")
-        if "acceptance" in task:
-            if not isinstance(acceptance, dict) or not acceptance:
-                errors.append(f"{name}: acceptance must map each AC to a command or 'manual'")
-            else:
-                for ac, how in acceptance.items():
-                    if not AC_ID.match(str(ac)):
-                        errors.append(f"{name}: '{ac}' is not an AC id (AC-NN)")
-                    elif ac not in criteria:
-                        errors.append(f"{name}: {ac} is not in '## Acceptance criteria'")
-                    if isinstance(how, dict):
-                        ref = verification.reference(how)
-                        if ref is None:
-                            errors.append(f"{name}: {ac} needs {{check: name}} or {{verification: name}}")
-                        elif ref[1] not in (checks if ref[0] == "check" else named):
-                            errors.append(f"{name}: {ac} references missing {ref[0]} '{ref[1]}'")
-                    elif not isinstance(how, str) or not how.strip():
-                        errors.append(f"{name}: {ac} needs a command or 'manual'")
-                    elif how != "manual" and (problem := command_problem(how)):
-                        errors.append(f"{name}: {ac} {problem}")
-                    covered.add(str(ac))
-
-    for ac in criteria:
-        if ac not in covered:
-            errors.append(f"{ac} is covered by no task")
-
-    cycle = _find_cycle(tasks, own)
-    if cycle:
-        errors.append(f"dependency cycle: {' -> '.join(cycle)}")
-
-
-# Outside quotes a shell would read these; `task verify` runs a command without a shell, so they
-# would reach the program as text. Inside quotes they are text anyway (`bash -c "a | b"` is fine).
-SHELL_OPERATORS = {"|": "a pipe", "&": "'&' or '&&'", ";": "';'", "<": "a redirection", ">": "a redirection",
-                   "*": "a glob", "`": "a command substitution"}
-SHELL_EXPANSION = re.compile(r"\$[({\w]")
-SHELL_HINT = "`task verify` runs it without a shell: wrap it as bash -c '...' or make the AC manual"
-
-
-def command_problem(command: str) -> str | None:
-    """Why an AC command would not run as written under `task verify`, or None."""
-    quote, escaped = None, False
-    for index, char in enumerate(command):
-        if escaped:
-            escaped = False
-        elif quote:
-            if char == "\\" and quote == '"' and not system.WINDOWS:  # `\"` stays inside the quotes
-                escaped = True
-            elif char == quote:
-                quote = None
-        elif char == "\\" and not system.WINDOWS:  # `\|` is a literal `|` (Windows paths use `\`)
-            escaped = True
-        elif char in "'\"":
-            quote = char
-        elif char in SHELL_OPERATORS:
-            return f"uses {SHELL_OPERATORS[char]}; {SHELL_HINT}"
-        elif SHELL_EXPANSION.match(command, index):
-            return f"uses a shell expansion ($); {SHELL_HINT}"
-    try:
-        shlex.split(command, posix=not system.WINDOWS)  # as `task verify` reads it
-    except ValueError as exc:
-        return f"is not a valid command ({exc})"
-    return None
-
-
-def brief_warnings(tasks: list[dict[str, Any]]) -> list[str]:
-    """A warning for each task without a brief: designs written before briefs existed stay valid."""
-    return [f"{t.get('id')}: no brief; write 2-6 lines: the goal, what to read first, the pattern to copy and "
-            "what to avoid" for t in tasks if "brief" not in t]
-
-
-def task_sections(text: str, task: dict[str, Any]) -> dict[str, str]:
-    """The parts of the design that concern a task, by heading: 'Goal and scope', the task's acceptance
-    criteria, the whole 'Constraints', and the paragraphs of 'Approach' and 'Implementation notes' that
-    name the task's id or one of the directories its `scope` globs start in. The rest stays in the file."""
-    text = design_model.normalize(text)
-    found: dict[str, str] = {}
-    for title in ("Goal and scope", "Constraints"):
-        if body := _plain(design_model.section(text, title)):
-            found[title] = body
-    wanted = {str(ac) for ac in task.get("acceptance") or {}}
-    lines = [line.strip() for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
-             if (m := AC_LINE.match(line)) and m.group(1) in wanted]
-    if lines:
-        found["Acceptance criteria"] = "\n".join(lines)
-    needles = []
-    for glob in task.get("scope") or []:
-        prefix = re.split(r"[*?\[{]", str(glob))[0].rstrip("/")
-        if prefix:
-            needles.append(prefix)
-    ident = re.compile(rf"{re.escape(str(task.get('id')))}(?!\w)")
-    for title in ("Approach", "Implementation notes"):
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", _plain(design_model.section(text, title)))
-                      if p.strip() and (ident.search(p) or any(n in p for n in needles))]
-        if paragraphs:
-            found[title] = "\n\n".join(paragraphs)
-    return found
-
-
-def _plain(body: str | None) -> str:
-    return re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL).strip()
-
-
-def _find_cycle(tasks: list[dict[str, Any]], own: set[str]) -> list[str] | None:
-    graph = {
-        str(t.get("id")): [str(d) for d in t.get("depends_on") or [] if str(d) in own]
-        for t in tasks
-        if isinstance(t.get("depends_on", []), list)
-    }
-    visiting: list[str] = []
-    done: set[str] = set()
-
-    def visit(node: str) -> list[str] | None:
-        if node in visiting:
-            return visiting[visiting.index(node) :] + [node]
-        if node in done:
-            return None
-        visiting.append(node)
-        for dep in graph.get(node, []):
-            found = visit(dep)
-            if found:
-                return found
-        visiting.pop()
-        done.add(node)
-        return None
-
-    for node in graph:
-        found = visit(node)
-        if found:
-            return found
-    return None
-
-
-def scope_overlaps(tasks: list[dict[str, Any]]) -> list[str]:
-    """Pairs of tasks that may touch the same files (their `scope` globs overlap) although neither
-    depends on the other: they could run in parallel and conflict, or one may really need the
-    other. A warning for the designer, not an error."""
-    own = {str(t.get("id")) for t in tasks}
-    graph = {str(t.get("id")): {str(d) for d in t.get("depends_on") or [] if str(d) in own} for t in tasks}
-
-    def reaches(start: str, goal: str) -> bool:
-        seen, stack = set(), [start]
-        while stack:
-            node = stack.pop()
-            if node == goal:
-                return True
-            if node not in seen:
-                seen.add(node)
-                stack.extend(graph.get(node, ()))
-        return False
-
-    def prefix(glob: str) -> str:
-        return re.split(r"[*?\[]", glob, maxsplit=1)[0]
-
-    scoped = [(str(t.get("id")), [prefix(g) for g in t.get("scope") or [] if isinstance(g, str)]) for t in tasks]
-    warnings = []
-    for n, (first, first_scope) in enumerate(scoped):
-        for second, second_scope in scoped[n + 1:]:
-            if reaches(first, second) or reaches(second, first):
-                continue
-            shared = [a for a in first_scope for b in second_scope if a.startswith(b) or b.startswith(a)]
-            if shared:
-                warnings.append(f"{first} and {second} may touch the same files ({shared[0] or '**'}) but neither "
-                                "depends on the other: add depends_on if one needs the other, or split the scope")
-    return warnings
 
 
 def reserve_change(changes_dir: Path, slug: str | None = None) -> dict[str, Any]:
@@ -549,7 +250,7 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
     checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
-    parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
+    parsed = parse_design(text, change_id, designs.known_tasks(changes_dir, exclude=change_id), checks)
     commands, found = command_check.report(parsed["tasks"], changes_dir.parent.parent, checks)
     warnings = scope_overlaps(parsed["tasks"]) + commands + brief_warnings(parsed["tasks"])
     return {"change": change_id, "digest": design_model.digest(text), **parsed, "command_warnings": found}, warnings
@@ -564,14 +265,13 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
     found: list[dict[str, Any]] = []
     try:
         checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
-        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
+        parsed = parse_design(text, change_id, designs.known_tasks(changes_dir, exclude=change_id), checks)
         problems: list[str] = []
         found = command_check.report(parsed["tasks"], changes_dir.parent.parent, checks)[1]
     except FactoryError as exc:  # parse_design only raises design_invalid
         parsed, problems = {"acceptance_criteria": [], "tasks": []}, exc.details
 
-    approval = design_model.read_json(folder / "approval.json")
-    rejection = design_model.read_json(folder / "rejection.json")
+    meta = designs.read_change_meta(folder)
     current = design_model.digest(text)
     sync_with_main(change_id, main_changes_dir, store)
 
@@ -579,9 +279,9 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
     for task in parsed["tasks"]:
         stored = store.read_task(task["id"])
         task_list.append({**task, "state": stored["state"] if stored else None})
-    if rejection is not None:
+    if meta.rejected:
         state = "rejected"
-    elif approval is None or approval.get("design_digest") != current:
+    elif not meta.is_current:
         state = "awaiting_approval"
     elif task_list and all(t["state"] == "done" for t in task_list):
         state = "done"
@@ -596,8 +296,8 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
         "digest": current,
         "acceptance_criteria": parsed["acceptance_criteria"],
         "tasks": task_list,
-        "approval": approval,
-        "rejection": rejection,
+        "approval": meta.approval,
+        "rejection": (meta.rejection or {}) if meta.rejected else None,
         "problems": problems,
         "command_warnings": found,
         "critique": critique_status(change_id, store.root, text),
@@ -606,23 +306,19 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
 
 def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> None:
     """Block or restore the change's tasks from the main checkout's design and approval."""
-    folder = design_model.change_folder(main_changes_dir, change_id)
-    approval = design_model.approval_of(folder) if folder is not None else None
-    if folder is None or approval is None or not (folder / "design.md").exists():
+    folder = designs.change_folder(main_changes_dir, change_id)
+    if folder is None or not (folder / "design.md").exists():
         return
-    task_catalog.sync_with_design(design_model.approved_task_ids(folder), design_model.is_current(folder), store,
+    meta = designs.read_change_meta(folder)
+    if meta.approval is None:
+        return
+    task_catalog.sync_with_design(designs.approved_task_ids(folder), meta.is_current, store,
                                   change_id=change_id, ctx=Context(main_changes_dir.parent.parent, store),
-                                  digest=approval.get("design_digest"))
-
-
-def known_tasks(changes_dir: Path, exclude: str) -> set[str]:
-    """Ids of approved tasks of other changes (their `tasks.yaml`)."""
-    return {task_id for change_id, folder in design_model.change_folders(changes_dir) if change_id != exclude
-            for task_id in design_model.approved_task_ids(folder)}
+                                  digest=meta.approval.get("design_digest"))
 
 
 def _folder(change_id: str, changes_dir: Path) -> Path:
-    folder = design_model.change_folder(changes_dir, change_id)
+    folder = designs.change_folder(changes_dir, change_id)
     if folder is None:
         message = f"{change_id} does not exist in {changes_dir}"
         raise FactoryError("change_not_found", message, EXIT_PRECONDITION)
@@ -657,7 +353,7 @@ def approve(
     cfg = config.load_config(changes_dir.parent / "config.toml")
     checks = cfg["checks"]
     try:
-        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
+        parsed = parse_design(text, change_id, designs.known_tasks(changes_dir, exclude=change_id), checks)
     except FactoryError as exc:
         exc.details += removed
         raise
@@ -665,7 +361,7 @@ def approve(
         message = f"the design of {change_id} removes approved tasks"
         raise FactoryError("design_invalid", message, EXIT_PRECONDITION, removed)
     current = design_model.digest(text)
-    previous = design_model.read_json(folder / "approval.json")
+    previous = designs.read_json(folder / "approval.json")
     if previous and previous.get("design_digest") == current:
         raise FactoryError("already_approved", f"{change_id} is already approved", EXIT_PRECONDITION)
     if method == "terminal" and message.strip() != change_id:
@@ -706,7 +402,7 @@ def approve(
         "tasks.yaml": yaml.safe_dump(tasks_yaml, sort_keys=False, allow_unicode=True),
     }
     commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
-    warnings += task_catalog.sync_with_design(design_model.approved_task_ids(folder), True, store,
+    warnings += task_catalog.sync_with_design(designs.approved_task_ids(folder), True, store,
                                               change_id=change_id, ctx=Context(main_checkout, store),
                                               digest=current)
     warnings += sync.push_approvals(main_checkout, base)
@@ -751,7 +447,7 @@ def _removed_tasks(text: str, folder: Path) -> list[str]:
     """Problems for approved task ids missing from the design: nothing is deleted."""
     block = task_block(design_model.normalize(text), []) or []
     ids = {str(t.get("id")) for t in block}
-    missing = [i for i in design_model.approved_task_ids(folder) if i not in ids]
+    missing = [i for i in designs.approved_task_ids(folder) if i not in ids]
     return [f"{i} was approved before and cannot be removed" for i in missing]
 
 

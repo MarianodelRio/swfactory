@@ -4,16 +4,16 @@ import pytest
 import yaml
 
 from swfactory.app.command_check import command_warnings
-from swfactory.app.design import (
+from swfactory.app.design import next_change_id
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.design_model import digest
+from swfactory.domain.design_parse import (
     brief_warnings,
     command_problem,
-    next_change_id,
     parse_design,
     scope_overlaps,
     task_sections,
 )
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError
-from swfactory.domain.design_model import digest
 
 VALID = """# CHG-0012 — Recurring bookings
 

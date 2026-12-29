@@ -24,14 +24,14 @@ from swfactory.app import (
 from swfactory.app.task_context import Context
 from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time
-from swfactory.domain import design_model, limit_text, review_policy, task_states
+from swfactory.domain import design_model, design_parse, limit_text, review_policy, task_states
 from swfactory.domain.card import Card
 from swfactory.domain.why import RunFact, TaskFacts, Why
 from swfactory.domain.why import explain_task as domain_explain_task
 from swfactory.domain.why_planning import ChangeFacts, IdeaFacts, designer_busy
 from swfactory.domain.why_planning import explain_change as domain_explain_change
 from swfactory.domain.why_planning import explain_idea as domain_explain_idea
-from swfactory.store import locks, runs
+from swfactory.store import designs, locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
@@ -424,6 +424,7 @@ def explain_changes(
     at: str | None = None,
     run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
     planning_doc: Mapping[str, Any] | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """`[{id, why}]` for changes that are neither done nor rejected, for `status`."""
     now_at = at or clock_now()
@@ -433,24 +434,22 @@ def explain_changes(
     for row in rows:
         rows_by_change.setdefault(str(row["change"]), []).append(row)
     out: list[dict[str, Any]] = []
-    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+    for change_id, folder in designs.change_folders(ctx.changes_dir):
         if (folder / "rejection.json").exists():
             continue
         own = rows_by_change.get(change_id, [])
         if own and all(r["state"] == "done" for r in own):
             continue
-        path = folder / "design.md"
-        text = design_model.normalize(path.read_text(encoding="utf-8")) if path.exists() else None
-        is_current = bool(text is not None and design_model.is_current(folder))
-        approval = design_model.approval_of(folder)
-        if text is None:
-            phase = "in_design"
-        elif not is_current:
-            phase = "awaiting_approval"
-        elif any(r["state"] not in ("pending", "ready") for r in own):
-            phase = "in_development"
-        else:
-            phase = "approved"
+        meta = designs.read_change_meta(folder)
+        text = meta.text
+        problems = 0
+        if text is not None and not meta.is_current:
+            checks = (cfg or task_context.task_config(ctx))["checks"]
+            others = designs.known_tasks(ctx.changes_dir, exclude=change_id)
+            problems = design_parse.draft(text, change_id, others, checks)[1]
+        phase = design_model.change_phase(
+            rejected=False, has_design=text is not None, approved=meta.is_current, problems=problems,
+            task_states=[r["state"] for r in own])
         critique = (design.critique_status(change_id, ctx.store.root, text)
                     if text and phase == "awaiting_approval" else None)
         critique_running = bool(critique and critique.get("status") == "running")
@@ -460,7 +459,7 @@ def explain_changes(
         facts = ChangeFacts(
             id=change_id,
             phase=phase,
-            reapproval=(phase == "awaiting_approval" and approval is not None),
+            reapproval=(phase == "awaiting_approval" and meta.approval is not None),
             critique_running=critique_running,
             blockers_count=blockers_count,
             designer=designer_run,
