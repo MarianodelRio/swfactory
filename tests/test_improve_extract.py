@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import set_home
 
-from swfactory.app import improve
+from swfactory.app.improve import improve
 from swfactory.cli.dispatch import main
 from swfactory.store.state import TaskStore, empty_state
 
@@ -328,7 +328,7 @@ def test_audit_cli_wiring(capsys):
 
 
 def test_empty_evidence_is_not_shared_between_providers():
-    from swfactory.app import improve
+    from swfactory.app.improve import improve
 
     first, second = improve.empty_evidence(), improve.empty_evidence()
     first["tool_calls"]["x"] = 1

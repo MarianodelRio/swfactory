@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from swfactory.adapters import hosts, orca, terminals
-from swfactory.app import spawn
+from swfactory.app.agents import spawn
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.store import config
 

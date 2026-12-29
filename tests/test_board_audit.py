@@ -8,7 +8,7 @@ import pytest
 from conftest import TASK
 from test_board import home, live, post, run_page  # noqa: F401 (home and live are fixtures)
 
-from swfactory.app import planning
+from swfactory.app.design import planning
 from swfactory.board import server, timeline
 from swfactory.store.state import TaskStore
 

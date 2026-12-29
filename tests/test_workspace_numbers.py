@@ -13,17 +13,14 @@ import pytest
 from conftest import TASK, git
 
 from swfactory.adapters import runner
-from swfactory.app import (
-    quick,
-    task_claim,
-    task_cleanup,
-    task_context,
-    task_evidence,
-    task_execution,
-    task_show,
-    task_verify,
-    workspaces,
-)
+from swfactory.app import task_context, workspaces
+from swfactory.app.quick import quick
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import cleanup as task_cleanup
+from swfactory.app.task import evidence as task_evidence
+from swfactory.app.task import execution as task_execution
+from swfactory.app.task import show as task_show
+from swfactory.app.task import verify as task_verify
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import config, runs, workspace_numbers
 from swfactory.store.state import TaskStore

@@ -20,7 +20,7 @@ from launcher_support import (
 )
 
 from swfactory.adapters.agents import commands as agents
-from swfactory.app import run_control
+from swfactory.app.agents import run_control
 from swfactory.core import system
 from swfactory.core.output import FactoryError
 from swfactory.store import runs
@@ -507,7 +507,7 @@ def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypa
 @pytest.mark.integration
 def test_run_control_loads_without_launcher():
     code = (
-        "import sys; import swfactory.app.run_control; "
+        "import sys; import swfactory.app.agents.run_control; "
         "assert 'swfactory.supervisor.launcher' not in sys.modules; "
         "assert 'socketserver' not in sys.modules"
     )

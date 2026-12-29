@@ -10,7 +10,9 @@ from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory.app import landing, reviews, task_context
+from swfactory.app import task_context
+from swfactory.app.review import reviews
+from swfactory.app.task import landing
 from swfactory.board import collect, watch
 from swfactory.cli.dispatch import main
 from swfactory.domain import proof

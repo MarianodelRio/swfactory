@@ -11,7 +11,12 @@ import urllib.request
 import pytest
 from test_board import home, live, post, working  # noqa: F401 (fixtures)
 
-from swfactory.app import limits, planning, quick_records, sync, task_merges, task_remote_checks
+from swfactory.app import sync
+from swfactory.app.agents import limits
+from swfactory.app.design import planning
+from swfactory.app.quick import records as quick_records
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
@@ -287,7 +292,8 @@ def test_a_job_without_its_own_sentence_is_still_logged(tmp_path):
 def test_sensitive_category_appears_after_an_edit_in_an_already_dirty_file(working, home, monkeypatch):  # noqa: F811
     from test_board import collect, task_in
 
-    from swfactory.app import task_approvals, task_context
+    from swfactory.app import task_context
+    from swfactory.app.task import approvals as task_approvals
 
     (working.root / ".factory" / "config.toml").write_text(
         '[approvals.categories.money]\npaths = ["src/**"]\ncontent_patterns = ["charge_card"]\n')

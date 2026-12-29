@@ -355,7 +355,7 @@ def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, 
 
     from test_board import PAGE_DOM  # noqa: F401
 
-    from swfactory.app import design
+    from swfactory.app.design import design
     from swfactory.board import collect as board_collect
     from swfactory.board import merges as board_merges
     from swfactory.domain import pilot as domain_pilot
@@ -385,7 +385,7 @@ def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, 
     # 4. merge_wait records error_code when check_pull_request fails
     board_merges._merge_checks.clear()
     with monkeypatch.context() as mp:
-        from swfactory.app import task_merges
+        from swfactory.app.task import merges as task_merges
         from swfactory.app.task_context import Context
         from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
         from swfactory.store.state import TaskStore

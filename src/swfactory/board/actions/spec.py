@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from swfactory.app import design
+from swfactory.app.design import design
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain import design_model

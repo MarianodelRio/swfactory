@@ -12,8 +12,9 @@ import pytest
 from conftest import TASK
 from test_board import get, home, live, post, run_page  # noqa: F401
 
-from swfactory.app import pilot as app_pilot
-from swfactory.app import planning, snapshot, task_context
+from swfactory.app import snapshot, task_context
+from swfactory.app.design import planning
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page

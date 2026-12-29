@@ -16,16 +16,13 @@ from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
 from swfactory.adapters import git as gitmod
-from swfactory.app import (
-    freshness,
-    landing,
-    reviews,
-    task_catalog,
-    task_context,
-    task_evidence,
-    task_finish,
-    task_show,
-)
+from swfactory.app import task_context
+from swfactory.app.review import reviews
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import evidence as task_evidence
+from swfactory.app.task import finish as task_finish
+from swfactory.app.task import freshness, landing
+from swfactory.app.task import show as task_show
 from swfactory.store import config
 
 KEEP = ("keep", "keep")

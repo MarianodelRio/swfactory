@@ -11,16 +11,14 @@ from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory.adapters import git
-from swfactory.app import (
-    improve,
-    review_status,
-    reviews,
-    task_blocks,
-    task_catalog,
-    task_context,
-    task_status,
-    task_verify,
-)
+from swfactory.app import task_context
+from swfactory.app.improve import improve
+from swfactory.app.review import reviews
+from swfactory.app.review import status as review_status
+from swfactory.app.task import blocks as task_blocks
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import status as task_status
+from swfactory.app.task import verify as task_verify
 from swfactory.board import collect
 from swfactory.core.output import FactoryError
 from swfactory.domain import proof, task_states

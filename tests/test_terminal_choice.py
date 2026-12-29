@@ -12,7 +12,9 @@ import pytest
 from conftest import TASK, cli
 
 from swfactory.adapters import orca, terminals
-from swfactory.app import planning, spawn, task_context
+from swfactory.app import task_context
+from swfactory.app.agents import spawn
+from swfactory.app.design import planning
 from swfactory.cli.dispatch import main
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.store import runs
@@ -250,7 +252,7 @@ def test_reopen_never_takes_a_run_a_launcher_claimed(tmp_path: Path) -> None:
         real_update(root, run_id, lambda r: r.update(status="running", wrapper={"pid": 1, "start": None}))
         return real_update(root, run_id, fn)
 
-    import swfactory.app.spawn as spawn_module
+    import swfactory.app.agents.spawn as spawn_module
     original = spawn_module.runs.update
     spawn_module.runs.update = late_launcher  # type: ignore[assignment]
     try:
@@ -274,7 +276,7 @@ def test_a_relaunch_survives_a_previous_run_without_a_terminal(project: Any, fak
     assert cli(capsys, "task", "claim", TASK)[0] == 0
     run_id = cli(capsys, "task", "launch", TASK, "--agent", "claude")[1]["data"]["run"]
     runs.update(store.root, run_id, lambda r: r.update(terminal=None, status="finished"))
-    from swfactory.app import task_resume
+    from swfactory.app.task import resume as task_resume
 
     run = runs.read(store.root, run_id)
     assert ((run or {}).get("terminal") or {}).get("opener") is None
@@ -282,7 +284,7 @@ def test_a_relaunch_survives_a_previous_run_without_a_terminal(project: Any, fak
 
 
 def test_resume_of_a_manual_run_returns_the_command(project: Any, no_orca: None, capsys: Any) -> None:
-    from swfactory.app import task_resume
+    from swfactory.app.task import resume as task_resume
 
     set_terminal(project, "manual")
     assert cli(capsys, "task", "claim", TASK)[0] == 0
@@ -299,7 +301,7 @@ def test_a_failed_os_terminal_fails_the_review_launch(project: Any, no_orca: Non
                                                       capsys: Any) -> None:
     from review_support import commit_work, prove
 
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
 
     assert cli(capsys, "task", "claim", TASK)[0] == 0
     commit_work(project)
@@ -318,7 +320,7 @@ def test_a_failed_os_terminal_fails_the_review_launch(project: Any, no_orca: Non
 def test_review_without_orca_through_manual(project: Any, no_orca: None, capsys: Any) -> None:
     from review_support import commit_work, prove
 
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
 
     set_terminal(project, "manual")
     assert cli(capsys, "task", "claim", TASK)[0] == 0
@@ -425,7 +427,7 @@ def test_agent_open_reopens_a_manual_run(project: Any, no_orca: None, os_termina
 
 def test_resuming_a_session_uses_the_runs_own_opener(project: Any, fake_orca: Any, os_terminal: FakeOpener,
                                                     capsys: Any) -> None:
-    from swfactory.app import task_resume
+    from swfactory.app.task import resume as task_resume
 
     set_terminal(project, "manual")
     assert cli(capsys, "task", "claim", TASK)[0] == 0

@@ -13,7 +13,7 @@ from test_publish import done as finished  # noqa: F401
 from swfactory.adapters import git as gitmod
 from swfactory.adapters import git as swgit
 from swfactory.adapters import github as swgithub
-from swfactory.app import landing
+from swfactory.app.task import landing
 from swfactory.board import daemon as board_daemon
 from swfactory.core.output import FactoryError
 from swfactory.store import locks
@@ -546,7 +546,8 @@ def _complete_incoming_review(done_env, tmp_path, run_id, verdict="pass", findin
 
     from review_support import report_data
 
-    from swfactory.app import reviews, task_context
+    from swfactory.app import task_context
+    from swfactory.app.review import reviews
 
     ctx = task_context.Context(done_env["repo"].root, done_env["store"])
     run = next(r for r in done_env["store"].read_task(TASK)["review_runs"] if r["id"] == run_id)
@@ -674,7 +675,8 @@ def test_review_off_gets_no_gate(finished, fake_gh, capsys, clock):  # noqa: F81
 
 
 def test_reviews_start_on_to_merge_with_nothing_new_is_refused(finished, capsys):  # noqa: F811
-    from swfactory.app import reviews, task_context
+    from swfactory.app import task_context
+    from swfactory.app.review import reviews
     from swfactory.core.output import FactoryError
 
     ctx = task_context.Context(finished["repo"].root, finished["store"])

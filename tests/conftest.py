@@ -32,8 +32,9 @@ from test_design_parse import VALID
 from swfactory.adapters import github as swgithub
 from swfactory.adapters import orca as sworca
 from swfactory.adapters import terminals
-from swfactory.app import models, trust
-from swfactory.app import spawn as swspawn
+from swfactory.app.agents import models
+from swfactory.app.agents import spawn as swspawn
+from swfactory.app.init import trust
 from swfactory.board import daemon as swdaemon
 from swfactory.cli.dispatch import main
 from swfactory.core import system

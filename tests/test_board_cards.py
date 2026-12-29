@@ -6,7 +6,7 @@ import json
 import pytest
 from conftest import cli
 
-from swfactory.app import planning
+from swfactory.app.design import planning
 from swfactory.board import server as board_server
 from swfactory.core.output import FactoryError
 from swfactory.store import runs

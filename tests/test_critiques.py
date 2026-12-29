@@ -6,7 +6,7 @@ import pytest
 from conftest import CHANGE, DESIGN, FOLDER, cli
 from launcher_support import make_run
 
-from swfactory.app import design
+from swfactory.app.design import design
 from swfactory.domain import design_model
 from swfactory.store import critiques, runs
 

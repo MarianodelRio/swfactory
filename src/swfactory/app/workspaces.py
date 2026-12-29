@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from swfactory.adapters import git
-from swfactory.app import facts
+from swfactory.app.init import facts
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.store import paths, workspace_numbers

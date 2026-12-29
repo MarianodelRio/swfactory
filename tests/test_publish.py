@@ -241,7 +241,7 @@ def test_unpublished_flag_in_show_status_and_board_rows(done, fake_gh, capsys):
 
 
 def test_publish_with_merge_true_merges_pr_mode_task(done, fake_gh, capsys):
-    from swfactory.app import task_publish
+    from swfactory.app.task import publish as task_publish
     from swfactory.cli.spec import task_context
 
     publish(capsys)

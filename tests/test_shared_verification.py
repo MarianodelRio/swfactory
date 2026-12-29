@@ -12,7 +12,7 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
 from swfactory.adapters import runner
-from swfactory.app.command_check import command_warnings
+from swfactory.app.init.command_check import command_warnings
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
 from swfactory.domain import design_parse, verification

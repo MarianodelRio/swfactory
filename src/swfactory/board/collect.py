@@ -12,28 +12,23 @@ from typing import Any
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git
-from swfactory.app import (
-    activity,
-    improve_run,
-    limits,
-    planning,
-    quick_records,
-    task_approvals,
-    task_cards,
-    task_catalog,
-    task_context,
-    task_evidence,
-    task_status,
-    task_views,
-    trust,
-)
-from swfactory.app import (
-    pilot as app_pilot,
-)
+from swfactory.app import activity, task_context
 from swfactory.app import (
     why as app_why,
 )
+from swfactory.app.agents import limits
+from swfactory.app.design import planning
+from swfactory.app.improve import run as improve_run
+from swfactory.app.init import trust
+from swfactory.app.pilot import pilot as app_pilot
+from swfactory.app.quick import records as quick_records
 from swfactory.app.snapshot import RepoSnapshot, TaskExtras
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import cards as task_cards
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import evidence as task_evidence
+from swfactory.app.task import status as task_status
+from swfactory.app.task import views as task_views
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import changes as board_changes

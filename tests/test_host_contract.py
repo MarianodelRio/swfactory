@@ -10,7 +10,9 @@ import pytest
 from conftest import TASK, cli
 
 from swfactory.adapters import hosts, orca, terminals, workspace_host
-from swfactory.app import spawn, task_cards, task_catalog
+from swfactory.app.agents import spawn
+from swfactory.app.task import cards as task_cards
+from swfactory.app.task import catalog as task_catalog
 from swfactory.app.task_context import Context
 from swfactory.core.output import FactoryError
 from swfactory.store import config, runs

@@ -10,13 +10,13 @@ from swfactory.core.output import Compact, compact_checks
 QUICK_ID = arg("id")
 
 def quick_start(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return quick.start(args.what, task_context(), idea_id=args.idea)
 
 
 def quick_proof(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return (
         quick.proof_passes(args.id, task_context())
@@ -26,25 +26,25 @@ def quick_proof(args: argparse.Namespace) -> Result:
 
 
 def quick_check(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return quick.check(args.id, task_context())
 
 
 def quick_finish(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return quick.finish(args.id, args.why, args.review == "passed", args.pr, task_context())
 
 
 def quick_drop(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return quick.drop(args.id, task_context())
 
 
 def quick_list(args: argparse.Namespace) -> Result:
-    from swfactory.app import quick
+    from swfactory.app.quick import quick
 
     return quick.list_entries(state_dir(), full=args.full)
 

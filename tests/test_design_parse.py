@@ -3,8 +3,8 @@ import sys
 import pytest
 import yaml
 
-from swfactory.app.command_check import command_warnings
-from swfactory.app.design import next_change_id
+from swfactory.app.design.design import next_change_id
+from swfactory.app.init.command_check import command_warnings
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.design_model import digest
 from swfactory.domain.design_parse import (
@@ -96,7 +96,7 @@ def test_next_change_id(tmp_path):
 
 
 def test_new_task_ids_and_what_the_person_types():
-    from swfactory.app.design import full_id, slugify
+    from swfactory.app.design.design import full_id, slugify
     design = VALID.replace("CHG-0012-01", "CHG-12.1").replace("CHG-0012-02", "CHG-12.2").replace("CHG-0012", "CHG-12")
     assert [t["id"] for t in parse_design(design, "CHG-12", KNOWN)["tasks"]] == ["CHG-12.1", "CHG-12.2"]
     assert any("id must be CHG-12.N" in e for e in errors_of(design.replace("CHG-12.1", "CHG-12.01"), "CHG-12"))

@@ -9,7 +9,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.app import landing
+from swfactory.app.task import landing
 
 GREEN = [{"name": "test", "bucket": "pass"}, {"name": "docs", "bucket": "skipping"}]
 RED = [{"name": "test", "bucket": "fail"}, {"name": "lint", "bucket": "pass"}]

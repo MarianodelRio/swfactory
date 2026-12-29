@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from swfactory.app import (
-    pilot as app_pilot,
-)
-from swfactory.app import (
-    planning,
-    reviewers,
-    task_approvals,
-    task_claim,
-    task_launch,
-)
+from swfactory.app.design import planning
+from swfactory.app.pilot import pilot as app_pilot
+from swfactory.app.review import reviewers
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import launch as task_launch
 from swfactory.app.task_context import Context
 from swfactory.board.actions.spec import (
     AGENT,

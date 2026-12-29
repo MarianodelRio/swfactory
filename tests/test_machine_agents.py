@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from test_board import home, live  # noqa: F401
 
-from swfactory.app import reviewers
+from swfactory.app.review import reviewers
 from swfactory.app.task_context import Context
 from swfactory.board import collect as board_collect
 from swfactory.board import server

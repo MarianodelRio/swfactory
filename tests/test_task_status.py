@@ -8,7 +8,10 @@ import time
 from conftest import CHANGE
 
 from swfactory.adapters import github
-from swfactory.app import sync, task_context, task_merges, task_remote_checks, task_status
+from swfactory.app import sync, task_context
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import remote_checks as task_remote_checks
+from swfactory.app.task import status as task_status
 from swfactory.core import clock
 from swfactory.store.state import TaskStore, empty_state
 

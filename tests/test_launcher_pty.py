@@ -12,7 +12,7 @@ import time
 import pytest
 from launcher_support import fake_environment, make_run, wait_for, wait_for_status
 
-from swfactory.app import run_control
+from swfactory.app.agents import run_control
 from swfactory.core import system
 from swfactory.store import runs
 

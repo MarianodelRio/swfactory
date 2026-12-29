@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import TASK, cli, git, load_fixture, worktree_paths
 
-from swfactory.app import planning
+from swfactory.app.design import planning
 from swfactory.cli.dispatch import main
 from swfactory.store import runs
 

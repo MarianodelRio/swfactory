@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory.adapters import hosts, terminals
-from swfactory.app import freshness, spawn, workspaces
+from swfactory.app import workspaces
+from swfactory.app.agents import spawn
+from swfactory.app.task import freshness
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.records import Attempt, RunSetup, RunSubject
 from swfactory.store import config, runs

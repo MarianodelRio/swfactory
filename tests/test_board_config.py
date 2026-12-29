@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from test_board import get, home, live, post, run_page  # noqa: F401
 
-from swfactory.app import pilot as app_pilot
 from swfactory.app import snapshot
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import collect as board_collect
 from swfactory.board import page as board_page

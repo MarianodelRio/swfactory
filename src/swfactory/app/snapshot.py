@@ -6,7 +6,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from swfactory.app import planning, task_catalog, task_context
+from swfactory.app import task_context
+from swfactory.app.design import planning
+from swfactory.app.task import catalog as task_catalog
 from swfactory.app.task_context import Context
 from swfactory.store import locks, runs
 from swfactory.store.state import State

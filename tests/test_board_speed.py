@@ -19,7 +19,9 @@ from conftest import CHANGE, DESIGN, FOLDER, build_once
 from test_board import board_task, collect, get, home, live, post, run_page  # noqa: F401
 
 from swfactory.adapters import git as swgit
-from swfactory.app import sync, task_catalog, task_context, task_status
+from swfactory.app import sync, task_context
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import status as task_status
 from swfactory.board import cache
 from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
@@ -772,7 +774,9 @@ def test_task_show_makes_no_duplicate_git_calls(twenty, monkeypatch, capsys):  #
 
 def test_git_reading_scope_not_entered_around_sync_or_merge_recording(twenty, home, monkeypatch):  # noqa: F811
     from swfactory.adapters import git_cache
-    from swfactory.app import task_merges, task_remote_checks, task_status
+    from swfactory.app.task import merges as task_merges
+    from swfactory.app.task import remote_checks as task_remote_checks
+    from swfactory.app.task import status as task_status
 
     repo, store, _ = twenty
     ctx = task_context.Context(repo.root, store)

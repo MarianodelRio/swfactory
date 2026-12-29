@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory.app import pilot as app_pilot
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board.actions.spec import Action, Field, Params, Result, flag, required_flag, text
 from swfactory.core.output import EXIT_USAGE, FactoryError

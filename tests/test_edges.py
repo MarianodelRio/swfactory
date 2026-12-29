@@ -8,7 +8,8 @@ from conftest import TASK
 from conftest import git as run_git
 
 from swfactory.adapters import git, github, orca
-from swfactory.app import init_config, workspaces
+from swfactory.app import workspaces
+from swfactory.app.init import config as init_config
 from swfactory.cli import dispatch as cli
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError

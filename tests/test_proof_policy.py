@@ -7,7 +7,8 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory.adapters import git
-from swfactory.app import task_context, task_finish
+from swfactory.app import task_context
+from swfactory.app.task import finish as task_finish
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 from swfactory.domain import proof

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory.app import improve_run
+from swfactory.app.improve import run as improve_run
 from swfactory.app.task_context import Context
 from swfactory.board.actions.spec import AGENT, Action, Params, Result, agent, flag, optional
 

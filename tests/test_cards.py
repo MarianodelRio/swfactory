@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from swfactory.adapters import orca
-from swfactory.app import task_cards
+from swfactory.app.task import cards as task_cards
 from swfactory.core.output import FactoryError
 
 WS = Path("/w/CHG-0012-01")

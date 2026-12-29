@@ -7,7 +7,7 @@ from pathlib import Path
 
 from test_board import collect, home, run_page, working  # noqa: F401
 
-from swfactory.app import pilot as app_pilot
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.core.languages import say
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import why as domain_why

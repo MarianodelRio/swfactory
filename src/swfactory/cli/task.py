@@ -19,7 +19,7 @@ def _ids(text: str) -> list[str]:
 
 
 def _task_list(data: dict[str, Any]) -> dict[str, Any]:
-    from swfactory.app import task_show as task_show_app
+    from swfactory.app.task import show as task_show_app
 
     return task_show_app.compact_list(data)
 
@@ -71,13 +71,13 @@ def wait_line(data: dict[str, Any]) -> str:
 
 
 def _verify(data: dict[str, Any]) -> dict[str, Any]:
-    from swfactory.app import task_verify as app_verify
+    from swfactory.app.task import verify as app_verify
 
     return app_verify.compact_verify(data)
 
 
 def verify_line(data: dict[str, Any]) -> str | None:
-    from swfactory.app import task_verify as app_verify
+    from swfactory.app.task import verify as app_verify
 
     return app_verify.verify_line(data)
 
@@ -95,14 +95,14 @@ def _review_completed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def task_show(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_show as task_show_app
+    from swfactory.app.task import show as task_show_app
 
     show = task_show_app.show_task if args.full else task_show_app.brief_task
     return show(args.task, task_context()), []
 
 
 def task_verify(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_verify as app_verify
+    from swfactory.app.task import verify as app_verify
 
     if args.refresh:
         return app_verify.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
@@ -116,13 +116,13 @@ def task_verify(args: argparse.Namespace) -> Result:
 
 
 def review_complete(args: argparse.Namespace) -> Result:
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
 
     return reviews.complete_from_source(args.task, args.review, args.file, task_context())
 
 
 def task_merge(args: argparse.Namespace) -> Result:
-    from swfactory.app import pilot as app_pilot
+    from swfactory.app.pilot import pilot as app_pilot
     from swfactory.board import daemon
 
     ctx = task_context()
@@ -135,91 +135,92 @@ def task_merge(args: argparse.Namespace) -> Result:
 
 
 def task_list_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_show as task_show_app
+    from swfactory.app.task import show as task_show_app
 
     return task_show_app.list_tasks(task_context(), observe=args.full), []
 
 
 def task_claim_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_claim
+    from swfactory.app.task import claim as task_claim
 
     return task_claim.claim(args.task, task_context())
 
 
 def task_unblock(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_blocks
+    from swfactory.app.task import blocks as task_blocks
 
     return task_blocks.unblock(args.task, task_context())
 
 
 def task_update(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_branch
+    from swfactory.app.task import branch as task_branch
 
     return task_branch.update(args.task, task_context())
 
 
 def task_merged(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_merges
+    from swfactory.app.task import merges as task_merges
 
     return task_merges.mark_merged(args.task, task_context(), confirm=bool(args.confirm))
 
 
 def task_publish_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_publish
+    from swfactory.app.task import publish as task_publish
 
     return task_publish.publish(args.task, task_context(), args.wait_ci)
 
 
 def task_todo(args: argparse.Namespace) -> Result:
-    from swfactory.app import planning
+    from swfactory.app.design import planning
 
     return planning.set_todo(args.task, args.remove, task_context())
 
 
 def task_launch_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_launch
+    from swfactory.app.task import launch as task_launch
 
     return task_launch.launch(args.task, args.agent, args.reviewer, task_context())
 
 
 def task_checkpoint(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_blocks
+    from swfactory.app.task import blocks as task_blocks
 
     return task_blocks.checkpoint(args.task, args.done, args.next, task_context())
 
 
 def task_note(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_catalog
+    from swfactory.app.task import catalog as task_catalog
 
     return task_catalog.note(args.task, args.text, args.pause, task_context())
 
 
 def task_block(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_blocks
+    from swfactory.app.task import blocks as task_blocks
 
     return task_blocks.block(args.task, args.reason, task_context(), suggest=args.suggest)
 
 
 def task_redesign(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_blocks
+    from swfactory.app.task import blocks as task_blocks
 
     return task_blocks.redesign(args.task, args.reason, task_context())
 
 
 def review_start(args: argparse.Namespace) -> Result:
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
 
     return reviews.start(args.task, args.agent, task_context(), args.allow_empty_diff, args.whole)
 
 
 def review_cancel(args: argparse.Namespace) -> Result:
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
 
     return reviews.cancel(args.task, args.review, args.reason, task_context()), []
 
 
 def task_wait(args: argparse.Namespace) -> Result:
-    from swfactory.app import reviews, task_approvals
+    from swfactory.app.review import reviews
+    from swfactory.app.task import approvals as task_approvals
 
     return (
         task_approvals.wait_approval(args.task, args.timeout, task_context()) if args.approval
@@ -228,49 +229,49 @@ def task_wait(args: argparse.Namespace) -> Result:
 
 
 def task_finish_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_finish
+    from swfactory.app.task import finish as task_finish
 
     return task_finish.finish(args.task, args.memory, task_context(), summary=args.summary)
 
 
 def task_check_deploy(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_remote_checks
+    from swfactory.app.task import remote_checks as task_remote_checks
 
     return task_remote_checks.check_deploy(args.task, task_context())
 
 
 def task_approve_category(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_approvals
+    from swfactory.app.task import approvals as task_approvals
 
     return task_approvals.approve_category(args.task, args.category, args.note, task_context())
 
 
 def task_cleanup_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_cleanup
+    from swfactory.app.task import cleanup as task_cleanup
 
     return task_cleanup.cleanup(args.task, task_context(), args.keep, args.ignore_hook_failure)
 
 
 def task_setup(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_launch
+    from swfactory.app.task import launch as task_launch
 
     return task_launch.setup(args.task, task_context())
 
 
 def task_recover_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_recover
+    from swfactory.app.task import recover as task_recover
 
     return task_recover.recover(args.task, args.confirm, task_context(), args.replace)
 
 
 def task_resume_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_resume
+    from swfactory.app.task import resume as task_resume
 
     return task_resume.resume(args.task, task_context(), args.relaunch)
 
 
 def task_rework(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_recover
+    from swfactory.app.task import recover as task_recover
 
     return task_recover.rework(args.task, args.feedback or "", task_context(), ci=bool(args.ci))
 
