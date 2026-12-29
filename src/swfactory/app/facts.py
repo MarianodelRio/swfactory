@@ -66,13 +66,13 @@ def commands(root: Path, found: list[dict[str, Any]]) -> list[dict[str, str]]:
         for file in project["files"]:
             where = root / project["path"] / file
             if file == "Makefile":
-                names = [n for line in MAKE_RULE.findall(_read(where)) for n in line.split()]
+                names = [n for line in MAKE_RULE.findall(read_text(where)) for n in line.split()]
                 entries = [("make", name, f"make {name}") for name in dict.fromkeys(names)]
             elif file in JUSTFILES:
-                names = JUST_RECIPE.findall(QUOTED.sub('""', _read(where)))
+                names = JUST_RECIPE.findall(QUOTED.sub('""', read_text(where)))
                 entries = [("just", name, f"just {name}") for name in dict.fromkeys(names)]
             elif file == "package.json":
-                entries = [("npm", name, command) for name, command in _scripts(where)]
+                entries = [("npm", name, command) for name, command in package_scripts(where)]
             else:
                 continue
             result += [{"path": project["path"], "tool": tool, "name": mask_secrets(name),
@@ -80,16 +80,16 @@ def commands(root: Path, found: list[dict[str, Any]]) -> list[dict[str, str]]:
     return result
 
 
-def _read(path: Path) -> str:
+def read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
 
-def _scripts(path: Path) -> list[tuple[str, str]]:
+def package_scripts(path: Path) -> list[tuple[str, str]]:
     try:
-        scripts = json.loads(_read(path))["scripts"].items()
+        scripts = json.loads(read_text(path))["scripts"].items()
     except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
         return []
     return [(name, command) for name, command in scripts if isinstance(command, str)]
