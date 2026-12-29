@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal, Protocol
 
-from swfactory.adapters import git
+from swfactory.adapters import git, github
 from swfactory.core.output import FactoryError
 from swfactory.domain.records import QuickDocument, QuickEntry
 from swfactory.store.quick import SCHEMA_VERSION as SCHEMA_VERSION
@@ -36,7 +36,7 @@ def _outcome(entry: QuickEntry, ctx: _Context) -> tuple[Literal["merged", "dropp
     pull_request = entry.get("pull_request")
     if not isinstance(pull_request, dict) or not pull_request.get("number"):
         return None
-    found = git.pr_state(int(pull_request["number"]), ctx.main_checkout)
+    found = github.pr_state(int(pull_request["number"]), ctx.main_checkout)
     if found.get("state") == "MERGED":
         return "merged", str(found.get("mergedAt") or now())
     return ("dropped", now()) if found.get("state") == "CLOSED" else None

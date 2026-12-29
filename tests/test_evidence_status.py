@@ -8,7 +8,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.app import landing
 
 MARK = {"name": "swfactory/evidence", "bucket": "pass"}
@@ -35,8 +35,8 @@ def test_a_later_commit_is_not_marked(finished, fake_gh, capsys):  # noqa: F811
 
 
 def test_a_mark_that_cannot_be_set_is_only_a_warning(finished, fake_gh, capsys, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(swgit, "set_evidence_status",
-                        lambda *a: (_ for _ in ()).throw(swgit.FactoryError("gh_failed", "HTTP 403", 1)))
+    monkeypatch.setattr(swgithub, "set_evidence_status",
+                        lambda *a: (_ for _ in ()).throw(swgithub.FactoryError("gh_failed", "HTTP 403", 1)))
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0 and out["data"]["pull_request"]["number"] == 1
     assert any("HTTP 403" in w for w in out["warnings"])
@@ -46,7 +46,7 @@ def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  
     monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     cli(capsys, "task", "publish", TASK)
     fake_gh.set_pr(1, checks=[MARK])
-    assert swgit.pr_checks(1, finished["repo"].root)["status"] == "none"
+    assert swgithub.pr_checks(1, finished["repo"].root)["status"] == "none"
     finished["repo"].commit("late.txt", "x\n", "base moved")  # merged into the branch: a commit never tested
     git("push", "-q", "origin", "main", cwd=finished["repo"].root)
     monkeypatch.setattr("swfactory.app.task_execution.run_checks", lambda cwd, ctx: (

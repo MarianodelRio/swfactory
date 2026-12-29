@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 from typing import Any, cast
 
-from swfactory.adapters import git
+from swfactory.adapters import git, github
 from swfactory.app import (
     run_control,
     task_cards,
@@ -66,7 +66,7 @@ def _prepare_ci_rework(task_id: str, record: State, ctx: Context) -> dict[str, A
     if existing := record.get("ci_fix"):
         raise _ci_fix_used_error(task_id, existing)
     pr_number = int(pr["number"])
-    detail = git.pr_checks_detail(pr_number, ctx.main_checkout, git.NETWORK_TIMEOUT)
+    detail = github.pr_checks_detail(pr_number, ctx.main_checkout, github.NETWORK_TIMEOUT)
     if detail["pending"]:
         raise FactoryError("ci_pending",
                            f"PR #{pr_number} CI is still running ({', '.join(detail['pending'])})",
@@ -78,7 +78,7 @@ def _prepare_ci_rework(task_id: str, record: State, ctx: Context) -> dict[str, A
         raise FactoryError("ci_cancelled",
                            f"PR #{pr_number} checks were cancelled ({', '.join(detail['cancelled'])}), not failed; "
                            "fix or rerun manually", EXIT_PRECONDITION)
-    logs = git.failed_job_logs(pr_number, ctx.main_checkout, git.NETWORK_TIMEOUT, checks=detail["checks"])
+    logs = github.failed_job_logs(pr_number, ctx.main_checkout, github.NETWORK_TIMEOUT, checks=detail["checks"])
     if not logs:
         raise FactoryError("ci_log_unavailable",
                            f"no readable GitHub Actions failure log for PR #{pr_number} "

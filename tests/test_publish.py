@@ -190,9 +190,9 @@ def test_publish_without_origin_says_no_remote(done, fake_gh, capsys):
 
 
 def test_publish_with_a_gh_that_prints_no_pr_url_leaves_the_pr_to_the_person(done, monkeypatch, capsys):
-    from swfactory.adapters import git as swgit
+    from swfactory.adapters import github as swgithub
 
-    monkeypatch.setattr(swgit, "_gh", lambda args, cwd, timeout=None: "")
+    monkeypatch.setattr(swgithub, "_gh", lambda args, cwd, timeout=None: "")
     code, out = publish(capsys)
     assert code == 0, out
     assert any("open the PR" in w for w in out["warnings"])

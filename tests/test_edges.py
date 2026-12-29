@@ -7,7 +7,7 @@ import pytest
 from conftest import TASK
 from conftest import git as run_git
 
-from swfactory.adapters import git, orca
+from swfactory.adapters import git, github, orca
 from swfactory.app import init_config, workspaces
 from swfactory.cli import dispatch as cli
 from swfactory.cli.dispatch import main
@@ -45,11 +45,11 @@ def test_gh_never_prompts_and_does_not_read_stdin(monkeypatch, repo):
         return subprocess.CompletedProcess(command, 0, "[]", "")
 
     monkeypatch.setenv("SWFACTORY_GH", sys.executable)
-    monkeypatch.setattr(git.subprocess, "run", spy)
-    git.pr_for_branch("b", repo.root)
+    monkeypatch.setattr(github.subprocess, "run", spy)
+    github.pr_for_branch("b", repo.root)
     assert seen["stdin"] == subprocess.DEVNULL
     assert seen["env"]["GH_PROMPT_DISABLED"] == "1"
-    assert seen["timeout"] == git.NETWORK_TIMEOUT
+    assert seen["timeout"] == github.NETWORK_TIMEOUT
 
 
 def test_a_stalled_push_or_fetch_times_out_with_a_next(monkeypatch, repo):
@@ -79,9 +79,9 @@ def test_push_without_origin_is_no_remote(repo):
 
 @pytest.mark.parametrize("output", ["", "created it", "see https://github.com/o/r/pull/x"])
 def test_pr_create_with_odd_output_is_gh_failed(monkeypatch, tmp_path, output):
-    monkeypatch.setattr(git, "_gh", lambda args, cwd, timeout=None: output)
+    monkeypatch.setattr(github, "_gh", lambda args, cwd, timeout=None: output)
     with pytest.raises(FactoryError) as caught:
-        git.pr_create("main", "b", "t", "body", tmp_path)
+        github.pr_create("main", "b", "t", "body", tmp_path)
     assert caught.value.code == "gh_failed"
 
 

@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from swfactory.adapters import git, hosts
+from swfactory.adapters import git, github, hosts
 from swfactory.app import (
     landing,
     pr_body,
@@ -70,7 +70,7 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
     ci, error = landing.wait_for_ci(number, head, minutes, ctx.main_checkout)
     warnings: list[str] = []
     try:
-        pr = git.pr_state(number, ctx.main_checkout)
+        pr = github.pr_state(number, ctx.main_checkout)
     except FactoryError:
         pr = {}
     if pr.get("state") == "MERGED":  # the person merged it while swfactory waited
@@ -146,7 +146,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     warnings: list[str] = []
     pull_request = None
     try:
-        git.gh_version(ctx.main_checkout)
+        github.gh_version(ctx.main_checkout)
         lang = task_context.task_config(ctx)["language"]["artifacts"]
         judge = task_context.freshness_judge(record, task_context.task_config(ctx), ctx)
         left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
@@ -154,7 +154,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                         task_evidence.deferred_quick_passed(record))
                        if left_checks else None)
         body = pr_body.build(task, record, lang, deferred=ci_deferred)
-        pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
+        pull_request = github.pr_for_branch(branch, ctx.main_checkout) or github.pr_create(
             base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
             ctx.main_checkout
         )
@@ -238,11 +238,11 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 warnings.append(blocker)
         if scan is None and scan_mode != "off" and not merged:
             head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
-            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout,
+            scan = github.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout,
                                             task_remote_checks.CI_TIMEOUT_SHOW, head=head)
         if merged:
             try:
-                merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
+                merged_at = github.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
             except FactoryError:
                 merged_at = None
     elif merge:
@@ -487,7 +487,7 @@ def _merge_gate(changed: Callable[[], tuple[str, str] | None], uncovered: Callab
 def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:
     """Set swfactory's status on a pushed commit. It never stops what was being done: a warning at most."""
     try:
-        git.set_evidence_status(commit, words, ctx.main_checkout)
+        github.set_evidence_status(commit, words, ctx.main_checkout)
     except FactoryError as exc:
         return [f"the pull request does not show swfactory's status ({exc.message})"]
     return []

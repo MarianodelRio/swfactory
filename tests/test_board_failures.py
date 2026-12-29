@@ -207,7 +207,7 @@ def test_silent_read_failures_are_logged_masked(tmp_path, monkeypatch):
 
     # 1. pr_call / watch.ci caches the failure for 60s and logs masked failure.
     record = {"pull_request": {"number": 42}, "published_at": "2026-01-01T00:00:00Z", "state": "to_merge"}
-    monkeypatch.setattr(task_remote_checks.git, "pr_checks", lambda *_a, **_kw: (_ for _ in ()).throw(
+    monkeypatch.setattr(task_remote_checks.github, "pr_checks", lambda *_a, **_kw: (_ for _ in ()).throw(
         FactoryError("gh_failed", f"gh fail {TOKEN_LIKE}", EXIT_ERROR)))
     board_watch.ci_cache.clear()
     assert board_watch.ci(ctx, "T-1", record)["status"] == "unreadable"

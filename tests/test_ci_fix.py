@@ -11,7 +11,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.app import task_recover
 from swfactory.board import collect, timeline
 from swfactory.cli.spec import task_context as make_ctx
@@ -242,9 +242,9 @@ def test_board_row_and_timeline_for_ci_fix(finished, fake_gh, monkeypatch, tmp_p
 
 
 def test_job_id_regex_only_accepts_digits():
-    assert swgit._gha_job_id(JOB1_URL) == "11111"
-    assert swgit._gha_job_id("https://github.com/example/repo/actions/runs/100/job/abc") is None
-    assert swgit._gha_job_id(EXTERNAL_URL) is None
+    assert swgithub._gha_job_id(JOB1_URL) == "11111"
+    assert swgithub._gha_job_id("https://github.com/example/repo/actions/runs/100/job/abc") is None
+    assert swgithub._gha_job_id(EXTERNAL_URL) is None
 
 
 def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(

@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.adapters import git, runner
+from swfactory.adapters import git, github, runner
 from swfactory.app import (
     design,
     planning,
@@ -358,7 +358,7 @@ def _finish_state(commit: str | None, pr_number: int | None, branch: str, quick_
             return "published"
     if pr_number is not None:
         try:
-            if git.pr_state(pr_number, ctx.main_checkout).get("state") == "MERGED":
+            if github.pr_state(pr_number, ctx.main_checkout).get("state") == "MERGED":
                 return "merged"
         except FactoryError:
             pass
@@ -368,7 +368,7 @@ def _finish_state(commit: str | None, pr_number: int | None, branch: str, quick_
 
 def _pr_url(branch: str, number: int, cwd: Path) -> str | None:
     try:
-        found = git.pr_for_branch(branch, cwd)
+        found = github.pr_for_branch(branch, cwd)
         if found and found.get("number") == number:
             url = found.get("url")
             return str(url) if url else None
