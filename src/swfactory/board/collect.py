@@ -64,10 +64,10 @@ SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when
 def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
             fetch_antigravity: bool = True, orca_at: str | None = None,
             local_usage: dict[str, dict[str, Any]] | None = None,
-            catalog: dict[str, dict[str, Any]] | None = None,
-            active_action: tuple[str, str] | None = None) -> dict[str, Any]:
+            active_action: tuple[str, str] | None = None, fetch_remote: bool = True) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
-    one state it applies is a usage limit an agent stopped at. The server records merges separately."""
+    one state it applies is a usage limit an agent stopped at. The server records merges separately, and
+    passes `fetch_remote=False` to show what its jobs last got from GitHub instead of asking."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
     base = ctx.base()
@@ -92,7 +92,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                 local_usage[provider.name] = got
     transcripts = claude_adapter.roots(home, accounts)
     rows = []
-    catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
+    catalog = task_catalog.catalog(ctx, sync=False)
     run_index = runs.by_subject(ctx.store.root)
     stamps, records = {}, {}
     with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
@@ -101,7 +101,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
     done_ids = {tid for tid, rec in records.items() if rec is not None and rec["state"] == "done"}
     _prune(ctx, catalog, done_ids)
-    watch.fetch_ci(ctx, records)
+    if fetch_remote:
+        watch.fetch_ci(ctx, records)
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
@@ -123,8 +124,13 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads)
-        row["ci"] = watch.ci(ctx, task["id"], record) if finished and record else None
-        row["code_scanning"] = watch.code_scanning(ctx, task["id"], record) if finished and record else None
+        row["ci"] = row["code_scanning"] = None
+        if finished and record and fetch_remote:
+            row["ci"] = watch.ci(ctx, task["id"], record)
+            row["code_scanning"] = watch.code_scanning(ctx, task["id"], record)
+        elif finished and record:
+            row["ci"] = watch.cached(watch.ci_cache, ctx, task["id"], record)
+            row["code_scanning"] = watch.cached(watch.scan_cache, ctx, task["id"], record)
         row["merge_wait"] = board_merges.merge_wait(ctx, task["id"], record)
         if place := places.get(task["id"]):  # set every time: it changes without the task changing
             row["verify_lock"] = place

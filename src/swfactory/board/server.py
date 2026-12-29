@@ -15,20 +15,20 @@ import time
 import traceback
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.app import design, planning, sync, task_catalog, task_merges, task_remote_checks
+from swfactory.app import design
 from swfactory.app import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import daemon, details, timeline
-from swfactory.board import merges as board_merges
+from swfactory.board import jobs as board_jobs
 from swfactory.board import page as board_page_mod
 from swfactory.board import pilot as board_pilot
 from swfactory.board import starts as board_starts
@@ -49,7 +49,6 @@ from swfactory.core.output import (
 )
 from swfactory.store.state import TaskStore, now
 
-MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 APPROVE_DESIGN = "/api/changes/approve"
 SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
@@ -134,32 +133,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
     usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None, "as_of": None}
     usage_caches = {provider.name: board_usage.UsageCache(functools.partial(board_usage.fetch_provider_usage, provider))
                     for provider in agent_providers.PROVIDERS if provider.usage_args}
-    merges_at = [float("-inf")]
 
-    def _run_job(name: str, fn: Callable[[], Any]) -> None:
-        try:
-            warnings = fn()
-        except Exception as exc:  # noqa: BLE001 - a failing background job must not stop the board
-            board_audit.log_failure(state_dir, name, f"{type(exc).__name__}: {exc}")
-            return
-        if warnings:
-            for warning in warnings:
-                board_audit.log_failure(state_dir, name, warning)
-
-    def compute(jobs: bool) -> dict[str, Any]:
+    def compute() -> dict[str, Any]:
         ctx = Context(main_checkout, TaskStore(state_dir, {"via": "board_sync"}))  # fresh: Orca may have recovered
-        if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
-            # Recording a merge is a fact, not a decision: the one change the board makes on its
-            # own (the person's clicks go through `act`). Set the timestamp first so a failing job
-            # does not rerun every 2 s.
-            merges_at[0] = time.monotonic()
-            _run_job("sync.fetch", lambda: sync.fetch(main_checkout, state_dir, force=False))
-            _run_job("task_merges.record_merges", lambda: task_merges.record_merges(ctx))
-            _run_job("task_remote_checks.record_deploys", lambda: task_remote_checks.record_deploys(ctx))
-        catalog = task_catalog.catalog(ctx, sync=False)
-        if jobs:
-            _run_job("planning.close_approved_designers", lambda: planning.close_approved_designers(ctx))
-            _run_job("board_merges.watch_merges", lambda: board_merges.watch_merges(ctx, catalog=catalog))
         if usage["accounts"] is None or time.monotonic() - usage["at"] > board_usage.USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
@@ -168,13 +144,16 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
         orca_found = {name: (usage["accounts"] or {}).get(name) or {} for name in usage_caches}
         local_usage = {name: got for name, cache in usage_caches.items() if not (orca_found[name].get("session")
                        or orca_found[name].get("weekly")) and (got := cache.get()) is not None}
-        return board_collect.collect(ctx, home, local_usage=local_usage, fetch_antigravity=False,
-                                     orca_at=usage["as_of"], catalog=catalog,
-                                     active_action=pilot_engine.active_action())
+        board = board_collect.collect(ctx, home, local_usage=local_usage, fetch_antigravity=False,
+                                      orca_at=usage["as_of"], active_action=pilot_engine.active_action(),
+                                      fetch_remote=False)
+        jobs.poke()  # GitHub and fetch run behind the board, only while a page or the Pilot asks for it
+        return board
 
     refresh_failed = functools.partial(board_audit.log_failure, state_dir, "refresh")
     snapshot_cache = board_cache.Snapshot(compute, on_error=refresh_failed)
-    pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)
+    jobs = board_jobs.Jobs(main_checkout, state_dir, snapshot_cache.invalidate)
+    pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping, jobs)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -385,6 +364,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     app_pilot.pause_on_board_start(Context(main_checkout, TaskStore(state_dir)))
+    jobs.start()
     pilot_thread = pilot_engine.start()
     threading.Thread(target=watch, daemon=True).start()
     try:
@@ -395,6 +375,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
         stopping.set()
         pilot_engine.wake()
         server.server_close()
+        jobs.close()
         pilot_thread.join(timeout=5)
         snapshot_cache.close()
         if daemon.read_info(state_dir).get("token") == token:

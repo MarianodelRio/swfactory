@@ -181,17 +181,17 @@ def test_rows_computed_together_expire_at_different_refreshes(twenty, home, coun
 
 class Computing:
     def __init__(self):
-        self.jobs, self.fail, self.value, self.threads = [], False, 0, []
+        self.calls, self.fail, self.value, self.threads = 0, False, 0, []
         self.release = threading.Event()
         self.release.set()
 
-    def __call__(self, jobs):
-        self.jobs.append(jobs)
+    def __call__(self):
+        self.calls += 1
         self.threads.append(threading.current_thread())
         assert self.release.wait(10)
         if self.fail:
             raise RuntimeError("no git")
-        return {"value": self.value, "generated_at": str(len(self.jobs))}
+        return {"value": self.value, "generated_at": str(self.calls)}
 
 
 def settled(snapshot):
@@ -203,19 +203,19 @@ def test_snapshot_serves_the_last_board_and_recomputes_behind_it():
     clock, compute = [0.0], Computing()
     snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
     body, etag = snapshot.get()
-    assert (compute.jobs, json.loads(body)["value"]) == ([False], 0)  # the first, in the request, without jobs
+    assert (compute.calls, json.loads(body)["value"]) == (1, 0)  # the first, in the request
     clock[0] = 1.0
-    assert snapshot.get() == (body, etag) and len(compute.jobs) == 1  # still fresh
+    assert snapshot.get() == (body, etag) and compute.calls == 1  # still fresh
     clock[0], compute.value = 100.0, 1
     compute.release.clear()
     assert snapshot.get() == (body, etag)  # old: served at once
     assert snapshot.get() == (body, etag)  # and only one computation runs
     compute.release.set()
     snapshot.close()
-    assert compute.jobs == [False, True] and compute.threads[1] is not threading.current_thread()
+    assert compute.calls == 2 and compute.threads[1] is not threading.current_thread()
     assert json.loads(snapshot.get()[0])["value"] == 1
     time.sleep(0.05)
-    assert len(compute.jobs) == 2  # no request, no computation: there is no loop
+    assert compute.calls == 2  # no request, no computation: there is no loop
 
 
 def test_snapshot_keeps_the_etag_while_only_the_time_changes_and_waits_after_an_action():
@@ -250,7 +250,7 @@ def test_snapshot_keeps_the_last_good_board_and_reports_the_error():
     assert "refresh_error" not in json.loads(snapshot.get()[0])
 
 
-def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(live, monkeypatch):  # noqa: F811
+def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_requests(live, monkeypatch):  # noqa: F811
     url = live[0]
     fetched = []
     monkeypatch.setattr(sync, "fetch", lambda *_, **__: fetched.append(threading.current_thread().name))
@@ -258,7 +258,6 @@ def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(li
     with urllib.request.urlopen(url + "api/board", timeout=60) as reply:
         etag = reply.headers["ETag"]
         assert reply.headers["Cache-Control"] == "no-cache" and etag
-    assert fetched == []
     request = urllib.request.Request(url + "api/board", headers={"If-None-Match": etag})
     with pytest.raises(urllib.error.HTTPError) as unchanged:
         urllib.request.urlopen(request, timeout=60)
@@ -266,7 +265,10 @@ def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(li
     assert post(url + "api/ideas/add", {"text": "faster"}, live[1])[0] == 200
     with urllib.request.urlopen(request, timeout=60) as reply:  # an action: the next poll sees it
         assert [i["text"] for i in json.loads(reply.read())["ideas"]] == ["faster"]
-    assert len(fetched) == 1 and fetched[0] != threading.main_thread().name
+    deadline = time.monotonic() + 10
+    while not fetched and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(fetched) == 1 and "_loop" in fetched[0]  # the jobs thread, once a minute
 
 
 # --- The agents' folders --------------------------------------------------------------------------
@@ -301,7 +303,7 @@ def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):
     body, _ = snapshot.get()
     clock[0] = 100.0
 
-    def die(_jobs):
+    def die():
         raise SystemExit  # not an Exception: the refresh thread ends without storing anything
 
     snapshot._compute = die
@@ -321,7 +323,7 @@ def test_the_etag_ignores_what_the_page_never_prints_at_any_depth():
                 "tasks": [{"minutes_since_checkpoint": minutes, "runs": [{"last_activity": last, "active": True}]}]}
 
     boards, clock = iter([shown(1, "a", 1), shown(2, "b", 1), shown(2, "b", 2)]), [0.0]
-    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(lambda: next(boards), interval=2.0, clock=lambda: clock[0])
     _, first = snapshot.get()
     clock[0] = 3.0
     snapshot.get()
@@ -433,7 +435,7 @@ def test_the_etag_ignores_checked_at_and_as_of(tmp_path):
         }
 
     boards, clock = iter([payload("t1", "a1", 1), payload("t2", "a2", 1), payload("t2", "a2", 2)]), [0.0]
-    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(lambda: next(boards), interval=2.0, clock=lambda: clock[0])
     _, first = snapshot.get()
     clock[0] = 3.0
     snapshot.get()
@@ -520,7 +522,7 @@ def test_the_etag_ignores_last_tick_at(tmp_path):
 
     boards, clock = iter([payload("2026-10-01T10:00:00Z", 1), payload("2026-10-01T10:00:30Z", 1),
                           payload("2026-10-01T10:00:30Z", 2)]), [0.0]
-    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(lambda: next(boards), interval=2.0, clock=lambda: clock[0])
     _, first = snapshot.get()
     clock[0] = 3.0
     snapshot.get()

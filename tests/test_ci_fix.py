@@ -256,6 +256,7 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
 
     from swfactory.app import task_launch
     from swfactory.board import cache as board_cache
+    from swfactory.board import jobs as board_jobs
     from swfactory.board import pilot as board_pilot
     from swfactory.store import pilot as store_pilot
 
@@ -274,9 +275,10 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
 
     home = tmp_path / "home"
     home.mkdir()
-    snapshot = board_cache.Snapshot(lambda _jobs: collect.collect(make_ctx(), home, fetch_antigravity=False))
+    snapshot = board_cache.Snapshot(lambda: collect.collect(make_ctx(), home, fetch_antigravity=False))
     engine = board_pilot.PilotEngine(finished["repo"].root, ctx.store.root, snapshot,
-                                     threading.Lock(), threading.Event())
+                                     threading.Lock(), threading.Event(),
+                                     board_jobs.Jobs(finished["repo"].root, ctx.store.root))
     with FakeLauncher(ctx.store.root, run_id) as launcher:
         with store_pilot.engine_lock(ctx.store.root):
             engine.tick()

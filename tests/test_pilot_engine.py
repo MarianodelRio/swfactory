@@ -25,6 +25,7 @@ from swfactory.app import (
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import daemon as board_daemon
+from swfactory.board import jobs as board_jobs
 from swfactory.board import pilot as board_pilot
 from swfactory.board import server as board_server
 from swfactory.cli.dispatch import main
@@ -67,12 +68,14 @@ def _make_engine(repo: Any, monkeypatch: pytest.MonkeyPatch | None = None) -> tu
     stopping = threading.Event()
     home = Path.home()
 
-    def compute(_jobs: bool) -> dict[str, Any]:
+    def compute() -> dict[str, Any]:
         ctx = task_context.Context(repo.root, TaskStore(state_dir, {"via": "board_sync"}))
         return board_collect.collect(ctx, home, fetch_antigravity=False)
 
     snapshot = board_cache.Snapshot(compute)
-    engine = board_pilot.PilotEngine(repo.root, state_dir, snapshot, acting, stopping)
+    jobs = board_jobs.Jobs(repo.root, state_dir)
+    jobs.run_due = lambda: None  # type: ignore[method-assign]  # these tests set the state themselves
+    engine = board_pilot.PilotEngine(repo.root, state_dir, snapshot, acting, stopping, jobs)
     return engine, snapshot, acting, stopping
 
 
@@ -911,7 +914,7 @@ def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
-    snapshot.data(fresh=True, with_jobs=True)
+    snapshot.data(fresh=True)
     body0, etag0 = snapshot.get()
 
     invalidations = 0
