@@ -75,8 +75,8 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
     hardcodes a port or database name, propose a small repo change to read the env var with a
     default for the person to approve (see `references/isolation.md`).
   - **serialize**: when a resource cannot be parameterised (hard-coded callback port, licensed or
-    external service, hardware). Use `[verify] exclusive` or `[verify] max_parallel` for test
-    collisions (verify ignores `env lock`), and `[[environments]]` + `env lock` for an agent's
+    external service, hardware). Use `[verify] exclusive` only for such a resource, and
+    `[verify] max_parallel` for test collisions or CPU and memory contention (verify ignores `env lock`), and `[[environments]]` + `env lock` for an agent's
     manual use of a shared environment.
   Also recommend `[verify] ready` when a service must be up, propose `doctor`'s `setup_hint` as
   `[workspace] setup` when `[workspace] setup` is unset (never write it without the person's OK),

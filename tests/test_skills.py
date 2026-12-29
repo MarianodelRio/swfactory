@@ -271,6 +271,9 @@ def test_design_skill_and_roles_record_the_critique():
     roles = resources.files("swfactory").joinpath("templates/roles")
     assert "BLOCKERS:" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
     assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")
+    assert "summary" in skill and "only after they have answered" in skill  # #546: plain words before approving
+    assert "Task titles name the outcome" in roles.joinpath("designer.md").read_text(encoding="utf-8")
+    assert "too big for one agent" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
 
 
 def test_quick_works_in_its_own_worktree_reviews_working_tree_and_cleans_up():
