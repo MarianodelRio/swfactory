@@ -19,14 +19,6 @@ UNSHOWN = {
 }
 
 
-def _without(value: Any, keys: set[str]) -> Any:
-    """`value` without those keys at any depth: what the ETag is made of, so a clock or a terminal
-    write alone does not make the page download and parse the board again."""
-    if isinstance(value, dict):
-        return {k: _without(v, keys) for k, v in value.items() if k not in keys}
-    return [_without(v, keys) for v in value] if isinstance(value, list) else value
-
-
 def _hash_parts(value: Any, parts: list[str]) -> None:
     """Collect canonical string tokens for `value` excluding `UNSHOWN` keys without allocating copies."""
     if isinstance(value, dict):

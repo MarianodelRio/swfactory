@@ -250,7 +250,7 @@ def test_fake_provider_board_usage_and_sources(
     ctx = Context(repo.root, store)
     ctx.use_base("main")
     ctx.use_accounts({})
-    data = collect.collect(ctx, tmp_path / "home", fetch_antigravity=False)
+    data = collect.collect(ctx, tmp_path / "home", fetch_usage=False)
 
     assert data["sources"]["fakeagent"] == "unavailable"
     fake_usage = [entry for entry in data["usage"] if entry["provider"] == "fakeagent"]

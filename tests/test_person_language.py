@@ -156,7 +156,7 @@ def test_pilot_ci_fix_launch_tells_the_agent_the_person_language(finished, fake_
     home.mkdir()
     snapshot = board_cache.Snapshot(lambda: collect.collect(
         task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state")),
-        home, fetch_antigravity=False,
+        home, fetch_usage=False,
     ))
     engine = board_pilot.PilotEngine(repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event(),
                                      board_jobs.Jobs(repo.root, ctx.store.root))

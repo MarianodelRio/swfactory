@@ -199,7 +199,7 @@ def test_skipped_and_waiting_lines_say_what_happened_once(
 def test_board_shows_the_action_that_is_running(pilot_repo: Any) -> None:
     ctx = _ctx(pilot_repo)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
-    board = board_collect.collect(ctx, Path.home(), fetch_antigravity=False, active_action=("merge", TASK))
+    board = board_collect.collect(ctx, Path.home(), fetch_usage=False, active_action=("merge", TASK))
     assert board["pilot"]["next"]["text"] == f"Merging {TASK}"
 
 

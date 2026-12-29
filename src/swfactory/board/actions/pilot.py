@@ -53,4 +53,3 @@ PILOT_PAUSE = Action(
     examples=({"paused": True}, {"paused": False}),
 )
 
-ACTIONS: tuple[Action, ...] = (PILOT_MODE, PILOT_PAUSE)
