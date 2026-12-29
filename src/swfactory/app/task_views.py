@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from collections.abc import Mapping
 from typing import Any
 
 from swfactory.app import task_cards, task_context, workspaces
@@ -36,6 +37,19 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
         "workspace": str(workspaces.path_of(workspace)) if workspace else None,
         "branch": workspace.get("branch") if workspace else None,
     }
+
+
+def task_state(task: Mapping[str, Any], record: State | None, records: Mapping[str, State | None]) -> str:
+    """Effective state of a task from its state record or dependencies."""
+    if record is not None:
+        return str(record["state"])
+    if not task.get("approved"):
+        return "pending"
+    for dep_id in task.get("depends_on") or ():
+        dep_rec = records.get(dep_id)
+        if dep_rec is None or dep_rec["state"] != "done":
+            return "pending"
+    return "ready"
 
 
 def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str, str | None]:
