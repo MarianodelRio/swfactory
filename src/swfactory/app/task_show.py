@@ -65,104 +65,106 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     task_remote_checks.record_deploys(ctx)
     task = task_catalog.find_task(task_id, ctx)
     limits.refresh(task_id, ctx)
-    shown = task_views.view(task, ctx)
-    shown.update(_verify_lock(task_id, ctx))
-    definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
-    record = ctx.store.read_task(task_id)
-    cfg = task_context.task_config(ctx)
-    attempts = (record.get("attempts") if record else None) or []
-    if attempts and attempts[-1].get("relaunched_after"):
-        shown["previous_limit"] = attempts[-2].get("limit")
-    try:
-        mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
-    except FactoryError as exc:  # showing a task never fails for this
-        mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
-    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
-    owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge) if record else ([], [])
-    ws_env_info: dict[str, Any] | None = None
-    if record and record.get("workspace"):
-        ws_entry = workspace_numbers.lookup(ctx.store.root, task_context.workspace_path(record))
-        if ws_entry is not None:
-            ws_env_info = {"number": ws_entry["number"], "id": ws_entry["id"], "port_base": ws_entry["port_base"]}
-    statuses = review_status.gates(task, record, cfg, ctx) if record else {}
-    ci = (task_remote_checks.ci_status(record, ctx)
-          if record and record.get("published_at") else None)
-    scanning = (task_remote_checks.code_scanning_status(record, ctx)
-                if record and record.get("published_at") else None)
-    why_data = app_why.explain_task(
-        task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=True, ci=ci, scanning=scanning,
-    )
-    return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
-            "setup": task_launch.setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
-            **({"workspace_env": ws_env_info} if ws_env_info is not None else {}),
-            "models": _helper_models(attempts, cfg),
-            "review_agent": reviewers.review_agent(record, cfg),
-            "review_status": statuses,
-            "review_integration": review_status.covers_whole_change(task, record, ctx),
-            "freshness": (task_evidence.task_freshness(task, record, cfg, ctx)
-                          if record and record["state"] in task_views.ACTIVE else None),
-            "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
-            "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
-            **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
-                            "summary": task_evidence.named_deferred(owed_checks, owed_acceptance)}}
-               if owed_checks or owed_acceptance else {}),
-            "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
-            "unpublished": task_views.unpublished(record),
-            "why": why_data,
-            **({"ci_fix": record["ci_fix"]} if record and record.get("ci_fix") else {}),
-            **({"ci": ci} if record and record.get("published_at") else {}),
-            **({"code_scanning": scanning} if scanning else {})}
+    with git.reading():
+        shown = task_views.view(task, ctx)
+        shown.update(_verify_lock(task_id, ctx))
+        definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
+        record = ctx.store.read_task(task_id)
+        cfg = task_context.task_config(ctx)
+        attempts = (record.get("attempts") if record else None) or []
+        if attempts and attempts[-1].get("relaunched_after"):
+            shown["previous_limit"] = attempts[-2].get("limit")
+        try:
+            mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
+        except FactoryError as exc:  # showing a task never fails for this
+            mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
+        judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
+        owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge) if record else ([], [])
+        ws_env_info: dict[str, Any] | None = None
+        if record and record.get("workspace"):
+            ws_entry = workspace_numbers.lookup(ctx.store.root, task_context.workspace_path(record))
+            if ws_entry is not None:
+                ws_env_info = {"number": ws_entry["number"], "id": ws_entry["id"], "port_base": ws_entry["port_base"]}
+        statuses = review_status.gates(task, record, cfg, ctx) if record else {}
+        ci = (task_remote_checks.ci_status(record, ctx)
+              if record and record.get("published_at") else None)
+        scanning = (task_remote_checks.code_scanning_status(record, ctx)
+                    if record and record.get("published_at") else None)
+        why_data = app_why.explain_task(
+            task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=True, ci=ci, scanning=scanning,
+        )
+        return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
+                "setup": task_launch.setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
+                **({"workspace_env": ws_env_info} if ws_env_info is not None else {}),
+                "models": _helper_models(attempts, cfg),
+                "review_agent": reviewers.review_agent(record, cfg),
+                "review_status": statuses,
+                "review_integration": review_status.covers_whole_change(task, record, ctx),
+                "freshness": (task_evidence.task_freshness(task, record, cfg, ctx)
+                              if record and record["state"] in task_views.ACTIVE else None),
+                "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
+                "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
+                **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
+                                "summary": task_evidence.named_deferred(owed_checks, owed_acceptance)}}
+                   if owed_checks or owed_acceptance else {}),
+                "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
+                "unpublished": task_views.unpublished(record),
+                "why": why_data,
+                **({"ci_fix": record["ci_fix"]} if record and record.get("ci_fix") else {}),
+                **({"ci": ci} if record and record.get("published_at") else {}),
+                **({"code_scanning": scanning} if scanning else {})}
 
 
 def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     """`task show` without `--full`: what the lead needs to decide its next step, from the files.
     Nothing is observed or recorded. Only a claimed, unfinished task asks git (and Orca for the base
     branch), read-only, because whether its reviews and checks still cover the code depends on it."""
-    task = task_catalog.find_task(task_id, ctx)
-    record = ctx.store.read_task(task_id)
-    stored: State = record if record is not None else empty_state(task_id)
-    cfg = task_context.task_config(ctx)
-    row = task_views.view(task, ctx, ask=False)
-    state = row["state"]
-    unfinished = state in task_views.ACTIVE
-    statuses = review_status.gates(task, stored, cfg, ctx) if record and unfinished else {}
-    pending = task_views.unverified(task, stored)
-    workspace = stored.get("workspace")
-    pull_request = stored.get("pull_request")
-    why_data = app_why.explain_task(
-        task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=False, ask_base=False,
-    )
-    data: dict[str, Any] = {
-        "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
-        "workspace_path": str(task_context.workspace_path(stored)) if workspace else None,
-        "setup": task_launch.setup_status(task_id, stored, ctx) if workspace else None,
-        "next_step": task_status.next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
-        "why": app_why.compact_why(why_data),
-        "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
-                       "pending": pending},
-        "review_status": statuses,
-        "checks": brief_checks(task, stored, cfg, ctx, unfinished),
-        "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
-               "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
-               else "open"} if pull_request else None,
-        "last_checkpoint": stored.get("last_checkpoint"),
-        **_brief_parts(task),
-    }
-    if task_views.unpublished(record):
-        data["unpublished"] = True
-    if record and unfinished:
-        data["sensitive"] = task_approvals.sensitive_shown(task_id, record, ctx)
-        data["models"] = _helper_models(stored.get("attempts") or [], cfg)
-        data["behind"] = _behind(record, ctx)
-        data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
-    if unfinished and (rework_round := task_cards.open_rework(stored)):
-        data["rework"] = rework_round
-    if ci_fix := stored.get("ci_fix"):
-        data["ci_fix"] = ci_fix
-    if task_states.limited(record):
-        data["limit"] = stored.get("limit")
-    data.update(_verify_lock(task_id, ctx))
-    return data
+    with git.reading():
+        task = task_catalog.find_task(task_id, ctx)
+        record = ctx.store.read_task(task_id)
+        stored: State = record if record is not None else empty_state(task_id)
+        cfg = task_context.task_config(ctx)
+        row = task_views.view(task, ctx, ask=False)
+        state = row["state"]
+        unfinished = state in task_views.ACTIVE
+        statuses = review_status.gates(task, stored, cfg, ctx) if record and unfinished else {}
+        pending = task_views.unverified(task, stored)
+        workspace = stored.get("workspace")
+        pull_request = stored.get("pull_request")
+        why_data = app_why.explain_task(
+            task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=False, ask_base=False,
+        )
+        data: dict[str, Any] = {
+            "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
+            "workspace_path": str(task_context.workspace_path(stored)) if workspace else None,
+            "setup": task_launch.setup_status(task_id, stored, ctx) if workspace else None,
+            "next_step": task_status.next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
+            "why": app_why.compact_why(why_data),
+            "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
+                           "pending": pending},
+            "review_status": statuses,
+            "checks": brief_checks(task, stored, cfg, ctx, unfinished),
+            "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
+                   "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
+                   else "open"} if pull_request else None,
+            "last_checkpoint": stored.get("last_checkpoint"),
+            **_brief_parts(task),
+        }
+        if task_views.unpublished(record):
+            data["unpublished"] = True
+        if record and unfinished:
+            data["sensitive"] = task_approvals.sensitive_shown(task_id, record, ctx)
+            data["models"] = _helper_models(stored.get("attempts") or [], cfg)
+            data["behind"] = _behind(record, ctx)
+            data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
+        if unfinished and (rework_round := task_cards.open_rework(stored)):
+            data["rework"] = rework_round
+        if ci_fix := stored.get("ci_fix"):
+            data["ci_fix"] = ci_fix
+        if task_states.limited(record):
+            data["limit"] = stored.get("limit")
+        data.update(_verify_lock(task_id, ctx))
+        return data
 
 
 def _verify_lock(task_id: str, ctx: Context) -> dict[str, Any]:

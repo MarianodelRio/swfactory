@@ -91,7 +91,9 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], cfg: dict
 def judge(base: str, cwd: Path, cfg: dict[str, Any]) -> Callable[..., Decision]:
     """`decide` for a task's branch as it is now, remembered per `(since, ci)`: the evidence of a task is judged
     many times (every run, every check) against the same head."""
-    head = git.run(["rev-parse", "HEAD"], cwd)
+    head = git.head(cwd)
+    if head is None:
+        head = git.run(["rev-parse", "HEAD"], cwd)
     seen: dict[tuple[str, bool], Decision] = {}
     files: list[list[str]] = []
 

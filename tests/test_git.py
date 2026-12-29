@@ -88,3 +88,121 @@ def test_changed_files_lists_a_renamed_file_by_both_names(repo: Repo) -> None:
     run_git("commit", "-qm", "rename", cwd=wt)
     # someone else editing `old_name.py` must still overlap with this task
     assert set(git.changed_files("main", wt)) == {"src/old_name.py", "src/new_name.py"}
+
+
+def test_reading_scope_memoises_ref_queries_and_leaves_outside_unchanged(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c0 = repo.commit("a.txt", "0\n", "c0")
+    wt = repo.add_worktree("feat")
+    c1 = repo.commit("b.txt", "1\n", "c1", cwd=wt)
+    calls: list[tuple[tuple[str, ...], Path | None]] = []
+    real_run = git.run
+
+    def spy(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+        calls.append((tuple(args), cwd))
+        return real_run(args, cwd, timeout)
+
+    monkeypatch.setattr(git, "run", spy)
+
+    assert git.commit_of("main", wt) == c0
+    assert git.commit_of("main", wt) == c0
+    assert len(calls) == 2  # outside reading(): not memoised
+
+    calls.clear()
+    with git.reading():
+        assert git.commit_of("main", wt) == c0
+        assert git.commit_of("main", wt) == c0
+        assert git.ref_exists("main", wt) is True
+        assert git.is_ancestor(c0, c1, wt) is True
+        assert git.is_ancestor(c0, c1, wt) is True
+        assert git.merge_base("main", wt) == c0
+        assert git.merge_base("main", wt) == c0
+        files = git.changed_files("main", wt)
+        assert files == ["b.txt"]
+        files.append("mutated.txt")
+        assert git.changed_files("main", wt) == ["b.txt"]
+        assert git.head(wt) == c1
+        assert git.head(wt) == c1
+    # commit_of("main") + is_ancestor(c0, c1) + merge_base("main") [rev-parse origin/main,
+    # is_ancestor(origin/main, main), merge-base origin/main HEAD] + changed_files("main") + head() = 7 calls total
+    assert len(calls) == 7
+
+
+def test_reading_scope_keys_head_by_cwd_and_shares_branches_across_worktrees(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c0 = repo.commit("a.txt", "0\n", "c0")
+    wt1 = repo.add_worktree("wt1")
+    c1 = repo.commit("b.txt", "1\n", "c1", cwd=wt1)
+    wt2 = repo.add_worktree("wt2")
+    c2 = repo.commit("c.txt", "2\n", "c2", cwd=wt2)
+    calls: list[tuple[tuple[str, ...], Path | None]] = []
+    real_run = git.run
+
+    def spy(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+        calls.append((tuple(args), cwd))
+        return real_run(args, cwd, timeout)
+
+    monkeypatch.setattr(git, "run", spy)
+
+    with git.reading():
+        assert git.commit_of("main", wt1) == c0
+        assert git.commit_of("main", wt2) == c0
+        assert git.is_ancestor(c0, "main", wt1) is True
+        assert git.is_ancestor(c0, "main", wt2) is True
+        shared_calls = len(calls)
+
+        assert git.commit_of("HEAD", wt1) == c1
+        assert git.commit_of("HEAD", wt2) == c2
+        assert git.head(wt1) == c1
+        assert git.head(wt2) == c2
+        assert git.is_ancestor(c1, "HEAD", wt1) is True
+        assert git.is_ancestor(c1, "HEAD", wt2) is False
+        assert git.changed_files("main", wt1) == ["b.txt"]
+        assert git.changed_files("main", wt2) == ["c.txt"]
+
+    assert shared_calls == 2  # one commit_of("main"), one is_ancestor(c0, "main") across both worktrees
+
+
+def test_reading_scope_nested_reuses_outer_and_sees_new_commits_outside(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c0 = repo.commit("a.txt", "0\n", "c0")
+    calls: list[tuple[str, ...]] = []
+    real_run = git.run
+
+    def spy(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+        calls.append(tuple(args))
+        return real_run(args, cwd, timeout)
+
+    monkeypatch.setattr(git, "run", spy)
+
+    with git.reading():
+        assert git.commit_of("main", repo.root) == c0
+        with git.reading():
+            assert git.commit_of("main", repo.root) == c0
+        assert git.commit_of("main", repo.root) == c0
+    assert len(calls) == 1
+
+    c1 = repo.commit("b.txt", "1\n", "c1")
+    assert git.head(repo.root) == c1
+
+
+def test_reading_scope_is_thread_safe_when_context_shared(repo: Repo) -> None:
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    c0 = repo.commit("a.txt", "0\n", "c0")
+    wt = repo.add_worktree("wt")
+    repo.commit("b.txt", "1\n", "c1", cwd=wt)
+
+    with git.reading():
+        def query(_: int) -> tuple[str | None, str]:
+            return git.commit_of("main", wt), git.merge_base("main", wt)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(contextvars.copy_context().run, query, i) for i in range(12)]
+            results = [f.result() for f in futures]
+
+    assert results == [(c0, c0)] * 12

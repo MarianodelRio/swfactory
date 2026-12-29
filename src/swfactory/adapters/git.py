@@ -22,9 +22,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from swfactory.adapters import git_cache
 from swfactory.core import system
 from swfactory.core.clock import iso
 from swfactory.core.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError, mask_secrets
+
+reading = git_cache.reading
 
 # Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
 NETWORK_TIMEOUT = 120
@@ -178,7 +181,8 @@ def is_ancestor(commit: str, ref: str, cwd: Path | None = None) -> bool:
     commit is its own ancestor, so the same name twice needs no git call."""
     if commit == ref:
         return True
-    return _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None
+    return git_cache.memo(
+        "is_ancestor", (commit, ref), cwd, lambda: _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None)
 
 
 def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
@@ -205,7 +209,7 @@ def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
 
 def head(cwd: Path) -> str | None:
     """The commit checked out in `cwd`; None when git cannot tell."""
-    return _try(["rev-parse", "HEAD"], cwd)
+    return git_cache.memo("head", (), cwd, lambda: _try(["rev-parse", "HEAD"], cwd), per_cwd=True)
 
 
 def first_version_tag(commit: str, cwd: Path) -> str | None:  # the oldest `v1.2.3` / `1.2.3` tag containing it
@@ -220,7 +224,8 @@ def ref_tips(refs: list[str], cwd: Path) -> str:
 
 def commit_of(ref: str, cwd: Path | None = None) -> str | None:
     """The commit `ref` names; None when there is no such commit."""
-    return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd)
+    return git_cache.memo("commit_of", (ref,), cwd,
+                          lambda: _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd))
 
 
 def ref_exists(ref: str, cwd: Path | None = None) -> bool:
@@ -343,7 +348,8 @@ def base_ref(base: str, cwd: Path) -> str:
 
 def merge_base(base: str, cwd: Path) -> str:
     """Where the checked-out branch left the base branch (see `base_ref`)."""
-    return run(["merge-base", base_ref(base, cwd), "HEAD"], cwd)
+    return git_cache.memo("merge_base", (base,), cwd,
+                          lambda: run(["merge-base", base_ref(base, cwd), "HEAD"], cwd), per_cwd=True)
 
 
 def behind(base: str, cwd: Path) -> int:
@@ -429,8 +435,8 @@ def diff_stat(old: str, new: str, cwd: Path) -> str:
 
 def changed_files(base: str, cwd: Path) -> list[str]:
     """Files changed on the branch since it left `base`; a renamed file by both names (an overlap either way)."""
-    start = merge_base(base, cwd)
-    return run(["diff", "--name-only", "--no-renames", start, "HEAD"], cwd).splitlines()
+    return git_cache.memo("changed_files", (base,), cwd, lambda: run(
+        ["diff", "--name-only", "--no-renames", merge_base(base, cwd), "HEAD"], cwd).splitlines(), per_cwd=True)
 
 
 def blob_ids(commit: str, paths: list[str], cwd: Path) -> dict[str, str | None]:

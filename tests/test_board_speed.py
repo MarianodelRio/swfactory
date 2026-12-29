@@ -730,6 +730,72 @@ def test_prune_clears_done_and_removed_tasks_from_caches_and_starts(twenty, home
     assert (root, removed_id) not in board_collect._rows
 
 
+def test_collect_runs_rev_parse_origin_main_once_when_rows_cleared(twenty, home, monkeypatch):  # noqa: F811
+    repo, _, _ = twenty
+    calls: list[tuple[tuple[str, ...], str | None]] = []
+    real_run = swgit.run
+
+    def spy_run(args, cwd=None, timeout=None):
+        calls.append((tuple(args), str(cwd.resolve()) if cwd else None))
+        return real_run(args, cwd, timeout)
+
+    monkeypatch.setattr(swgit, "run", spy_run)
+    board_collect._rows.clear()
+    board_collect._sensitive_cache.clear()
+    collect(repo, home)
+
+    origin_checks = [
+        args for args, _ in calls
+        if args[:2] == ("rev-parse", "--verify") and any("origin/main" in a for a in args)
+    ]
+    assert len(origin_checks) == 1
+
+
+def test_task_show_makes_no_duplicate_git_calls(twenty, monkeypatch, capsys):  # noqa: F811
+    calls: list[tuple[tuple[str, ...], str | None]] = []
+    real_run = swgit.run
+
+    def spy_run(args, cwd=None, timeout=None):
+        calls.append((tuple(args), str(cwd.resolve()) if cwd else None))
+        return real_run(args, cwd, timeout)
+
+    monkeypatch.setattr(swgit, "run", spy_run)
+    assert main(["task", "show", f"{CHANGE}-07", "--json"]) == 0
+    capsys.readouterr()
+    assert len(calls) > 0
+    dups = [call for call in set(calls) if calls.count(call) > 1]
+    assert not dups, dups
+
+
+def test_git_reading_scope_not_entered_around_sync_or_merge_recording(twenty, home, monkeypatch):  # noqa: F811
+    from swfactory.adapters import git_cache
+    from swfactory.app import task_merges, task_remote_checks, task_status
+
+    repo, store, _ = twenty
+    ctx = task_context.Context(repo.root, store)
+    observed_in_scope: list[tuple[str, bool]] = []
+
+    for mod, name in (
+        (sync, "refresh"),
+        (task_merges, "record_merges"),
+        (task_remote_checks, "record_deploys"),
+    ):
+        orig = getattr(mod, name)
+
+        def spy(*args, _orig=orig, _name=name, **kwargs):
+            observed_in_scope.append((_name, git_cache.active()))
+            return _orig(*args, **kwargs)
+
+        monkeypatch.setattr(mod, name, spy)
+
+    task_status.status(ctx, full=True)
+    main(["task", "show", f"{CHANGE}-07", "--full", "--json"])
+    collect(repo, home)
+
+    assert observed_in_scope
+    assert all(not in_scope for _, in_scope in observed_in_scope), observed_in_scope
+
+
 def test_board_log_rotates_at_size(tmp_path, monkeypatch):
     from swfactory.board import audit as board_audit
 

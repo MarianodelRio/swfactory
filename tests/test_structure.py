@@ -80,6 +80,7 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
+    'src/swfactory/adapters/git.py': 810,  # until the GitHub half moves to adapters/github.py (S1 refactor 2)
     'src/swfactory/app/design.py': 850,
     'src/swfactory/app/improve.py': 1050,
     'tests/test_board.py': 2500,
