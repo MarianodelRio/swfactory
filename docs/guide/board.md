@@ -63,7 +63,7 @@ The design viewer opens with the summary described above, with **Approve** when 
 
 ## Execution mode and Activity
 
-The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. See [Copilot and Autopilot](pilot.md) for the rules.
+The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. When the board starts in Autopilot, it starts paused until you press resume. See [Copilot and Autopilot](pilot.md) for the rules.
 
 The **Activity** button (a clock beside the mode pill) opens the latest 20 things the factory did (decisions, starts, merges, holds, failures and mode changes from the pilot log), grouped by day. A dot on it means there is something newer than the last time you opened it.
 

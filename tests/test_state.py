@@ -74,6 +74,7 @@ def test_failing_update_changes_nothing(tmp_path):
     assert len((tmp_path / f"{TASK}.events.jsonl").read_text().splitlines()) == 1
 
 
+@pytest.mark.integration
 def test_concurrent_updates_lose_no_write(tmp_path):
     processes = [SPAWN.Process(target=_increment, args=(str(tmp_path), 25)) for _ in range(4)]
     for p in processes:
@@ -84,6 +85,7 @@ def test_concurrent_updates_lose_no_write(tmp_path):
     assert len((tmp_path / f"{TASK}.events.jsonl").read_text().splitlines()) == 100
 
 
+@pytest.mark.integration
 def test_concurrent_claims_exactly_one_wins(tmp_path):
     results = SPAWN.Queue()
     processes = [SPAWN.Process(target=_claim, args=(str(tmp_path), n, results)) for n in range(8)]

@@ -17,7 +17,7 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
 - Ask before anything outward and hard to undo that the person has not approved.
 - Keep your running notes (status, decisions, what is next) outside the repository or under `.dev/`,
   and update them as you go: after a restart they are how you pick up where you were.
-- Run workers in parallel up to what the machine takes; the local run is only the touched tests, and
+- Run workers in parallel up to what the machine takes; the local run is the touched tests (plus `-m unit` as a fast safety net for shared changes), and
   CI runs the full suite (`docs/maintaining.md` § Running many workers).
 
 ## Per piece of work

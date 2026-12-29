@@ -95,6 +95,7 @@ def test_board_actions_are_stamped_and_logged(live, monkeypatch):  # noqa: F811
     assert "GET" not in log
 
 
+@pytest.mark.integration
 def test_history_shows_from_board(tmp_path):
     run_page(tmp_path, """
 const steps = [{ what: "Resumed", via: "board" }, { what: "Unblocked", via: "cli" }, { what: "Old line" }];

@@ -202,6 +202,7 @@ def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
     assert "2026-12-20T19:37:17Z" in (limited["last_message"] or "")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("command", [
     "swfactory design approve CHG-0001",
     "swfactory design reject CHG-0001",
@@ -230,6 +231,7 @@ def test_pre_tool_use_guards_design_approve_and_reject(tmp_path: Path, command: 
     assert json.loads(proc.stdout) == {"decision": "force_ask", "reason": antigravity_adapter.FORCE_ASK_REASON}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("payload", [
     {"toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory task show CHG-0001"}}},
     {"toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design show CHG-0001"}}},
@@ -424,6 +426,7 @@ def test_pre_tool_use_design_approval_guard_marks_run_waiting(tmp_path: Path) ->
     assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "waiting"
 
 
+@pytest.mark.integration
 def test_agent_event_cli_records_ask_question_inside_a_run(tmp_path: Path) -> None:
     fx = _ask_fixtures()
     state = tmp_path / "state"

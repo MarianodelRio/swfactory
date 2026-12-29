@@ -228,6 +228,7 @@ def test_ptyxis_and_x_terminal_emulator_return_no_ref(fake: Fake, monkeypatch: p
         assert terminals.detect().open("T", CWD, ARGV, "r1") is None
 
 
+@pytest.mark.integration
 def test_spawn_detaches_and_reports_a_missing_program(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     pid = terminals.spawn([sys.executable, "-c", "pass"], tmp_path, )
     assert pid > 0
@@ -236,6 +237,7 @@ def test_spawn_detaches_and_reports_a_missing_program(monkeypatch: pytest.Monkey
     assert caught.value.code == "terminal_failed"
 
 
+@pytest.mark.integration
 def test_run_returns_output_or_the_error() -> None:
     assert terminals.run([sys.executable, "-c", "print('x')"], 10) == (0, "x")
     code, out = terminals.run([sys.executable, "-c", "import sys; sys.stderr.write('bad'); sys.exit(3)"], 10)
