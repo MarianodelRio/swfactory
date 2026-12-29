@@ -159,6 +159,23 @@ def test_a_row_is_computed_again_when_its_inputs_change(twenty, home, counted, m
     assert counted["git"] > ACTIVE + 1
 
 
+def test_rows_computed_together_expire_at_different_refreshes(twenty, home, counted, monkeypatch):  # noqa: F811
+    repo, _, _ = twenty
+    clock = [1000.0]
+    monkeypatch.setattr(board_collect.time, "monotonic", lambda: clock[0])
+    collect(repo, home)  # every row is computed at the same moment
+    per_refresh = []
+    for _ in range(12):  # one refresh every 5 s for a minute
+        clock[0] += 5
+        counted["git"] = 0
+        collect(repo, home)
+        per_refresh.append(counted["git"] - 3)
+    cold = sum(per_refresh)
+    assert cold > 0 and max(per_refresh) < cold  # spread over several refreshes, not all in one
+    offsets = [board_collect._row_age_offset(f"{CHANGE}-{n:02d}") for n in range(1, 21)]
+    assert all(0 <= o < board_collect.ROW_SECONDS / 2 for o in offsets) and len(set(offsets)) > 10
+
+
 # --- The snapshot the server serves ---------------------------------------------------------------
 
 
