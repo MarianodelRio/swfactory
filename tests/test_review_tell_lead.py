@@ -55,7 +55,8 @@ def test_an_idle_lead_is_told_the_findings_to_fix(ctx, tmp_path, sent):
     assert "1 major" in sent[0]["text"] and f"swfactory task review {TASK}" in sent[0]["text"]
 
 
-@pytest.mark.parametrize(("state", "liveness"), [("working", "alive"), ("waiting", "alive"), ("asking", "alive"), ("idle", "finished")])
+@pytest.mark.parametrize(("state", "liveness"),
+                         [("working", "alive"), ("waiting", "alive"), ("asking", "alive"), ("idle", "finished")])
 def test_a_busy_or_ended_lead_is_not_messaged(ctx, tmp_path, sent, state, liveness):
     lead(ctx, state, liveness)
     complete(ctx, tmp_path)
