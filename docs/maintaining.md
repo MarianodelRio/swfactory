@@ -49,7 +49,7 @@ everyone.
 
 ## Rules that matter
 
-- The local run is the tests of the touched modules; the full suite runs in CI. CI on Linux gates
+- The local run is the tests of the touched modules, with `uv run pytest -q -m unit` (and `-o addopts=` when parallel workers are active) as an optional fast local safety net when touching shared modules; the full suite runs in CI. CI on Linux gates
   the merge. macOS and Windows must be green on `main` before a release, and a red one is fixed
   right away.
 - A change to a skill or role template bumps its `@N` mark (CI checks it). If two pull requests

@@ -24,7 +24,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest` (about 3800 tests, a few minutes)
+- Test: `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= <files>` (targeted), `uv run pytest -q -m unit` (fast local safety net); the full suite runs in CI
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`
@@ -60,7 +60,7 @@ worker: follow it and the shared rules it starts with.
   becomes the squash commit — see `docs/conventions.md` § Commits and branches.
 - Follow `.github/PULL_REQUEST_TEMPLATE.md`: what and why, and how it was verified — each
   acceptance criterion of the issue or design with the test, command or check that proves it.
-- Before proposing a PR: tests, lint and typecheck pass; a `changes/` fragment for user-visible
+- Before proposing a PR: touched tests (and `-m unit` for shared changes), lint and typecheck pass locally, while CI runs the full suite; a `changes/` fragment for user-visible
   changes (see `docs/maintaining.md`); docs updated where behavior changed.
 - PRs are reviewed for conformance (does it solve the issue, follow the design, stay in scope, prove
   each criterion?) and quality (correctness, tests that would catch a regression, the critical rules
