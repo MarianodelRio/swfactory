@@ -295,6 +295,7 @@ and renaming or removing one is a major change. Consumers must accept unknown `c
 | `merging` | `factory` | Pull request is being merged now |
 | `ci_failed` | `person` | Pull request CI checks failed |
 | `ci_running` | `ci` | Pull request CI checks are still running |
+| `ci_unreadable` | `person` | `gh` could not read the pull request's CI; the card gives the reason |
 | `scanning_blocked` | `person` | New code scanning alerts block the merge |
 | `scanning_pending` | `ci` | Code scanning has not finished yet |
 | `not_published` | `person` | Finished locally, not published yet |

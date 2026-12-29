@@ -1555,6 +1555,29 @@ def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypa
     assert data["counts"]["development"] == 1
 
 
+def test_an_unreadable_ci_is_said_on_the_card(working, home, monkeypatch):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {
+        **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
+
+    def fail(*_args, **_kwargs):
+        raise FactoryError("gh_failed", "gh: not logged in", 1)
+
+    monkeypatch.setattr(review_status, "gates", lambda *args, **kwargs: {"review": "passed"})
+    monkeypatch.setattr(task_remote_checks.git, "pr_checks", fail)
+    watch.ci_cache.clear()
+    task = task_in(collect(working, home))
+    assert (task["why"]["code"], task["card"]["state"]) == ("ci_unreadable", "Waiting for CI")
+    assert task["card"]["cause"] and not task["card"]["notify"]
+    assert task["card"]["cause"] == "PR #7: CI could not be read: gh: not logged in"
+    assert task["card"]["cause_msg"]["params"] == {"n": 7, "reason": "gh: not logged in"}
+
+    store.update_task(TASK, lambda s: {**s, "pull_request": None}, "x")
+    watch.ci_cache.clear()
+    assert task_in(collect(working, home))["why"]["code"] != "ci_unreadable"
+
+
 # A minimal DOM, to run the page's script in Node.
 PAGE_DOM = """
 const mkCard = (state, button = null, notify = false) =>

@@ -117,6 +117,7 @@ class TaskFacts:
     landing_since: str | None = None
     ci_checked: bool = False
     ci_state: str | None = None
+    ci_error: str | None = None
     scanning_blocked_count: int = 0
     scanning_pending: bool = False
     merge_wait_error: str | None = None
@@ -136,7 +137,7 @@ CODES: frozenset[str] = frozenset({
     "agent_idle", "checks_failed", "changes_requested", "agent_starting",
     "working_quiet", "working", "agent_unknown",
     "incoming_review_running", "incoming_findings", "incoming_review_needed",
-    "merging", "ci_failed", "ci_running", "scanning_blocked", "scanning_pending", "merge_failed",
+    "merging", "ci_failed", "ci_running", "ci_unreadable", "scanning_blocked", "scanning_pending", "merge_failed",
     "not_published", "pushed_no_pr", "merge_unchecked", "ready_to_merge", "finished",
     "unknown",
 })
@@ -205,10 +206,7 @@ def limit_text(name: str, until: str | None) -> dict[str, Any]:
     return say("{name} usage limit reached.", name=name)
 
 
-_clean_param = clean_param
 _make = make_why
-_limit_who = limit_who
-_limit_text = limit_text
 
 
 def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool = False) -> Why | None:
@@ -236,7 +234,7 @@ def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool
     if run.liveness != "alive" and run.state != "unstarted":  # no terminal was opened: nothing runs yet
         return None
     if run.state == "asking":
-        q = _clean_param(run.question or run.detail or "…")
+        q = clean_param(run.question or run.detail or "…")
         return _make(
             "agent_asks", "person",
             (say("The reviewer asks: {question}", question=q) if run.role == "reviewer"
@@ -265,7 +263,7 @@ def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool
             refs=refs,
         )
     if run.state == "error":
-        detail = _clean_param(run.detail or "unknown error")
+        detail = clean_param(run.detail or "unknown error")
         return _make(
             "agent_error", "person",
             (say("The reviewer failed: {detail}", detail=detail) if run.role == "reviewer"
@@ -287,7 +285,7 @@ def _checks_rule(f: TaskFacts) -> Why | None:
             since=f.verify_since,
         )
     if f.verify_state == "running":
-        text_msg = (say("Running checks: {step}.", step=_clean_param(f.verify_step))
+        text_msg = (say("Running checks: {step}.", step=clean_param(f.verify_step))
                     if f.verify_step else say("Running checks."))
         return _make(
             "checks_running", "factory",
@@ -302,7 +300,7 @@ def _rule_start_failed(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | 
     if f.start_failed_reason is None:
         return None
     return _make("start_failed", "person",
-                 say("Did not start: {reason}", reason=_clean_param(f.start_failed_reason)),
+                 say("Did not start: {reason}", reason=clean_param(f.start_failed_reason)),
                  say("Fix it, then run /factory-build {task}.", task=f.id), since=f.start_failed_at)
 
 
@@ -312,7 +310,7 @@ def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | No
     under = _explain_task(f, at, visited, start_after=_rule_pilot_held)["code"]
     if f.pilot_held_code is not None and not why_steps.same_step(f.pilot_held_action, f.pilot_held_code, under):
         return None
-    error = _clean_param(f.pilot_held_error or "unknown error")
+    error = clean_param(f.pilot_held_error or "unknown error")
     text = (say("The pilot could not resume it: {error}", error=error) if f.pilot_held_action == "resume"
             else say("The pilot could not merge it: {error}", error=error) if f.pilot_held_action == "merge"
             else say("The pilot could not fix its CI: {error}", error=error) if f.pilot_held_action == "ci_fix"
@@ -423,12 +421,12 @@ def _rule_usage_limit(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | N
         f.reviewer_run is not None and f.reviewer_run.state == "limited")
     if not (blocked_limit or live_limit):
         return None
-    who = _limit_who(f.limit_can_resume, f.limit_resets_at, at)
+    who = limit_who(f.limit_can_resume, f.limit_resets_at, at)
     name = f.limit_name or (f.lead_run.provider_name if f.lead_run else None) or "Agent"
     since = f.limit_seen_at or (f.lead_run.last_event_at if f.lead_run else None)
     return _make(
         "usage_limit", who,
-        _limit_text(name, f.limit_until),
+        limit_text(name, f.limit_until),
         say("Nothing resumes on its own: resume after the reset, or relaunch on another account."),
         command=f"swfactory task resume {f.id}" if who == "person" else None,
         since=since,
@@ -476,8 +474,8 @@ def _rule_blocked(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
             command=f"swfactory task unblock {f.id}",
             since=f.entered_at,
         )
-    reason = _clean_param(f.blocked_reason or "blocked")
-    next_msg = (say("Suggested: {suggestion}.", suggestion=_clean_param(f.blocked_suggestion))
+    reason = clean_param(f.blocked_reason or "blocked")
+    next_msg = (say("Suggested: {suggestion}.", suggestion=clean_param(f.blocked_suggestion))
                 if f.blocked_suggestion else say("Decide how to go on."))
     return _make(
         "blocked", "person",
@@ -557,6 +555,11 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
             since=f.published_at,
             refs=[{"type": "pr", "id": str(f.pr_number)}],
         )
+    if f.pr_number is not None and f.ci_error is not None:
+        reason = clean_param(f.ci_error)
+        said = say("PR #{n}: CI could not be read: {reason}", n=f.pr_number, reason=reason)
+        return _make("ci_unreadable", "person", said, say("Fix gh, or check yourself."),
+                     refs=[{"type": "pr", "id": str(f.pr_number)}])
     if f.pr_number is not None and f.scanning_blocked_count > 0:
         return _make(
             "scanning_blocked", "person",
@@ -595,7 +598,7 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
     if f.merge_wait_error is not None:
         return _make(
             "merge_unchecked", "person",
-            say("Cannot check GitHub for the merge: {error}", error=_clean_param(f.merge_wait_error)),
+            say("Cannot check GitHub for the merge: {error}", error=clean_param(f.merge_wait_error)),
             say("Fix gh, or check yourself."),
             since=f.merge_wait_checked_at,
         )
@@ -640,7 +643,7 @@ def _rule_approvals_and_checks(f: TaskFacts, at: str, visited: frozenset[str]) -
     if f.sensitive_waiting:
         return _make(
             "category_approval", "person",
-            say("Waits for your approval of '{category}'.", category=_clean_param(f.sensitive_waiting)),
+            say("Waits for your approval of '{category}'.", category=clean_param(f.sensitive_waiting)),
             say("Review the files and approve."),
             command=f"swfactory task approve-category {f.id} {f.sensitive_waiting}",
             refs=[{"type": "category", "id": f.sensitive_waiting}],
@@ -648,7 +651,7 @@ def _rule_approvals_and_checks(f: TaskFacts, at: str, visited: frozenset[str]) -
     if f.sensitive_expired:
         return _make(
             "approval_expired", "person",
-            say("Your approval of '{category}' expired.", category=_clean_param(f.sensitive_expired)),
+            say("Your approval of '{category}' expired.", category=clean_param(f.sensitive_expired)),
             say("Approve again."),
             command=f"swfactory task approve-category {f.id} {f.sensitive_expired}",
             refs=[{"type": "category", "id": f.sensitive_expired}],
@@ -712,7 +715,7 @@ def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why
         )
     if f.checks_failed:
         who = "agent" if lead_working else "person"
-        checks = _clean_param(", ".join(f.checks_failed))
+        checks = clean_param(", ".join(f.checks_failed))
         return _make(
             "checks_failed", who,
             say("Local checks failed: {checks}.", checks=checks),
@@ -746,8 +749,8 @@ def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why
                 say("Look at its terminal if unsure."),
                 since=since,
             )
-        next_msg = (say("{next}", next=_clean_param(f.checkpoint_next))
-                    if f.checkpoint_next and _clean_param(f.checkpoint_next)
+        next_msg = (say("{next}", next=clean_param(f.checkpoint_next))
+                    if f.checkpoint_next and clean_param(f.checkpoint_next)
                     else say("Checks, review, finish."))
         return _make(
             "working", "agent",

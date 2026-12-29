@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -36,7 +37,7 @@ def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     cached = ci_cache.get(key)
     if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
         return cached[2]
-    with capture_errors(lambda msg: board_audit.log_failure(ctx.store.root, msg)):
+    with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
         status = task_remote_checks.ci_status(record, ctx)
     ci_cache[key] = (changed, time.monotonic(), status)
     return status

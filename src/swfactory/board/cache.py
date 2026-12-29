@@ -148,7 +148,7 @@ class Snapshot:
             except Exception as exc:  # keep the last good board and say why it is old
                 err = mask_secrets(f"{type(exc).__name__}: {exc}")
                 if self._on_error is not None:
-                    self._on_error(f"board refresh: {err}")
+                    self._on_error(err)
                 data = self._data or {}
                 shown = {**data, "refresh_error": err}
             with self._done:

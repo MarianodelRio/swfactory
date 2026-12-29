@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
 
+import pytest
 from test_board import home, live, post  # noqa: F401 (fixtures)
 
 from swfactory.app import limits, planning, quick_records, sync, task_merges, task_remote_checks
@@ -104,8 +106,8 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
 
 
 def test_fetch_warning_logged_once(tmp_path):
-    assert board_audit.log_failure(tmp_path, f"could not fetch origin: {TOKEN_LIKE}") is True
-    assert board_audit.log_failure(tmp_path, f"could not fetch origin: {TOKEN_LIKE}") is False
+    assert board_audit.log_failure(tmp_path, "sync.fetch", f"could not fetch origin: {TOKEN_LIKE}") is True
+    assert board_audit.log_failure(tmp_path, "sync.fetch", f"could not fetch origin: {TOKEN_LIKE}") is False
 
     board_log = (tmp_path / "board.log").read_text(encoding="utf-8").splitlines()
     error_lines = [line for line in board_log if " error " in line]
@@ -173,7 +175,7 @@ def test_cache_refresh_error_logged_once_per_distinct_error(tmp_path):
 
     snap = board_cache.Snapshot(
         compute, interval=60.0,
-        on_error=lambda msg: board_audit.log_failure(tmp_path, msg),
+        on_error=lambda msg: board_audit.log_failure(tmp_path, "refresh", msg),
     )
     snap.get()
     snap._refresh(0)
@@ -203,13 +205,13 @@ def test_silent_read_failures_are_logged_masked(tmp_path, monkeypatch):
     store = TaskStore(tmp_path)
     ctx = Context(tmp_path, store)
 
-    # 1. pr_call / watch.ci caches None for 60s and logs masked failure.
+    # 1. pr_call / watch.ci caches the failure for 60s and logs masked failure.
     record = {"pull_request": {"number": 42}, "published_at": "2026-01-01T00:00:00Z", "state": "to_merge"}
     monkeypatch.setattr(task_remote_checks.git, "pr_checks", lambda *_a, **_kw: (_ for _ in ()).throw(
         FactoryError("gh_failed", f"gh fail {TOKEN_LIKE}", EXIT_ERROR)))
     board_watch.ci_cache.clear()
-    assert board_watch.ci(ctx, "T-1", record) is None
-    assert board_watch.ci(ctx, "T-1", record) is None  # cached 60s
+    assert board_watch.ci(ctx, "T-1", record)["status"] == "unreadable"
+    assert board_watch.ci(ctx, "T-1", record)["status"] == "unreadable"  # cached 60s
 
     # 2. collect._quick_items on broken file.
     monkeypatch.setattr(quick_records, "read", lambda *_a, **_kw: (_ for _ in ()).throw(
@@ -231,7 +233,7 @@ def test_silent_read_failures_are_logged_masked(tmp_path, monkeypatch):
     monkeypatch.setattr(limits, "_apply", lambda *_a, **_kw: (_ for _ in ()).throw(
         RuntimeError(f"limits fail {TOKEN_LIKE}")))
     errors: list[str] = []
-    with capture_errors(errors.append):
+    with capture_errors(lambda job, detail, **params: errors.append(f"{job} {detail}")):
         assert limits.refresh("T-1", ctx) is not None
     assert len(errors) == 1 and "limits fail" in errors[0]
 
@@ -240,3 +242,43 @@ def test_silent_read_failures_are_logged_masked(tmp_path, monkeypatch):
     assert "gh fail" in board_log
     assert "bad quick" in board_log
     assert "bad git" in board_log
+
+
+INTERNAL_NAMES = re.compile(r"\b(sync\.fetch|task_merges|task_remote_checks|record_\w+|board_merges|watch_merges|"
+                            r"planning\.|close_approved|quick_records|limits\.refresh|pr_call)")
+
+
+@pytest.mark.parametrize(("job", "params", "sentence"), [
+    ("sync.fetch", {}, "Could not fetch from origin: boom"),
+    ("task_merges.record_merges", {}, "Could not record the merged tasks: boom"),
+    ("task_remote_checks.record_deploys", {}, "Could not check the deployments: boom"),
+    ("planning.close_approved_designers", {}, "Could not close the designers of approved designs: boom"),
+    ("board_merges.watch_merges", {}, "Could not watch for merges: boom"),
+    ("refresh", {}, "Could not refresh the board: boom"),
+    ("GET /api/design", {}, "The board could not load some details: boom"),
+    ("POST /api/todo-task", {}, "A board action failed: boom"),
+    ("quick_records.read", {}, "Could not read the quick changes: boom"),
+    ("sensitive", {"task": "T-1"}, "Could not check the sensitive files of T-1: boom"),
+    ("limits.refresh", {"task": "T-1"}, "Could not check the agent's usage limit for T-1: boom"),
+    ("pr_call", {"n": 7}, "Could not read PR #7 from GitHub: boom"),
+    ("ci", {"n": 7}, "Could not read the CI of PR #7: boom"),
+])
+def test_activity_says_plain_translatable_words(tmp_path, job, params, sentence):
+    assert board_audit.log_failure(tmp_path, job, "boom", **params) is True
+    assert board_audit.log_failure(tmp_path, job, "boom", **params) is False
+    [entry] = store_pilot.read_log(tmp_path, limit=None)
+    assert entry["text"] == sentence and entry["error"] == "boom"
+    assert entry["msg"]["params"] == {**params, "detail": "boom"}
+    assert entry["msg"]["key"].endswith("{detail}")
+    assert not INTERNAL_NAMES.search(entry["text"])
+    assert job in (tmp_path / "board.log").read_text(encoding="utf-8")
+
+
+def test_a_job_without_its_own_sentence_is_still_logged(tmp_path):
+    from swfactory.board import audit
+    from swfactory.store import pilot as store_pilot
+
+    assert audit.log_failure(tmp_path, "some.new_job", "boom")
+    assert "some.new_job: boom" in (tmp_path / "board.log").read_text()
+    entry = store_pilot.read_log(tmp_path)[-1]
+    assert "boom" in entry["text"] and "some.new_job" not in entry["text"]
