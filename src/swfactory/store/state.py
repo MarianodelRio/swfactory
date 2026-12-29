@@ -247,11 +247,30 @@ class TaskStore:
             tmp.unlink()
 
     def read_claim(self, task_id: str) -> dict[str, Any] | None:
+        path = self._claim(task_id)
         try:
-            claim: dict[str, Any] = json.loads(self._claim(task_id).read_text(encoding="utf-8"))
+            claim: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
             return claim
         except FileNotFoundError:
             return None
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise FactoryError(
+                "state_corrupted",
+                f"{path} is unreadable",
+                EXIT_ERROR,
+                next=f"remove {path} if no claim is running, then retry",
+            ) from exc
+
+    def has_claim(self, task_id: str) -> bool:
+        return self._claim(task_id).exists()
+
+    @contextlib.contextmanager
+    def claim_lock(self, task_id: str) -> Iterator[None]:
+        """Serialize `claim` attempts for `task_id` so an orphaned `.lock` can be cleared safely."""
+        mutex = self._file(task_id, ".claim.mutex", prefix=".")
+        self.root.mkdir(parents=True, exist_ok=True)
+        with system.exclusive_lock(mutex):
+            yield
 
     def release_claim(self, task_id: str) -> None:
         with self._locked(task_id):

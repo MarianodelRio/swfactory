@@ -224,3 +224,17 @@ def test_a_task_id_that_is_not_a_file_name_is_refused(tmp_path, task_id):
         assert caught.value.code == "invalid_task_id" and caught.value.exit_code == EXIT_USAGE
     assert [p for p in base.rglob("*") if p.is_file()] == []
     assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("raw", [b"", b"{corrupt", b"\xff\xfe"])
+def test_corrupted_claim_lock_raises_state_corrupted(tmp_path, raw):
+    store = TaskStore(tmp_path)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    lock_file = tmp_path / f"{TASK}.lock"
+    lock_file.write_bytes(raw)
+    with pytest.raises(FactoryError) as exc:
+        store.read_claim(TASK)
+    assert exc.value.code == "state_corrupted"
+    assert str(lock_file) in exc.value.message
+    assert exc.value.next
+

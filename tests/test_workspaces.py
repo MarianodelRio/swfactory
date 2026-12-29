@@ -319,3 +319,16 @@ def test_a_setup_done_in_another_folder_does_not_count(project, store, capsys, t
     runs.update(store.root, other["id"], lambda r: r.update(setup={"exit_code": 0}))
     _, shown = cli(capsys, "task", "show", TASK)
     assert shown["data"]["setup"] == "pending"
+
+
+def test_remove_leaves_worktree_when_cwd_is_inside_it(repo, monkeypatch):
+    path = Path(workspaces.create(NAME, "main", repo.root, cfg())["path"])
+    sub = path / "nested"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+
+    workspaces.remove(path, repo.root)
+
+    assert Path.cwd().resolve() == repo.root.resolve()
+    assert not path.exists() and path not in worktree_paths(repo.root)
+
