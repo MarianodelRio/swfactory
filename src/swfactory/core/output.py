@@ -181,10 +181,15 @@ def _shrink(value: Any, payload: tuple[str, ...]) -> Any:
     return value
 
 
-# Common secret shapes. Values stop at quotes, commas and backslashes so that
-# masking JSON text keeps it valid.
+# Common secret shapes. Values stop at quotes, commas and backslashes, and quoted or multiline ones never
+# run past the end of a JSON string, so that masking one-line JSON keeps it valid.
+# A quote, possibly inside escaped JSON, followed by what only comes after a JSON string.
+_STRING_END = r"""\\?"\s*(?:$|:|[}\]]\s*(?:[,}\]]|$)|,\s*(?:\\?"|[{\[\d-]|true\b|false\b|null\b))"""
+_PRIVATE_KEY_MARK = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?-----"  # also PGP's `... PRIVATE KEY BLOCK`
+PRIVATE_KEY = re.compile(
+    r"-----BEGIN " + _PRIVATE_KEY_MARK + r"(?:(?!" + _STRING_END + r").)*?-----END " + _PRIVATE_KEY_MARK, re.DOTALL)
 SECRET_PATTERNS = [  # (literals of which the text holds one, pattern): the guard skips most regexes
-    (("PRIVATE KEY",), re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)),
+    (("PRIVATE KEY",), PRIVATE_KEY),
     (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
     (("github_pat_",), re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}")),
     (("sk-",), re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
@@ -194,26 +199,33 @@ SECRET_PATTERNS = [  # (literals of which the text holds one, pattern): the guar
     (("AIza",), re.compile(r"\bAIza[A-Za-z0-9_-]{35}")),
     (("sk_", "rk_"), re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}")),
     (("eyJ",), re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+")),  # JWT
+    (("npm_",), re.compile(r"\bnpm_[A-Za-z0-9]{36,}")),  # npm
+    (("hf_",), re.compile(r"\bhf_[A-Za-z0-9]{30,}")),  # Hugging Face
+    (("pypi-",), re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{20,}")),  # PyPI: every token starts `pypi-AgE`
 ]
-# The password of `scheme://user:password@host`, and the credential of `Bearer x` / `Authorization: Basic x`.
-URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]+:)[^@\s/\"'\\]+(?=@)")
-AUTHORIZATION = re.compile(r"(?i)\b(bearer\s+|authorization\s*[:=]\s*(?:basic\s+)?)[A-Za-z0-9._~+/=-]{8,}")
+# The password of `scheme://[user]:password@host`. It may hold `@`: it runs to the last one before the path or query.
+URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]*:)[^@\s/\"'\\]+(?:@[^@\s/\"'\\?#]*)*(?=@)")
+# The credential of `Bearer x` / `Authorization: Basic x` / `Authorization: token x`.
+AUTHORIZATION = re.compile(
+    r"(?i)\b(bearer\s+|authorization\s*[:=]\s*(?:(?:basic|token)\s+)?)[A-Za-z0-9._~+/=-]{8,}")
 # `--password x` (a space instead of `=`).
 SECRET_FLAG = re.compile(
     r"(?i)(--?(?:password|passwd|passphrase|token|secret|api[_-]?key)\s+)[^\s\-\"',\\][^\s\"',\\]*")
-SECRET_NAME = (r"(?:password|passwd|passphrase|secret[_-]?access[_-]?key|secret|token|api[_-]?key|access[_-]?key"
-               r"|credentials|private[_-]?key)")
+SECRET_NAME = (r"(?:password|passwd|passphrase|secret[_-]?access[_-]?key|secret[_-]?key(?:[_-]?base)?|secret|token"
+               r"|api[_-]?key|access[_-]?key|account[_-]?key|encryption[_-]?key|credentials|private[_-]?key)")
 # Also a prefixed name such as `DB_PASSWORD=` or `API_TOKEN:` (`_` is a word character, so `\b` alone misses it).
 # The value is quoted (possibly with spaces, possibly inside escaped JSON) or runs to a space, quote, comma or brace.
+# The quote of `"password:"` closes a JSON string, it does not open a value. `\\\"` is a quote inside an escaped value.
 SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|([^\s\"',\\{}\[\]]+))")
+    r"(?i)(" + SECRET_NAME + r"""\\?["']?\s*[=:]\s*)(?:(?!""" + _STRING_END + r""")(?:(")(?:[^"\\\n]|\\.)*"|"""
+    r"""(\\"|\\?')(?:(?!""" + _STRING_END + r""")(?:\\{4}|\\{3}["']|[^\\\n]|\\.))*?\3)|([^\s"',\\{}\[\]]+))""")
 _JSON_KEY_COLON = re.compile(r'(\\?)"\s*:\s*$')  # group 1: the key is inside escaped JSON
 _JSON_KEEP = re.compile(r"^(?:null|true|false)$")  # no secret in them: kept as they are
 _JSON_NUMBER = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
 SECRET_FILES = (".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519", ".env.*")
 MASK = "[redacted]"
 # A name in SECRET_NAME holds one of these, so text without them skips SECRET_ASSIGNMENT.
-_ASSIGNMENT_WORDS = ("pass", "secret", "token", "api", "access", "credentials", "private")
+_ASSIGNMENT_WORDS = ("pass", "secret", "token", "api", "access", "account", "encryption", "credentials", "private")
 
 
 def mask_secrets(text: str) -> str:
@@ -233,11 +245,11 @@ def mask_secrets(text: str) -> str:
 
 
 def _mask_assignment(match: re.Match[str]) -> str:
-    quote = match.group(2) or ""  # kept, so that masked JSON stays valid
+    quote = match.group(2) or match.group(3) or ""  # kept, so that masked JSON stays valid
     key = None if quote else _JSON_KEY_COLON.search(match.group(1))
-    if key and _JSON_KEEP.match(match.group(3) or ""):
+    if key and _JSON_KEEP.match(match.group(4) or ""):
         return match.group(0)
-    if key and _JSON_NUMBER.match(match.group(3) or ""):  # a JSON number: a quoted mask keeps it valid
+    if key and _JSON_NUMBER.match(match.group(4) or ""):  # a JSON number: a quoted mask keeps it valid
         quote = key.group(1) + '"'
     return f"{match.group(1)}{quote}{MASK}{quote}"
 

@@ -337,3 +337,11 @@ def test_a_task_may_set_ci_checks_local():
     assert parse_design(local, "CHG-0012", KNOWN)["tasks"][0]["ci_checks"] == "local"
     errors = errors_of(local.replace("ci_checks: local", "ci_checks: skip"))
     assert any("ci_checks 'skip' must be 'local'" in e for e in errors)
+
+
+def test_a_windows_path_ending_in_a_backslash_is_a_valid_command(monkeypatch):
+    """#575: register read it as POSIX shell text (an open quote), while verify runs it."""
+    from swfactory.core import system
+
+    monkeypatch.setattr(system, "WINDOWS", True)
+    assert command_problem('python "C:\\my dir\\"') is None

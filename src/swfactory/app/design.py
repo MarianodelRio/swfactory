@@ -425,7 +425,7 @@ def command_problem(command: str) -> str | None:
         elif SHELL_EXPANSION.match(command, index):
             return f"uses a shell expansion ($); {SHELL_HINT}"
     try:
-        shlex.split(command)
+        shlex.split(command, posix=not system.WINDOWS)  # as `task verify` reads it
     except ValueError as exc:
         return f"is not a valid command ({exc})"
     return None
