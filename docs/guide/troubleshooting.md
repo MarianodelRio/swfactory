@@ -55,7 +55,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 |---|---|
 | 0 | Done (`doctor` also answers 0 with `ok: true` when it finds problems: read its `problems`) |
 | 1 | The command failed (an error with its `code`, `message` and `next`) |
-| 2 | Usage error: a wrong flag or value; `next` points to the command's `--help` |
+| 2 | Usage error: a wrong flag or value, or an unknown command (`unknown_command`); `next` suggests the right command or points to `--help` |
 | 3 | A precondition is not met (not a Git repository, the wrong branch, a gate not passed) |
 | 4 | A conflict: another process holds a lock, or the state moved |
 | 5 | Something outside swfactory is unavailable or failed (`git`, `gh`, Orca, a busy board port) |

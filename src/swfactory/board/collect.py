@@ -229,7 +229,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
         "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
-                      "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
+                      "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None,
+                      "machine": {"lead": pilot_state["lead"], "reviewer": pilot_state["reviewer"]}},
         "config": {"git": {"cleanup": bool(cfg["git"]["cleanup"])}},
         "analysis": improve_run.board_state(run_index),
         "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan, catalog=catalog, records=records,

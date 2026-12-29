@@ -22,14 +22,29 @@ Handler = Callable[[argparse.Namespace], Result]
 
 
 class UsageError(Exception):
-    def __init__(self, message: str, next: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        next: str | None = None,
+        code: str = "usage_error",
+        *,
+        parser: Parser | None = None,
+        raw_message: str = "",
+    ) -> None:
         super().__init__(message)
         self.next = next
+        self.code = code
+        self.parser = parser
+        self.raw_message = raw_message
 
 
 class Parser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.visible_verbs: tuple[str, ...] = ()
+
     def error(self, message: str) -> NoReturn:
-        raise UsageError(f"{self.prog}: {message}", f"{self.prog} --help")
+        raise UsageError(f"{self.prog}: {message}", f"{self.prog} --help", parser=self, raw_message=message)
 
 
 def change_id(value: str) -> str:
@@ -92,6 +107,7 @@ class Command:
     markdown_unless_full: bool = False
     line: Callable[[dict[str, Any]], str | None] | None = None
     output: Literal["data", "exit_code", "silent"] = "data"
+    hidden: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -99,3 +115,4 @@ class Group:
     name: str
     help: str
     commands: tuple[Command | Group, ...]
+    hidden: bool = False

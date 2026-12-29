@@ -20,6 +20,7 @@ from typing import Any
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.app import design, planning, sync, task_catalog, task_merges, task_remote_checks
+from swfactory.app import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
@@ -63,6 +64,7 @@ IMPROVE_START = "/api/improve/start"
 PILOT_MODE = "/api/pilot/mode"
 PILOT_PAUSE = "/api/pilot/pause"
 SET_CONFIG = "/api/config"
+SET_AGENTS = "/api/config/agents"
 ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 
@@ -348,6 +350,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
 
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    app_pilot.pause_on_board_start(Context(main_checkout, TaskStore(state_dir)))
     pilot_thread = pilot_engine.start()
     threading.Thread(target=watch, daemon=True).start()
     try:

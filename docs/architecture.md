@@ -77,6 +77,7 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 - `store/pilot.py` — `pilot.json`, bounded `pilot-log.jsonl` (1000→500 lines, masked), and `locks/pilot.lock` / `locks/pilot.holder`.
 - `store/runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer); liveness is the record plus the wrapper's pid and start time, never a terminal.
 - `store/state.py` — the only module that writes task state files in `.factory/state/`.
+- `store/trial.py` — the last `init --trial` in `.factory/state/init-trial.json` (the only writer): what was tried, as a digest, and pass or fail; no output.
 - `store/workspace_numbers.py` — per-task workspace numbers, 10-port blocks, and unique IDs in `.factory/state/workspaces.json`.
 
 ### `app/` (layer 4)

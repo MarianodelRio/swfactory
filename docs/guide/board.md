@@ -63,7 +63,7 @@ The design viewer opens with the summary described above, with **Approve** when 
 
 ## Execution mode and Activity
 
-The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. See [Copilot and Autopilot](pilot.md) for the rules.
+The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. When the board starts in Autopilot, it starts paused until you press resume. See [Copilot and Autopilot](pilot.md) for the rules.
 
 The **Activity** button (a clock beside the mode pill) opens the latest 20 things the factory did (decisions, starts, merges, holds, failures and mode changes from the pilot log), grouped by day. A dot on it means there is something newer than the last time you opened it.
 
@@ -71,6 +71,11 @@ The **Activity** button (a clock beside the mode pill) opens the latest 20 thing
 
 The header's **Config** (`⚙`) button opens a drawer with:
 - **Usage & quota** (an amber dot on `⚙` from 80 %, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while installed Claude and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at 90 % or more warns you; it does not block. You can also set the quota threshold (`Don't start above N %`, 50–100 %, default 90 %).
+- **Agents on this computer**: which agent **Implements** and which **Reviews** here, among the installed ones. It
+  is saved in `.factory/state/pilot.json`, not in the repository. Autopilot and `swfactory task launch` without
+  `--agent` use it, and Copilot's **Start** dialog opens with it selected; a task with a previous attempt keeps its
+  agents. Left at **From the repository**, `[agents]` decides (**Same as implements**: no reviewer set anywhere).
+  Models are not chosen here: they come from `[models]`. Designs and the usage analysis still use `[agents]`.
 - **Execution**: **Tasks at once** (1–10) and **Cleanup after merge** (`git.cleanup` in `.factory/config.toml`).
 - **Appearance & alerts**: **Light** / **Dark** theme (following your system until you choose) and **Browser alerts**.
 - **Usage analysis**: **Analyze** (`swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal).

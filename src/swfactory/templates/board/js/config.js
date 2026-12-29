@@ -87,6 +87,32 @@ function analyzeSection() {
       btn));
 }
 
+// The agents of this computer's task launches; the empty choice leaves it to the repository.
+function machineAgentsSection() {
+  const providers = data && data.providers;
+  if (!providers) return null;
+  const machine = providers.machine || {};
+  const busy = !canAct() || Boolean(ui.pending["config:agents"]);
+  const fromRepo = (name) => tr("From the repository ({agent})", { agent: name ? agentName(name) : tr("not set") });
+  const row = (key, label, hint, fallback) => {
+    const saved = machine[key] || "";
+    const names = saved && !providers.installed.includes(saved) ? [...providers.installed, saved] : providers.installed;
+    return h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" }, h("strong", {}, label), h("span", {}, hint)),
+      h("select", { class: "field", "aria-label": label, disabled: busy,
+          onchange: (e) => { e.target.blur(); // an open list is not redrawn; a saved one is
+            return act("config:agents", "api/config/agents",
+              { lead: machine.lead || null, reviewer: machine.reviewer || null, [key]: e.target.value || null }); } },
+        h("option", { value: "", selected: saved ? null : true }, fallback),
+        names.map((k) => h("option", { value: k, selected: saved === k ? true : null }, agentName(k)))));
+  };
+  return h("div", { class: "d-sec" },
+    h("h3", {}, tr("Agents on this computer")),
+    row("lead", tr("Implements"), tr("Starts and carries out tasks"), fromRepo(providers.agent)),
+    row("reviewer", tr("Reviews|verb"), tr("Reviews their work"),
+      providers.reviewer ? fromRepo(providers.reviewer) : tr("Same as implements")));
+}
+
 function configDrawerContent() {
   const p = data && data.pilot;
   const cfg = data && data.config;
@@ -133,6 +159,8 @@ function configDrawerContent() {
           h("span", {}, tr("Quota limit for starting new tasks"))),
         h("div", { style: "display:flex;align-items:center;gap:6px" },
           quotaInput, h("span", { class: "faint", style: "font-size:12px" }, "%"))) : null) : null,
+
+    machineAgentsSection(),
 
     h("div", { class: "d-sec" },
       h("h3", {}, tr("Execution")),
@@ -187,13 +215,13 @@ function configDrawerContent() {
 function renderConfig() {
   const drawer = $("config-drawer");
   if (!configOpen || !drawer || !data) return;
-  const typing = document.activeElement && document.activeElement.tagName === "INPUT"
+  const typing = document.activeElement && ["INPUT", "SELECT"].includes(document.activeElement.tagName)
     && drawer.contains(document.activeElement);
   if (typing) return;
   const key = JSON.stringify([
     usageStateKey(), data.pilot, data.config, data.analysis, theme,
     notifySupported() ? [Notification.permission, notifyOn] : null,
-    ui.pending["config:cleanup"], ui.pending["pilot:mode"], ui.pending["pilot:max"], ui.pending["pilot:quota"],
+    ui.pending["config:cleanup"], data.providers, ui.pending["config:agents"], ui.pending["pilot:mode"], ui.pending["pilot:max"], ui.pending["pilot:quota"],
   ]);
   if (key === configKey) return;
   configKey = key;

@@ -83,6 +83,12 @@ def test_apply_installs_without_committing(project, capsys):
     assert result["orca"] == [{"id": "show-worktrees", "ok": True}, {"id": "skills-update", "ok": True}]
 
 
+def test_apply_reminds_to_try_the_checks(project, capsys):
+    code, out = cli(capsys, "init", "--apply", plan(capsys)["plan_id"])
+    assert code == 0, out
+    assert any("never tried" in w and "swfactory init --trial" in w for w in out["warnings"]), out["warnings"]
+
+
 def test_apply_twice_gives_the_same_tree(project, capsys):
     apply(capsys, plan(capsys)["plan_id"])
     first = snapshot(project.root)
