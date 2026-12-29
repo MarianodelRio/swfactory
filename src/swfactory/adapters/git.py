@@ -436,9 +436,9 @@ def diff_stat(old: str, new: str, cwd: Path) -> str:
 
 
 def changed_files(base: str, cwd: Path) -> list[str]:
-    """Files changed on the branch since it left `base`."""
+    """Files changed on the branch since it left `base`; a renamed file by both names (an overlap either way)."""
     start = merge_base(base, cwd)
-    return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
+    return run(["diff", "--name-only", "--no-renames", start, "HEAD"], cwd).splitlines()
 
 
 def blob_ids(commit: str, paths: list[str], cwd: Path) -> dict[str, str | None]:
