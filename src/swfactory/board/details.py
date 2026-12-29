@@ -23,6 +23,7 @@ def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     title = design.TITLE.search(design_model.normalize(text))
     return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text),
+            "digest": design_model.digest(text),  # what `approve` compares with
             "summary": design_summary(text)}
 
 

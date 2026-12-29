@@ -1,5 +1,5 @@
 // The design's summary (the prelude gives agent, text, find).
-const change = (more) => ({ id: "CHG-0012", phase: "awaiting_approval", revising: false, agent: agent({ role: "designer", state: "idle" }), ...more });
+const change = (more) => ({ id: "CHG-0012", phase: "awaiting_approval", agent: agent({ role: "designer", state: "idle" }), ...more });
 const summary = { goal: "Add recurring bookings.\nWeekly only.", tasks: [
   { id: "CHG-0012-01", title: "Rule", brief: "Add the rule", complexity: "normal", review: true, depends_on: [] },
   { id: "CHG-0012-02", title: "Sync", brief: null, complexity: "complex", review: false, depends_on: ["CHG-0012-01"] }],

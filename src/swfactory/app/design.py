@@ -683,17 +683,21 @@ def _design_text(folder: Path) -> str:
 
 def approve(
     change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore,
-    confirm: bool = False,
+    confirm: bool = False, seen: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Approve the current design: on the base branch, with an explicit message (`chat`), the
     typed id (`terminal`) or the board's approve button (`board`, its message names the change);
     commit only the change folder, on top of the latest remote base, and push it. While a critical
     review runs it refuses with `critique_running`; one with open blockers, or that saw another
     version of the design, refuses with `critique_unconfirmed` unless `confirm` (a warning, not a
-    block). On re-approval the task ids are kept and tasks blocked by the design change return to their state."""
+    block). A `seen` digest (what the person saw) that is not the current one refuses with `design_changed`.
+    On re-approval the task ids are kept and tasks blocked by the design change return to their state."""
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
+    if seen and seen != design_model.digest(text):
+        raise FactoryError("design_changed", f"the design of {change_id} changed since it was shown: not approved",
+                           EXIT_PRECONDITION, next="read the design again, then approve")
     removed = _removed_tasks(text, folder)
     cfg = config.load_config(changes_dir.parent / "config.toml")
     checks = cfg["checks"]

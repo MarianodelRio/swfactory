@@ -51,9 +51,11 @@ class Snapshot:
     action (`invalidate`), wait for one."""
 
     def __init__(self, compute: Callable[[bool], dict[str, Any]], interval: float = CACHE_SECONDS,
-                 clock: Callable[[], float] = time.monotonic, wait_timeout: float = WAIT_SECONDS) -> None:
+                 clock: Callable[[], float] = time.monotonic, wait_timeout: float = WAIT_SECONDS,
+                 on_error: Callable[[str], Any] | None = None) -> None:
         self._compute = compute  # its argument: whether the periodic jobs may run too
         self._interval, self._clock, self._wait_timeout = interval, clock, wait_timeout
+        self._on_error = on_error
         self._done = threading.Condition()
         self._data: dict[str, Any] | None = None
         self._shown: dict[str, Any] | None = None
@@ -144,8 +146,11 @@ class Snapshot:
                 data = self._compute(True)
                 shown = data
             except Exception as exc:  # keep the last good board and say why it is old
+                err = mask_secrets(f"{type(exc).__name__}: {exc}")
+                if self._on_error is not None:
+                    self._on_error(f"board refresh: {err}")
                 data = self._data or {}
-                shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
+                shown = {**data, "refresh_error": err}
             with self._done:
                 self._store(data, shown, seen, jobs=True)
         finally:  # whatever happened, `get()` must not wait for a refresh that is gone

@@ -9,11 +9,13 @@ import os
 import secrets
 import signal
 import socketserver
+import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -108,6 +110,14 @@ class _Server(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Only the error's type and where it happened: its message could hold a secret.
+        kind, _, tb = sys.exc_info()
+        where = traceback.extract_tb(tb)[-1] if tb else None
+        place = f" at {Path(where.filename).name}:{where.lineno}" if where else ""
+        print(f"board: unexpected {kind.__name__ if kind else 'error'} while answering a request{place}",
+              file=sys.stderr)
+
 
 def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
     """Serve the board in the foreground until stopped (`POST /stop` with the token in
@@ -126,19 +136,30 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                     for provider in agent_providers.PROVIDERS if provider.usage_args}
     merges_at = [float("-inf")]
 
+    def _run_job(name: str, fn: Callable[[], Any]) -> None:
+        try:
+            warnings = fn()
+        except Exception as exc:  # noqa: BLE001 - a failing background job must not stop the board
+            board_audit.log_failure(state_dir, f"{name}: {type(exc).__name__}: {exc}")
+            return
+        if warnings:
+            for warning in warnings:
+                board_audit.log_failure(state_dir, f"{name}: {warning}")
+
     def compute(jobs: bool) -> dict[str, Any]:
         ctx = Context(main_checkout, TaskStore(state_dir, {"via": "board_sync"}))  # fresh: Orca may have recovered
         if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
             # Recording a merge is a fact, not a decision: the one change the board makes on its
-            # own (the person's clicks go through `act`).
-            sync.fetch(main_checkout, state_dir, force=False)
-            task_merges.record_merges(ctx)
-            task_remote_checks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
+            # own (the person's clicks go through `act`). Set the timestamp first so a failing job
+            # does not rerun every 2 s.
             merges_at[0] = time.monotonic()
+            _run_job("sync.fetch", lambda: sync.fetch(main_checkout, state_dir, force=False))
+            _run_job("task_merges.record_merges", lambda: task_merges.record_merges(ctx))
+            _run_job("task_remote_checks.record_deploys", lambda: task_remote_checks.record_deploys(ctx))
         catalog = task_catalog.catalog(ctx, sync=False)
         if jobs:
-            planning.close_approved_designers(ctx)
-            board_merges.watch_merges(ctx, catalog=catalog)  # a merge on GitHub is noticed soon for to_merge tasks
+            _run_job("planning.close_approved_designers", lambda: planning.close_approved_designers(ctx))
+            _run_job("board_merges.watch_merges", lambda: board_merges.watch_merges(ctx, catalog=catalog))
         if usage["accounts"] is None or time.monotonic() - usage["at"] > board_usage.USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
@@ -151,7 +172,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                                      orca_at=usage["as_of"], catalog=catalog,
                                      active_action=pilot_engine.active_action())
 
-    snapshot_cache = board_cache.Snapshot(compute)
+    snapshot_cache = board_cache.Snapshot(compute, on_error=lambda msg: board_audit.log_failure(state_dir, msg))
     pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)
 
     class Handler(BaseHTTPRequestHandler):
@@ -188,8 +209,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                         headers["Content-Encoding"] = "gzip"
                     return self._send(200, "application/json", body, headers)
                 except Exception as exc:  # the page shows it and keeps polling
-                    error = {"error": mask_secrets(f"{type(exc).__name__}: {exc}")}
-                    return self._send(500, "application/json", json.dumps(error).encode("utf-8"))
+                    return self._send_unexpected("/api/board", exc)
             if path == "/api/design":
                 change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
                 try:
@@ -197,6 +217,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                 except FactoryError as exc:
                     refused = mask_secrets(json.dumps({"error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
+                except Exception as exc:  # noqa: BLE001
+                    return self._send_unexpected("/api/design", exc)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             if path == "/api/tokens":
                 if not self._valid_token(action_token):
@@ -207,6 +229,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                 except FactoryError as exc:
                     refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
+                except Exception as exc:  # noqa: BLE001
+                    return self._send_unexpected("/api/tokens", exc, with_code=True)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             if path == "/api/timeline":
                 if not self._valid_token(action_token):
@@ -217,8 +241,16 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                 except FactoryError as exc:
                     refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
+                except Exception as exc:  # noqa: BLE001
+                    return self._send_unexpected("/api/timeline", exc, with_code=True)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             self._send(404, "text/plain", b"not found")
+
+        def _send_unexpected(self, route: str, exc: Exception, *, with_code: bool = False) -> None:
+            msg = mask_secrets(f"{type(exc).__name__}: {exc}")
+            board_audit.log_failure(state_dir, f"GET {route}: {msg}")
+            payload: dict[str, Any] = {"code": "unexpected_error", "error": msg} if with_code else {"error": msg}
+            self._send(500, "application/json", json.dumps(payload).encode("utf-8"))
 
         def _valid_token(self, expected: str | None) -> bool:
             sent = self.headers.get(daemon.TOKEN_HEADER, "")
@@ -280,6 +312,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
             except FactoryError as exc:
                 status, envelope, failure = _http_status(exc), error_envelope(exc), exc
             except Exception as exc:  # noqa: BLE001 - still answer with the contract
+                board_audit.log_failure(state_dir, f"POST {self.path}: {type(exc).__name__}: {exc}")
                 failure = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
                 status, envelope = 500, error_envelope(failure)
             if starting:

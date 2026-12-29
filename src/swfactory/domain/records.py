@@ -136,11 +136,6 @@ class IdeaRecord(TypedDict):
     origin: NotRequired[IdeaOrigin]
 
 
-class DesignerRevising(TypedDict):
-    run: str
-    at: str
-
-
 class DesignerRecord(TypedDict, total=False):
     agent: str
     model: str | None
@@ -149,7 +144,6 @@ class DesignerRecord(TypedDict, total=False):
     idea: str
     text: str
     title: str | None
-    revising: DesignerRevising
     terminal: str | None
 
 
