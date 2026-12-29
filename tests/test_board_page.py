@@ -469,3 +469,167 @@ assert(createdNodes > 0, "opening Config drawer builds nodes");
 assert(getEl("config-drawer").children.length > 0, "opened Config drawer renders content");
 assert(getEl("config-drawer").textContent.includes("Claude"), "opened Config drawer includes usage");
 })();""", token="tok")
+
+
+@pytest.mark.integration
+def test_the_idea_form_posts_once_while_the_first_post_is_pending(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+let posts = 0;
+fetch = () => { posts++; return new Promise(() => {}); };  // the server waits for the action lock
+data = { repo: "r", tasks: [], changes: [], ideas: [], providers: { installed: [] } };
+ui.ideaDraft = "Email a reminder";
+ui.ideaOpen = true;
+const submit = () => ideaComposer().children.at(-1).children.at(-1);
+if (submit().attrs.disabled !== undefined) throw new Error("disabled before posting");
+addIdea();
+addIdea();  // a second click or Ctrl+Enter
+if (posts !== 1) throw new Error("posted " + posts + " times");
+if (submit().attrs.disabled === undefined) throw new Error("the submit button stays enabled while saving");
+""", token="tok")
+
+
+@pytest.mark.integration
+def test_an_old_tab_says_to_reload_after_the_board_restarts(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+fetch = () => Promise.resolve({ ok: false, status: 403, text: async () => "forbidden",
+  json: async () => { throw new Error("not JSON"); } });
+(async () => {
+  let said = "";
+  try { await postAction("api/tasks/todo", {}); } catch (error) { said = error.message; }
+  await fetchTokens("CHG-1-01");
+  await fetchTimeline("CHG-1-01");
+  for (const text of [said, ui.tokens["CHG-1-01"].error, ui.timelines["CHG-1-01"].error]) {
+    if (!/reload the page/.test(text)) { console.error("the person reads: " + text); process.exit(1); }
+  }
+})();
+""", token="token-of-the-previous-board")
+
+
+@pytest.mark.integration
+def test_an_open_task_panel_reads_its_history_again_when_the_task_changes(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+const urls = [];
+fetch = (url) => { urls.push(String(url)); return new Promise(() => {}); };
+const board = (state) => ({ repo: "r", tasks: [{ id: "CHG-1-01", change: "CHG-1", title: "t", state,
+  card: mkCard("Working"), runs: [], acceptance: { verified: 0, total: 0 }, column: "in_progress" }],
+  changes: [], ideas: [], counts: {}, providers: { installed: [] } });
+use(board("in_progress"));
+ui.drawer = { kind: "task", id: "CHG-1-01" };
+ui.timelines["CHG-1-01"] = { rounds: [] };  // what openTask fetched
+const reads = () => urls.filter((u) => u.includes("api/timeline")).length;
+use(board("in_progress"));
+if (reads()) throw new Error("History is read although nothing changed");
+use(board("to_merge"));
+if (reads() !== 1) throw new Error("History is not read again: " + reads());
+""", token="tok")
+
+
+@pytest.mark.integration
+def test_reopening_a_design_after_a_failed_read_reads_it_again(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+let reads = 0;
+fetch = (url) => {
+  if (String(url).startsWith("api/design")) reads++;
+  return Promise.reject(new Error("connection refused"));
+};
+data = { repo: "r", tasks: [], ideas: [], changes: [], providers: { installed: [] } };
+renderDrawer = () => {};
+(async () => {
+  openChange("CHG-1");
+  await new Promise((r) => setImmediate(r));
+  openChange("CHG-1");  // the board is back; the person opens it again
+  if (reads !== 2) { console.error("read " + reads + " time(s)"); process.exit(1); }
+})();
+""", token="tok")
+
+
+@pytest.mark.integration
+def test_a_late_answer_does_not_hide_the_config_panel(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+data = { repo: "r", tasks: [], changes: [], ideas: [], providers: { installed: [] } };
+const open = new Set();
+document.body.classList = { add: (c) => open.add(c), remove: (c) => open.delete(c), contains: (c) => open.has(c),
+  toggle: (c, on) => { if (on) open.add(c); else open.delete(c); } };
+renderConfig = () => {};
+setConfigOpen(true);   // the person closed a task panel and opened Config
+renderDrawer();        // what fetchTokens, fetchTimeline and fetchDesign call when they answer
+if (!open.has("drawer-open")) throw new Error("the Config panel was closed");
+""", token="tok")
+
+
+@pytest.mark.integration
+def test_the_config_number_fields_show_the_stored_value_after_a_refused_change(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+Element.prototype.addEventListener = function (type, fn) { (this.on = this.on || {})[type] = fn; };
+const find = (node, label) => node.attrs && node.attrs["aria-label"] === label ? node
+  : (node.children || []).map((c) => find(c, label)).find(Boolean);
+let shown = null, field = null;
+const drawer = { replaceChildren: (node) => { shown = node; }, contains: (el) => el === field,
+  querySelectorAll: () => [] };
+document.getElementById = (id) => id === "config-drawer" ? drawer : new Element("div");
+fetch = (url) => Promise.resolve(String(url) === "api/pilot/mode"
+  ? { ok: false, status: 409, json: async () => ({ ok: false, error: { code: "lead_missing", message: "no" } }) }
+  : { ok: true, status: 304 });
+data = { repo: "r", tasks: [], changes: [], ideas: [], usage: [], providers: { installed: [] },
+  pilot: { mode: "autopilot", quota_threshold: 90, max_running: 2 } };
+(async () => {
+  configOpen = true;
+  for (const label of ["Tasks at once", "Quota threshold"]) {
+    document.activeElement = null;
+    configKey = "";
+    renderConfig();
+    const before = shown;
+    field = find(shown, label);
+    const stored = field.value;
+    field.tagName = "INPUT";
+    document.activeElement = field;  // the person types and presses Enter: the focus stays
+    field.value = label === "Tasks at once" ? "5" : "60";
+    await field.on.change();
+    document.activeElement = null;
+    renderConfig();
+    if (shown === before || find(shown, label).value !== stored) {
+      console.error(label + " keeps the refused value"); process.exit(1);
+    }
+  }
+})();
+""", token="tok")
+
+
+@pytest.mark.integration
+def test_a_link_is_opened_when_the_first_poll_fails(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, """
+let calls = 0;
+const board = { repo: "r", tasks: [], ideas: [], counts: {}, providers: { installed: [] },
+  changes: [{ id: "CHG-1", title: "c", phase: "approved", tasks: [], card: mkCard("Approved") }] };
+fetch = (url) => {
+  if (String(url) !== "api/board") return new Promise(() => {});
+  if (++calls <= 2) return Promise.reject(new Error("connection refused"));
+  return Promise.resolve({ ok: true, status: 200, headers: { get: () => "" },
+    text: async () => JSON.stringify(board) });
+};
+location.hash = "#CHG-1";
+renderDrawer = () => {};
+(async () => {
+  await poll();  // the page's own first poll and this one fail
+  await new Promise((r) => setImmediate(r));
+  await poll();
+  if (!ui.drawer || ui.drawer.id !== "CHG-1") { console.error("the link was never opened"); process.exit(1); }
+  ui.drawer = null;
+  await poll();
+  if (ui.drawer) { console.error("a later poll opens the link again"); process.exit(1); }
+})();
+""", token="tok")
