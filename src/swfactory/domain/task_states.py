@@ -21,6 +21,8 @@ DESIGN_CHANGED = "design_changed"
 DESIGN_CHANGE_REQUESTED = "design_change_requested"
 DESIGN_BLOCK_REASONS = (DESIGN_CHANGED, DESIGN_CHANGE_REQUESTED)
 REVIEW_NOT_CONVERGING = "review_not_converging"
+# What `task block --suggest` may propose to the person.
+BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
 # States whose lead agent must still be running: liveness is checked and recover is allowed.
 WORKING = ("in_progress", "in_review")
 REASON = "usage_limit"

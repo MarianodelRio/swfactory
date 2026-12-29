@@ -6,14 +6,15 @@ import argparse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
-from swfactory.app import design
-from swfactory.app.task_context import Context
 from swfactory.core.output import Compact
 from swfactory.domain import design_model
 from swfactory.store import paths
 from swfactory.store.state import TaskStore
+
+if TYPE_CHECKING:
+    from swfactory.app.task_context import Context
 
 TASK_ID = "CHG-1.1"
 
@@ -48,14 +49,14 @@ class Parser(argparse.ArgumentParser):
 
 
 def change_id(value: str) -> str:
-    value = design.full_id(value)
+    value = design_model.full_id(value)
     if not design_model.CHANGE_ID.match(value):
         raise argparse.ArgumentTypeError(f"'{value}' is not a change id (CHG-N)")
     return value
 
 
 def task_id(value: str) -> str:
-    return design.full_id(value)
+    return design_model.full_id(value)
 
 
 def task_ids(value: str) -> list[str]:
@@ -69,6 +70,8 @@ def state_dir() -> Path:
 
 
 def task_context() -> Context:
+    from swfactory.app.task_context import Context
+
     return Context(paths.main_checkout(), TaskStore(state_dir()))
 
 

@@ -17,6 +17,19 @@ from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 CHANGE_ID = re.compile(r"^CHG-(\d+)$")
 CHANGE_FOLDER = re.compile(r"^(CHG-(\d+))(?:-([a-z][a-z0-9-]*))?$")
 
+IDEA_MAX = 1000
+IDEA_TITLE_MAX = 80
+
+
+def full_id(text: str) -> str:
+    """What the person types (`12`, `12.1`, `chg-12.1`, `CHG-12.1`) as the canonical id."""
+    text = text.strip()
+    if re.fullmatch(r"\d+(?:\.\d+|-\d{2,})?", text):
+        return f"CHG-{text}"
+    if re.fullmatch(r"chg-\d+(?:\.\d+|-\d{2,})?", text, re.IGNORECASE):
+        return "CHG-" + text[4:]
+    return text
+
 
 def requirement_line(prefix: str) -> re.Pattern[str]:
     """`- AC-01: text` (or `C-01`): group 1 is the id, group 2 the text, possibly empty. The one pattern
