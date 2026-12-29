@@ -5,6 +5,7 @@ internal formats of those tools, so every field is read defensively. Nothing her
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,17 @@ def run_state(run: run_records.Run) -> str:
     return str(run.get("agent_state") or "starting")
 
 
+def lead_run(record: State | None, runs_of_task: Sequence[run_records.Run]) -> run_records.Run | None:
+    """The lead run for a task: the current attempt's recorded run if present, else the newest `lead` run."""
+    run_id = record["attempts"][-1].get("run") if record and record.get("attempts") else None
+    if run_id:
+        found = next((r for r in runs_of_task if r["id"] == run_id), None)
+        if found is not None:
+            return found
+    leads = [r for r in runs_of_task if r["role"] == "lead"]
+    return leads[-1] if leads else None
+
+
 def task_runs(task_id: str, record: State, state_root: Path,
               index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[run_records.Run]:
     """The runs worth showing for a task: its last lead and the reviewers of the current attempt (or still
@@ -64,24 +76,32 @@ def task_runs(task_id: str, record: State, state_root: Path,
     mine = (run_records.for_subject(state_root, "task", task_id) if index is None
             else index.get(("task", task_id), []))
     attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
-    leads = [r for r in mine if r["role"] == "lead"][-1:]
+    lead = lead_run(record, mine)
+    leads = [lead] if lead is not None else []
     reviewers = [r for r in mine if r["role"] == "reviewer"
                  and (r.get("attempt") == attempt or run_records.liveness(r) == "alive")]
     return leads + reviewers[-REVIEW_RUNS:]
 
 
-def _agent(run: run_records.Run) -> dict[str, Any]:
-    state = run_state(run)
-    live = state not in ENDED_LIKE
-    if state == "waiting":
+def run_detail(run: run_records.Run, state: str | None = None) -> str | None:
+    """The primary detail text for a run in its current state."""
+    current = run_state(run) if state is None else state
+    if current == "waiting":
         detail = run.get("notification")
-    elif state == "asking":
+    elif current == "asking":
         detail = run.get("question") or run.get("last_message")
-    elif state in ("limited", "error", "setup_failed"):
+    elif current in ("limited", "error", "setup_failed"):
         detail = ((run.get("last_message") or run.get("error")) if run.get("error_kind") == "account"
                   else (run.get("error") or run.get("last_message")))
     else:
         detail = run.get("last_message")
+    return str(detail) if detail is not None else None
+
+
+def _agent(run: run_records.Run) -> dict[str, Any]:
+    state = run_state(run)
+    live = state not in ENDED_LIKE
+    detail = run_detail(run, state)
     can_reply = _can_reply(run)
     return {"kind": "agent", "run": run["id"], "role": run["role"], "provider": run["provider"],
             "model": run.get("model"), "label": _text(run.get("title")), "state": state, "status": run["status"],
@@ -101,26 +121,35 @@ def _can_reply(run: run_records.Run) -> bool:
     return run_control.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
 
 
+def waiting_review_state(role: str, state: str) -> str:
+    """A lead that ended its turn while its review runs waits for the review: it neither finished nor asks."""
+    return "waiting_review" if role == "lead" and state in ("idle", "asking") else state
+
+
 def wait_for_review(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A lead that ended its turn while its review runs waits for the review: it neither finished nor asks."""
     for agent in found:
-        if agent["kind"] == "agent" and agent["role"] == "lead" and agent["state"] in ("idle", "asking"):
-            agent["state"] = "waiting_review"
+        if agent["kind"] == "agent":
+            agent["state"] = waiting_review_state(agent["role"], agent["state"])
     return found
 
 
-def designer(index: dict[tuple[str, str], list[run_records.Run]], idea_id: str | None,
-             change_id: str | None = None) -> dict[str, Any] | None:
-    """The agent that designs an idea (its last designer run), or of the change itself, or None."""
-    if idea_id:
-        mine = [r for r in index.get(("idea", str(idea_id)), []) if r["role"] == "designer"]
-        if mine:
-            return _agent(mine[-1])
-    if change_id:
-        mine = [r for r in index.get(("change", str(change_id)), []) if r["role"] == "designer"]
-        if mine:
-            return _agent(mine[-1])
+def designer_run(index: Mapping[tuple[str, str], list[run_records.Run]], idea_id: str | None = None,
+                 change_id: str | None = None) -> run_records.Run | None:
+    """The latest designer run for a change (preferred when both exist), or for the idea it came from."""
+    for kind, subject_id in (("change", change_id), ("idea", idea_id)):
+        if subject_id:
+            mine = [r for r in index.get((kind, str(subject_id)), []) if r["role"] == "designer"]
+            if mine:
+                return mine[-1]
     return None
+
+
+def designer(index: Mapping[tuple[str, str], list[run_records.Run]], idea_id: str | None,
+             change_id: str | None = None) -> dict[str, Any] | None:
+    """The agent that designs a change (its last designer run), or of the idea it came from, or None."""
+    run = designer_run(index, idea_id=idea_id, change_id=change_id)
+    return _agent(run) if run is not None else None
 
 
 def analyst(index: dict[tuple[str, str], list[run_records.Run]]) -> dict[str, Any] | None:

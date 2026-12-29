@@ -610,3 +610,17 @@ def test_why_launch_failed_reviewer_says_window_never_opened():
         assert str(w["text"]) == "The reviewer's window never opened."
 
 
+def test_why_latest_designer_prefers_change_over_idea(tmp_path):
+    from swfactory.app import why as app_why
+    from swfactory.store import runs
+
+    state = tmp_path / "state"
+    runs.create(state, {"kind": "idea", "id": "I-1"}, "designer", "claude", "p", str(tmp_path), "idea")
+    change_run = runs.create(
+        state, {"kind": "change", "id": "CHG-1"}, "designer", "codex", "p", str(tmp_path), "change"
+    )
+    index = runs.by_subject(state)
+    fact = app_why._latest_designer(index, "CHG-1", "I-1", at=AT)
+    assert fact is not None and fact.id == change_run["id"]
+
+

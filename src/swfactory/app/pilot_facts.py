@@ -8,11 +8,13 @@ from typing import Any
 
 from swfactory.adapters import names
 from swfactory.app import (
+    activity,
     limits,
     planning,
     task_cards,
     task_catalog,
     task_context,
+    task_views,
 )
 from swfactory.app import (
     why as app_why,
@@ -95,17 +97,6 @@ def running_task_ids(ctx: Context) -> set[str]:
     return found
 
 
-def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[str, State | None]) -> str:
-    if record is not None:
-        return str(record["state"])
-    if task.get("approved") and all(
-        (dep_rec := records.get(dep_id)) is not None and dep_rec.get("state") == "done"
-        for dep_id in (task.get("depends_on") or ())
-    ):
-        return "ready"
-    return "pending"
-
-
 def _lead_busy(
     task_id: str,
     record: State | None,
@@ -113,11 +104,7 @@ def _lead_busy(
     run_index: dict[tuple[str, str], list[runs.Run]],
 ) -> bool:
     mine = run_index.get(("task", task_id), [])
-    run_id = record["attempts"][-1].get("run") if record and record.get("attempts") else None
-    lead = next((r for r in mine if r["id"] == run_id), None) if run_id else None
-    if lead is None:
-        leads = [r for r in mine if r["role"] == "lead"]
-        lead = leads[-1] if leads else None
+    lead = activity.lead_run(record, mine)
     if lead is not None:
         return runs.liveness(lead) == "alive" and not runs.is_idle(lead)
     return row is not None and row.get("liveness") == "alive"
@@ -177,7 +164,7 @@ def collect_facts(
     else:
         for src_tid, src_task in catalog.items():
             src_rec = records.get(src_tid)
-            items.append((src_tid, src_task, src_rec, _task_state(src_task, src_rec, records), False, None))
+            items.append((src_tid, src_task, src_rec, task_views.task_state(src_task, src_rec, records), False, None))
 
     task_facts: list[domain_pilot.TaskPilotFact] = []
     running_count = 0
