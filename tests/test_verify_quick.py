@@ -4,7 +4,6 @@ defer-mode quick runs, sensitive/local full-command forcing, and finish/PR/board
 import json
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -191,34 +190,39 @@ def test_verify_quick_runs_each_quick_command_and_warns_when_none_configured(pro
 
 
 @pytest.mark.parametrize("verify_cfg", ["[verify]\nexclusive = true\n", "[verify]\nmax_parallel = 1\n"])
-def test_verify_quick_takes_a_slot(project, counters, capsys, verify_cfg):
+def test_verify_quick_takes_a_slot(project, counters, capsys, monkeypatch, verify_cfg):
     repo, store = project["repo"], project["store"]
     full_c, quick_c = counters
     configure(repo, full_c, quick_c, extra=verify_cfg)
 
     released = threading.Event()
     entered = threading.Event()
+    holder_done = threading.Event()
+    order: list[str] = []
 
     def hold_slot():
-        with locks.shared_verify(store.root, "CHG-0099.1", slots=1):
-            entered.set()
-            released.wait(timeout=10)
+        try:
+            with locks.shared_verify(store.root, "CHG-0099.1", slots=1):
+                entered.set()
+                released.wait(timeout=10)
+                order.append("released")
+        finally:
+            holder_done.set()
 
     holder = threading.Thread(target=hold_slot, daemon=True)
     holder.start()
     assert entered.wait(timeout=5)
-    t0 = time.monotonic()
 
-    def release_soon():
-        time.sleep(0.4)
+    def wait_for_holder(_seconds):
+        order.append("waited")
         released.set()
+        holder_done.wait(timeout=5)
 
-    threading.Thread(target=release_soon, daemon=True).start()
+    monkeypatch.setattr(locks, "_sleep", wait_for_holder)
     code, out = cli(capsys, "task", "verify", TASK, "--quick")
-    elapsed = time.monotonic() - t0
     holder.join(timeout=5)
     assert code == 0, out
-    assert elapsed >= 0.35
+    assert order == ["waited", "released"]
     assert quick_c.read_text() == "1"
 
 

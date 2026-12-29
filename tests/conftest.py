@@ -135,6 +135,15 @@ def unit_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", lambda self: refuse("started a process"))
     monkeypatch.setattr(socketserver.BaseServer, "__init__", lambda self, *args: refuse("opened a server"))
+    if hasattr(os, "fork"):
+        monkeypatch.setattr(os, "fork", lambda: refuse("forked a process"))
+    try:
+        import pty
+    except ImportError:
+        pty = None  # type: ignore[assignment]
+    if pty is not None:
+        monkeypatch.setattr(pty, "fork", lambda: refuse("opened a pty"))
+        monkeypatch.setattr(pty, "openpty", lambda: refuse("opened a pty"))
     heavy = HEAVY_FIXTURES.intersection(request.fixturenames)
     assert not heavy, f"a unit test uses {sorted(heavy)}: remove its `unit` mark"
     yield refused

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from board_page_support import PAGE_DOM, run_page, run_page_batch  # noqa: F401
 from conftest import TASK, build_once, cli, set_home, worktree_paths
 from launcher_support import set_liveness
 from test_claim_launch import orca_calls
@@ -1579,74 +1580,13 @@ def test_an_unreadable_ci_is_said_on_the_card(working, home, monkeypatch):
     assert task_in(collect(working, home))["why"]["code"] != "ci_unreadable"
 
 
-# A minimal DOM, to run the page's script in Node.
-PAGE_DOM = """
-const mkCard = (state, button = null, notify = false) =>
-  ({ state, state_msg: null, cause: null, cause_msg: null, button, notify });
-class Node {}
-class Element extends Node {
-  constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.style = {}; this.children = []; }
-  set className(v) { this.attrs.class = v; }
-  get className() { return this.attrs.class || ""; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  append(...nodes) {
-    for (const n of nodes.flat(Infinity)) {
-      if (n !== null && n !== undefined && n !== false) this.children.push(n);
-    }
-  }
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
-  get lastChild() { return this.children[this.children.length - 1]; }
-  addEventListener() {}
-  get textContent() { return this.children.map((c) => typeof c === "string" ? c : c.textContent).join(""); }
-}
-global.setInterval = () => 1;
-global.setTimeout = () => 1;
-global.clearTimeout = () => {};
-global.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }), addEventListener: () => {} };
-global.document = {
-  documentElement: { dataset: { theme: "light" } },
-  body: { classList: { toggle: () => {}, add: () => {}, remove: () => {} } },
-  getElementById: () => new Element("div"),
-  querySelectorAll: () => [],
-  createElement: (t) => new Element(t),
-  createElementNS: (_ns, t) => new Element(t),
-  createTextNode: (t) => String(t),
-  addEventListener: () => {},
-};
-global.SYSTEM_DARK = { matches: false, addEventListener: () => {} };
-global.THEME_KEY = "swfactory.theme";
-global.savedTheme = () => null;
-global.localStorage = { getItem: () => null, setItem: () => {} };
-global.location = { hash: "" };
-global.history = { replaceState: () => {} };
-global.requestAnimationFrame = () => 1;
-global.fetch = () => Promise.resolve({ ok: true, status: 304 });
-"""
-
-
-def run_page(tmp_path, checks, token=""):
-    """Run `checks` (JavaScript) after the page's script; they throw when something is wrong."""
-    if not shutil.which("node"):
-        pytest.skip("needs node")
-    script = board_page.page(token=token).split("<script>")[2].split("</script>")[0]
-    file = tmp_path / "page.js"
-    file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
-    done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.integration
-def test_markdown_hides_nested_comments(tmp_path):
-    run_page(tmp_path, """
+_BOARD_JS_CASES = [
+    ("markdown_hides_nested_comments", """
 const text = markdown("a <!<!-- x -->-- hidden --> b <!-- note --> c").map((n) => n.textContent).join(" ");
 if (text.includes("<!--") || text.includes("hidden") || text.includes("note")) throw new Error(text);
 if (!(text.includes("a") && text.includes("c"))) throw new Error(text);
-""")
-
-
-@pytest.mark.integration
-def test_page_renders_markdown(tmp_path):
-    run_page(tmp_path, """
+"""),
+    ("page_renders_markdown", """
 const md = markdown(
   "# Title\\n\\n> Quote line\\n\\n---\\n\\n"
   + "1. First *em* [ok](https://example.com) [bad](javascript:alert(1))\\n\\n"
@@ -1661,12 +1601,8 @@ const liText = ol.children[0].textContent;
 if (!liText.includes("First") || !liText.includes("bad")) throw new Error("List text wrong: " + liText);
 const links = ol.children[0].children.filter((c) => c instanceof Element && c.tag === "A");
 if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw new Error("Link filtering failed");
-""")
-
-
-@pytest.mark.integration
-def test_page_italics_leave_globs_alone_and_numbers_go_on(tmp_path):
-    run_page(tmp_path, r"""
+"""),
+    ("page_italics_leave_globs_alone", r"""
 const text = "src/*.py, tests/*.py, *.js and *.ts, 2 * 3 * 4";
 const plain = inline(text);
 if (plain.length !== 1 || plain[0] !== text) throw new Error("globs changed: " + JSON.stringify(plain));
@@ -1674,16 +1610,8 @@ const em = inline("an *important* word");
 if (em[1].tag !== "EM" || em[1].textContent !== "important") throw new Error("no italics");
 const second = markdown("1. one\n\n```\ncode\n```\n\n2. two")[2];
 if (second.tag !== "OL" || second.attrs.start !== "2") throw new Error("the list starts again at 1");
-""")
-
-
-@pytest.mark.integration
-def test_page_usage_button_and_panel(tmp_path):
-    html = board_page.page()
-    assert 'id="config-btn"' in html
-    assert 'id="config-drawer"' in html
-    assert 'id="usage-btn"' not in html
-    run_page(tmp_path, """
+"""),
+    ("page_usage_button_and_panel", """
 data = {
   providers: { installed: ["claude", "codex"] },
   usage: [
@@ -1728,12 +1656,8 @@ configButton(btn);
 if (btn.children.some((c) => c instanceof Element && c.className.includes("btn-dot"))) {
   throw new Error("expected no dot below 80%");
 }
-""")
-
-
-@pytest.mark.integration
-def test_page_usage_panel_shows_unavailable_reason_and_hides_uninstalled(tmp_path):
-    run_page(tmp_path, """
+"""),
+    ("page_usage_panel_unavailable", """
 data = { providers: { installed: ["claude", "antigravity"] }, usage: [
   { provider: "claude", session: null, weekly: null, source: null, as_of: null, usage_status: "not_available" },
   { provider: "codex", session: null, weekly: null, source: null, as_of: null, usage_status: "not_available" },
@@ -1752,12 +1676,8 @@ if (claude.textContent.includes("0 %") || claude.textContent.includes("0%")) {
 if (!agy.textContent.includes("Antigravity") || !agy.textContent.includes("25 %")) {
   throw new Error("expected Antigravity 25 %: " + agy.textContent);
 }
-""")
-
-
-@pytest.mark.integration
-def test_page_keys_on_a_button_inside_a_card_are_the_buttons(tmp_path):
-    run_page(tmp_path, """
+"""),
+    ("page_keys_on_button_inside_card", """
 let opened = 0, prevented = 0;
 const key = pressed(() => { opened++; });
 const cardNode = {}, buttonNode = {};
@@ -1767,13 +1687,8 @@ key(event(buttonNode, "Enter")); key(event(buttonNode, " ")); key(event(cardNode
 if (opened || prevented) throw new Error("the card took the button's key");
 key(event(cardNode, "Enter")); key(event(cardNode, " "));
 if (opened !== 2 || prevented !== 2) throw new Error("the card does not open with the keyboard");
-""")
-    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 4
-
-
-@pytest.mark.integration
-def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
-    run_page(tmp_path, """
+"""),
+    ("page_remembered_group_filter", """
 const task = { id: "CHG-1.1", title: "Login", change: "CHG-1", state: "done", column: "done", runs: [],
                card: mkCard("Done"),
                merged_at: new Date().toISOString(), acceptance: { verified: 1, total: 1 } };
@@ -1787,7 +1702,65 @@ if (!developmentView().textContent.includes("Login")) throw new Error("the old f
 if (planningView().textContent.includes("Accounts")) throw new Error("finished features should be folded");
 ui.query = "accounts";
 if (!planningView().textContent.includes("Accounts")) throw new Error("the search hides what it found");
-""")
+"""),
+]
+
+
+@pytest.fixture(scope="module")
+def _board_js_results(tmp_path_factory):
+    return run_page_batch(tmp_path_factory.mktemp("board_js"), _BOARD_JS_CASES)
+
+
+@pytest.mark.integration
+def test_markdown_hides_nested_comments(_board_js_results):
+    assert _board_js_results["markdown_hides_nested_comments"] is None, (
+        _board_js_results["markdown_hides_nested_comments"]
+    )
+
+
+@pytest.mark.integration
+def test_page_renders_markdown(_board_js_results):
+    assert _board_js_results["page_renders_markdown"] is None, _board_js_results["page_renders_markdown"]
+
+
+@pytest.mark.integration
+def test_page_italics_leave_globs_alone_and_numbers_go_on(_board_js_results):
+    assert _board_js_results["page_italics_leave_globs_alone"] is None, (
+        _board_js_results["page_italics_leave_globs_alone"]
+    )
+
+
+@pytest.mark.integration
+def test_page_usage_button_and_panel(_board_js_results):
+    html = board_page.page()
+    assert 'id="config-btn"' in html
+    assert 'id="config-drawer"' in html
+    assert 'id="usage-btn"' not in html
+    assert _board_js_results["page_usage_button_and_panel"] is None, (
+        _board_js_results["page_usage_button_and_panel"]
+    )
+
+
+@pytest.mark.integration
+def test_page_usage_panel_shows_unavailable_reason_and_hides_uninstalled(_board_js_results):
+    assert _board_js_results["page_usage_panel_unavailable"] is None, (
+        _board_js_results["page_usage_panel_unavailable"]
+    )
+
+
+@pytest.mark.integration
+def test_page_keys_on_a_button_inside_a_card_are_the_buttons(_board_js_results):
+    assert _board_js_results["page_keys_on_button_inside_card"] is None, (
+        _board_js_results["page_keys_on_button_inside_card"]
+    )
+    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 4
+
+
+@pytest.mark.integration
+def test_page_remembered_group_filter_and_search_hide_nothing(_board_js_results):
+    assert _board_js_results["page_remembered_group_filter"] is None, (
+        _board_js_results["page_remembered_group_filter"]
+    )
 
 
 def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_is_finished(working, home, capsys):

@@ -144,6 +144,8 @@ def test_board_page_analyze_button_states(tmp_path):
         "analysis": None,
     }
 
+    from board_page_support import run_page_batch
+
     # Snapshot hides Analyze inside Config
     run_page(tmp_path, DOM_HARNESS + f"""(() => {{
         use({json.dumps(base_data)});
@@ -152,8 +154,28 @@ def test_board_page_analyze_button_states(tmp_path):
         if (findAnalyzeBtn($("config-drawer"))) throw new Error("snapshot must hide #analyze");
     }})();""", token="")
 
-    # Idle: Analyze inside Config opens dialog with period choices + soft hint when < 8 tasks
-    run_page(tmp_path, DOM_HARNESS + f"""(() => {{
+    working_data = {
+        **base_data,
+        "analysis": {
+            "agent": {"run": "repo-analyst-1", "role": "analyst", "provider": "claude",
+                      "state": "working", "status": "running", "detail": None,
+                      "active": True, "last_activity": None, "can_reply": False, "event_at": None},
+            "attention": None,
+            "last_at": "2026-12-24T11:50:00Z",
+        },
+    }
+    asking_data = {
+        **base_data,
+        "analysis": {
+            "agent": {"run": "repo-analyst-1", "role": "analyst", "provider": "claude",
+                      "state": "asking", "status": "running", "detail": "Which issues?",
+                      "active": True, "last_activity": None, "can_reply": False, "event_at": None},
+            "attention": {"kind": "needs_you", "text": "The analyst has a question for you"},
+            "last_at": "2026-12-24T11:50:00Z",
+        },
+    }
+    results = run_page_batch(tmp_path, [
+        ("idle", DOM_HARNESS + f"""(() => {{
         use({json.dumps(base_data)});
         setConfigOpen(true);
         renderNow();
@@ -168,20 +190,8 @@ def test_board_page_analyze_button_states(tmp_path):
         for (const expected of ["Last 7 days", "Since a date", "All sessions", "Main checkout"]) {{
             if (!text.toLowerCase().includes(expected.toLowerCase())) throw new Error("missing in dialog: " + expected);
         }}
-    }})();""", token="tok")
-
-    # Working: Analyzing... with blue dot inside Config, opens dialog with Open terminal and Stop
-    working_data = {
-        **base_data,
-        "analysis": {
-            "agent": {"run": "repo-analyst-1", "role": "analyst", "provider": "claude",
-                      "state": "working", "status": "running", "detail": None,
-                      "active": True, "last_activity": None, "can_reply": False, "event_at": None},
-            "attention": None,
-            "last_at": "2026-12-24T11:50:00Z",
-        },
-    }
-    run_page(tmp_path, DOM_HARNESS + f"""(() => {{
+    }})();"""),
+        ("working", DOM_HARNESS + f"""(() => {{
         use({json.dumps(working_data)});
         setConfigOpen(true);
         renderNow();
@@ -196,20 +206,8 @@ def test_board_page_analyze_button_states(tmp_path):
         if (!dlg.textContent.includes("Open terminal") || !dlg.textContent.includes("Stop")) {{
             throw new Error("expected Open terminal and Stop: " + dlg.textContent);
         }}
-    }})();""", token="tok")
-
-    # Asking: Analysis needs you with amber dot inside Config, enters alertItems/title, clicking calls api/terminal
-    asking_data = {
-        **base_data,
-        "analysis": {
-            "agent": {"run": "repo-analyst-1", "role": "analyst", "provider": "claude",
-                      "state": "asking", "status": "running", "detail": "Which issues?",
-                      "active": True, "last_activity": None, "can_reply": False, "event_at": None},
-            "attention": {"kind": "needs_you", "text": "The analyst has a question for you"},
-            "last_at": "2026-12-24T11:50:00Z",
-        },
-    }
-    run_page(tmp_path, DOM_HARNESS + f"""(() => {{
+    }})();"""),
+        ("asking", DOM_HARNESS + f"""(() => {{
         use({json.dumps(asking_data)});
         setConfigOpen(true);
         renderNow();
@@ -230,4 +228,7 @@ def test_board_page_analyze_button_states(tmp_path):
         if (!posted || posted.url !== "api/terminal" || posted.body.run !== "repo-analyst-1") {{
             throw new Error("expected api/terminal for analyst run, got: " + JSON.stringify(posted));
         }}
-    }})();""", token="tok")
+    }})();"""),
+    ], token="tok")
+    for name, err in results.items():
+        assert err is None, f"{name}: {err}"

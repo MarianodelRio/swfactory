@@ -13,6 +13,8 @@ import contextlib
 import io
 import json
 import sys
+from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -226,8 +228,23 @@ def _dump_parser(parser: argparse.ArgumentParser, *, help_text: str | None = Non
     }
 
 
+@cache
+def _shared_parser() -> cli.Parser:
+    return cli.build_parser()
+
+
+@contextmanager
+def _reuse_parser() -> Any:
+    orig = cli.build_parser
+    cli.build_parser = _shared_parser
+    try:
+        yield
+    finally:
+        cli.build_parser = orig
+
+
 def collect_parser() -> dict[str, Any]:
-    return _dump_parser(cli.build_parser())
+    return _dump_parser(_shared_parser())
 
 
 # --- 3. Output ------------------------------------------------------------------------------------
@@ -235,40 +252,41 @@ def collect_parser() -> dict[str, Any]:
 def collect_output() -> dict[str, Any]:
     out: dict[str, Any] = {}
     commands = sorted(set(cli.HANDLERS) - {"agent run", "agent-event", "board serve"})
-    for command in commands:
-        data = EXTRA_SHAPED.get(command, SHAPED.get(command, GENERIC))
-        base = [*command.split(), *OUTPUT_ARGV.get(command, [TASK])]
-        orig_handler = cli.HANDLERS[command]
-        cli.HANDLERS[command] = lambda _args, d=data: (d, [])
-        try:
-            modes: dict[str, Any] = {}
-            for label, extra in (("human", []), ("human_full", ["--full"]),
-                                 ("json", ["--json"]), ("json_full", ["--json", "--full"])):
+    with _reuse_parser():
+        for command in commands:
+            data = EXTRA_SHAPED.get(command, SHAPED.get(command, GENERIC))
+            base = [*command.split(), *OUTPUT_ARGV.get(command, [TASK])]
+            orig_handler = cli.HANDLERS[command]
+            cli.HANDLERS[command] = lambda _args, d=data: (d, [])
+            try:
+                modes: dict[str, Any] = {}
+                for label, extra in (("human", []), ("human_full", ["--full"]),
+                                     ("json", ["--json"]), ("json_full", ["--json", "--full"])):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        code = cli.main([*base, *extra])
+                    modes[label] = {"exit": code, "stdout": buf.getvalue()}
+                out[command] = modes
+            finally:
+                cli.HANDLERS[command] = orig_handler
+
+        # Special output modes: `agent run` returns exit_code silently; `agent-event` and `board serve`
+        # return 0 silently.
+        for command, argv, stub_data, expected_exit in (
+            ("agent run", ["agent", "run", "--run", "r1"], {"exit_code": 7}, 7),
+            ("agent-event", ["agent-event", "Stop"], {}, 0),
+            ("board serve", ["board", "serve", "--port", "8080"], {"stopped": True}, 0),
+        ):
+            orig_handler = cli.HANDLERS[command]
+            cli.HANDLERS[command] = lambda _args, d=stub_data: (d, [])
+            try:
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
-                    code = cli.main([*base, *extra])
-                modes[label] = {"exit": code, "stdout": buf.getvalue()}
-            out[command] = modes
-        finally:
-            cli.HANDLERS[command] = orig_handler
-
-    # Special output modes: `agent run` returns exit_code silently; `agent-event` and `board serve`
-    # return 0 silently.
-    for command, argv, stub_data, expected_exit in (
-        ("agent run", ["agent", "run", "--run", "r1"], {"exit_code": 7}, 7),
-        ("agent-event", ["agent-event", "Stop"], {}, 0),
-        ("board serve", ["board", "serve", "--port", "8080"], {"stopped": True}, 0),
-    ):
-        orig_handler = cli.HANDLERS[command]
-        cli.HANDLERS[command] = lambda _args, d=stub_data: (d, [])
-        try:
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code = cli.main(argv)
-            assert code == expected_exit
-            out[command] = {"exit": code, "stdout": buf.getvalue()}
-        finally:
-            cli.HANDLERS[command] = orig_handler
+                    code = cli.main(argv)
+                assert code == expected_exit
+                out[command] = {"exit": code, "stdout": buf.getvalue()}
+            finally:
+                cli.HANDLERS[command] = orig_handler
     return out
 
 
@@ -299,12 +317,13 @@ FLAG_RULE_ARGVS: list[list[str]] = [
 
 def collect_flag_rules() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for argv in FLAG_RULE_ARGVS:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = cli.main([*argv, "--json"])
-        err = json.loads(buf.getvalue())["error"]
-        rows.append({"argv": argv, "exit": code, "message": err["message"], "next": err["next"]})
+    with _reuse_parser():
+        for argv in FLAG_RULE_ARGVS:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.main([*argv, "--json"])
+            err = json.loads(buf.getvalue())["error"]
+            rows.append({"argv": argv, "exit": code, "message": err["message"], "next": err["next"]})
     return rows
 
 
@@ -526,12 +545,13 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
                 patch.setattr(mod, fn_name, make_recorder(f"{mod_name}.{fn_name}", retval))
 
         result: dict[str, list[dict[str, Any]]] = {}
-        for label, argv in WIRING_CALLS:
-            recorded.clear()
-            with contextlib.redirect_stdout(io.StringIO()):
-                code = cli.main(argv)
-            assert code == 0, f"{label} failed with exit {code}"
-            result[label] = list(recorded)
+        with _reuse_parser():
+            for label, argv in WIRING_CALLS:
+                recorded.clear()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = cli.main(argv)
+                assert code == 0, f"{label} failed with exit {code}"
+                result[label] = list(recorded)
         return result
     finally:
         patch.undo()

@@ -167,6 +167,7 @@ def test_the_pilot_runs_the_due_jobs_before_it_decides(working, monkeypatch):  #
 def test_prune_copes_with_answers_arriving_meanwhile(module):
     caches = [watch.ci_cache, watch.scan_cache] if module is watch else [board_merges._merge_checks]
     stop = threading.Event()
+    started = threading.Event()
 
     def insert():
         n = 0
@@ -174,6 +175,8 @@ def test_prune_copes_with_answers_arriving_meanwhile(module):
             for cache in caches:
                 cache[("root", f"T-{n}")] = (None, 0.0, None)
             n += 1
+            if n == 50:
+                started.set()
             if n % 2000 == 0:
                 for cache in caches:
                     cache.clear()
@@ -181,8 +184,8 @@ def test_prune_copes_with_answers_arriving_meanwhile(module):
     thread = threading.Thread(target=insert, daemon=True)
     thread.start()
     try:
-        deadline = time.monotonic() + 1
-        while time.monotonic() < deadline:
+        assert started.wait(timeout=5)
+        for _ in range(200):
             module.prune("root", set())
     finally:
         stop.set()
