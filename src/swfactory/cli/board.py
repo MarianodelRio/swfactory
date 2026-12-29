@@ -28,7 +28,8 @@ def board_serve(args: argparse.Namespace) -> Result:
 
     main_checkout, state = paths.main_checkout(), paths.state_dir()
     cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    server.serve(main_checkout, state, args.port or cfg["board"]["port"], Path.home())
+    port = cfg["board"]["port"] if args.port is None else args.port
+    server.serve(main_checkout, state, port, Path.home())
     return {"stopped": True}, []
 
 

@@ -32,6 +32,7 @@ __all__ = [
     "collect_facts",
     "execute_action",
     "facts_from_snapshot",
+    "pause_on_board_start",
     "request_merge",
     "set_mode",
     "set_paused",
@@ -401,8 +402,13 @@ def _mode_said(mode: str, most: int) -> dict[str, Any]:
     return _said_fields(say("Mode: Copilot."))
 
 
-def set_paused(ctx: Context, paused: bool, *, changed_by: str = "cli") -> tuple[dict[str, Any], list[str]]:
-    """Pause or continue Pilot without starting the board daemon."""
+def _write_paused(
+    ctx: Context,
+    paused: bool,
+    *,
+    changed_by: str,
+    said: dict[str, Any],
+) -> dict[str, Any]:
     cfg = task_context.task_config(ctx)
 
     def apply(state: dict[str, Any]) -> dict[str, Any]:
@@ -424,7 +430,7 @@ def set_paused(ctx: Context, paused: bool, *, changed_by: str = "cli") -> tuple[
         "task": None,
         "outcome": "mode",
         "code": "paused" if paused else "continued",
-        **_said_fields(say("Paused.") if paused else say("Continued.")),
+        **_said_fields(said),
         "changed_by": changed_by,
         "error": None,
     })
@@ -433,4 +439,19 @@ def set_paused(ctx: Context, paused: bool, *, changed_by: str = "cli") -> tuple[
         "paused": updated["paused"],
         "max_running": eff_max,
         "max_running_source": source,
-    }, []
+    }
+
+
+def set_paused(ctx: Context, paused: bool, *, changed_by: str = "cli") -> tuple[dict[str, Any], list[str]]:
+    """Pause or continue Pilot without starting the board daemon."""
+    said = say("Paused.") if paused else say("Continued.")
+    return _write_paused(ctx, paused, changed_by=changed_by, said=said), []
+
+
+def pause_on_board_start(ctx: Context) -> bool:
+    """Pause Autopilot when the board starts so it never acts until the person continues."""
+    state, _ = store_pilot.load(ctx.store.root)
+    if state["mode"] != "autopilot" or state["paused"]:
+        return False
+    _write_paused(ctx, True, changed_by="board", said=say("Paused when the board started."))
+    return True

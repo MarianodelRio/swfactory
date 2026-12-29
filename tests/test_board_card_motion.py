@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import pytest
 from test_board import run_page
 
 
+@pytest.mark.integration
 def test_card_motion_flip_and_reduced_motion(tmp_path) -> None:
     run_page(tmp_path, r"""(() => {
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };

@@ -2,12 +2,14 @@
 
 A workspace is created from the base branch (or the current worktree's HEAD when run from a linked
 worktree), its setup hook runs, the checkout's uncommitted changes are copied into it, `[verify] ready`
-and every check run there, its archive hook runs and it is removed. Nothing is recorded, and Orca is
-not needed.
+and every check run there, its archive hook runs and it is removed. Only how it ended is recorded
+(`store/trial.py`), so that `doctor` can warn; Orca is not needed.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -23,6 +25,7 @@ from swfactory.app import facts, workspaces
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.store import config, paths, workspace_numbers
+from swfactory.store import trial as records
 
 NAME_PREFIX = "swfactory-trial-"
 SECONDS_PER_MINUTE = 60.0
@@ -57,6 +60,7 @@ def run_trial(checkout: Path, main_checkout: Path,
                if not p.startswith(".factory/state/") and p not in git.LOCAL_FILES]
     warnings = _base_warnings(main_checkout, base, in_worktree)
     name = f"{NAME_PREFIX}{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
+    digest = _digest(checkout, cfg)
 
     with system.exit_on_termination():
         try:
@@ -84,8 +88,39 @@ def run_trial(checkout: Path, main_checkout: Path,
 
     passed = (setup["status"] != "failed" and (ready is None or ready["status"] == "passed")
               and all(check["status"] == "passed" for check in checks.values()))
+    records.write(paths.state_dir(main_checkout), digest, setup["status"], ready["status"] if ready else None,
+                  {name: check["status"] for name, check in checks.items()})
     return {"workspace": name, "branch": branch, "commit": commit, "setup": setup, "copied": copied,
             "ready": ready, "checks": checks, "passed": passed}, warnings
+
+
+def _digest(checkout: Path, cfg: dict[str, Any]) -> str:
+    """What a trial tries: each command and its folder, `ready` and the setup hook. `ci` and the time
+    limits do not change what runs."""
+    ready = cfg["verify"].get("ready")
+    tried = {"checks": {name: [check["command"], check["cwd"]] for name, check in cfg["checks"].items()},
+             "ready": [ready["command"], ready["cwd"]] if ready else None,
+             "setup": workspaces.hook(checkout, cfg, "setup")}
+    return "sha256:" + hashlib.sha256(json.dumps(tried, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def record_warnings(checkout: Path, main_checkout: Path, cfg: dict[str, Any]) -> list[str]:
+    """What `doctor` says while the checks of `checkout`'s config have not passed in a trial."""
+    if not cfg["checks"]:  # a trial would refuse to run; `doctor` already asks for checks
+        return []
+    record = records.read(paths.state_dir(main_checkout))
+    again = "run `swfactory init --trial`"
+    if record is None:
+        return [f"the checks were never tried in a throwaway workspace: {again}"]
+    if record["digest"] != _digest(checkout, cfg):
+        return [f"the checks, `[verify] ready` or the setup hook changed since the last trial: {again}"]
+    failed = ["the setup hook"] if record.get("setup") == "failed" else []
+    if record.get("ready") not in (None, "passed"):
+        failed.append("`[verify] ready`")
+    failed += [c["name"] for c in record["checks"] if c["status"] not in ("passed", "not_run")]
+    if failed:
+        return [f"the checks failed in the last trial ({', '.join(failed)}): fix it and {again}"]
+    return []
 
 
 def _base_warnings(main_checkout: Path, base: str, in_worktree: bool) -> list[str]:

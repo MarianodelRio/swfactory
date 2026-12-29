@@ -269,6 +269,7 @@
   "Pause Autopilot automation": "Pausar la automatización del Autopiloto",
   "Paused": "En pausa",
   "Paused by you.": "Pausada por ti.",
+  "Paused when the board started.": "En pausa al abrir el board.",
   "Paused with note": "Pausada con nota",
   "Paused with note: {text}": "Pausada con nota: {text}",
   "Paused.": "En pausa.",

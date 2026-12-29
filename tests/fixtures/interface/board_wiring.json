@@ -6,7 +6,9 @@
         "<STATE>",
         "CHG-0012"
       ],
-      "kwargs": {}
+      "kwargs": {
+        "allow_own_run": false
+      }
     },
     {
       "fn": "design.approve",

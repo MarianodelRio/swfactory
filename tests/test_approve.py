@@ -119,7 +119,7 @@ def test_base_branch_refusal_on_the_main_checkout_says_git_switch(project, capsy
 
 
 @pytest.mark.parametrize("message", [
-    "apruebo CHG 12", "CHG12", "chg-12", "CHG-012", "CHG_12", "apruebo CHG-0012", "Approve CHG-12.",
+    "apruebo CHG 12", "apruebo CHG-12", "CHG12", "chg-12", "CHG-012", "CHG_12", "apruebo CHG-0012", "Approve CHG-12.",
 ])
 def test_explicit_message_accepts_the_id_written_loosely(project, capsys, message):
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", message)
@@ -137,7 +137,7 @@ def test_explicit_message_refuses_other_ids(project, capsys, message):
     assert not (project.root / FOLDER / "approval.json").exists()
 
 
-@pytest.mark.parametrize("message", ["vale", "apruebo CHG-0013", ""])
+@pytest.mark.parametrize("message", ["vale", "sí", "yes", "apruebo CHG-0013", ""])
 def test_message_must_name_the_change(project, capsys, message):
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", message)
     assert code == 3

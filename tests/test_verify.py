@@ -291,3 +291,63 @@ def test_verify_dirty_and_only_still_run_with_uncommitted_code(claimed, store, c
     code, out = cli(capsys, "task", "verify", TASK, "--dirty")
     assert code == 0, out
     assert store.read_task(TASK)["checks"]["dirty"] is True
+
+
+def test_verify_fails_on_invalid_workspace_config(claimed, store, capsys):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    bad_config = (
+        'schema_version = 1\n[checks]\ntest = "python -c \\"print(1)\\""\n'
+        '[[environments]]\nname = "prod"\ndeploy_command = "deploy {unknown}"\n'
+    )
+    claimed.commit(".factory/config.toml", bad_config, "Add invalid deploy placeholder", cwd=workspace)
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 3, out
+    assert out["error"]["code"] == "config_invalid"
+    assert ".factory/config.toml" in out["error"]["message"]
+    assert "{unknown}" in out["error"]["message"]
+
+    finish_code, finish_out = cli(capsys, "task", "finish", TASK, "--memory", "none")
+    assert finish_code == 3, finish_out
+    assert finish_out["error"]["code"] == "gates_not_met"
+
+
+def test_verify_passes_on_valid_changed_workspace_config(claimed, store, capsys):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    good_config = (
+        'schema_version = 1\n[checks]\ntest = "python -c \\"print(1)\\""\n'
+        '[[environments]]\nname = "prod"\ndeploy_command = "deploy {sha}"\n'
+    )
+    claimed.commit(".factory/config.toml", good_config, "Add valid deploy command", cwd=workspace)
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["checks"]["status"] == "passed"
+
+
+def test_verify_passes_on_unchanged_workspace_config(claimed, store, capsys):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    same = (claimed.root / ".factory/config.toml").read_text(encoding="utf-8")
+    claimed.commit(".factory/config.toml", same, "Match main config", cwd=workspace)
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["checks"]["status"] == "passed"
+
+
+def test_verify_workspace_config_missing_in_one_side(claimed, store, capsys):
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    assert not (claimed.root / ".factory/config.toml").exists()
+    bad_config = (
+        'schema_version = 1\n'
+        '[[environments]]\nname = "prod"\ndeploy_command = "deploy {unknown}"\n'
+    )
+    claimed.commit(".factory/config.toml", bad_config, "Add invalid config when main has none", cwd=workspace)
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 3, out
+    assert out["error"]["code"] == "config_invalid"
+    assert ".factory/config.toml" in out["error"]["message"]

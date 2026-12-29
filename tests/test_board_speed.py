@@ -405,6 +405,7 @@ def test_collect_reads_runs_landing_and_catalog_once(twenty, home, monkeypatch):
     assert counts["catalog"] == 1
 
 
+@pytest.mark.integration
 def test_the_etag_ignores_checked_at_and_as_of(tmp_path):
     def payload(checked_at, as_of, value):
         return {
@@ -491,6 +492,7 @@ def test_fresh_data_waits_for_an_old_board_while_polls_get_the_last_one():
     snapshot.close()
 
 
+@pytest.mark.integration
 def test_the_etag_ignores_last_tick_at(tmp_path):
     def payload(tick_at, value):
         return {
@@ -721,6 +723,7 @@ def test_board_log_rotates_at_size(tmp_path, monkeypatch):
     assert log.stat().st_size < 200
 
 
+@pytest.mark.integration
 def test_page_bounds_per_task_maps(tmp_path):
     run_page(tmp_path, """
 const tasks = [];

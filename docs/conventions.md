@@ -116,6 +116,6 @@ holds only plural/context entries).
 - Codex's reasoning content is usually encrypted and its session schema drifts across `codex-cli`
   versions — `app/improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
   (2026-10-28, CHG around `/factory-improve`)
-- Agents run long commands (full suite, builds) in their client's background mechanism and wait
+- When agents run long commands (large test runs such as `-m unit` or full-suite checks during large refactors, or builds), they use their client's background mechanism and wait
   for the single result instead of polling the output; the lead's rule is in
   `templates/skills/factory-build/references/lead.md` § "Verify".

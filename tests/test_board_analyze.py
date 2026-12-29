@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from test_board import get, home, live, post, run_page  # noqa: F401
 from test_claim_launch import orca_calls
 
@@ -124,6 +125,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
     assert collected["analysis"]["last_at"] == "2026-12-20T10:00:00Z"
 
 
+@pytest.mark.integration
 def test_board_page_analyze_button_states(tmp_path):
     base_data = {
         "repo": "factory",

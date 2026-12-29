@@ -590,7 +590,7 @@ def test_board_payload_has_pilot(
             payload = json.loads(reply.read())
         assert "pilot" in payload
         assert payload["pilot"]["mode"] == "autopilot"
-        assert payload["pilot"]["paused"] is False
+        assert payload["pilot"]["paused"] is True
         assert payload["pilot"]["max_running"] == 2
         assert payload["pilot"]["engine"]["alive"] is True
         assert set(payload["pilot"]) >= {"mode", "paused", "max_running", "running", "next", "engine", "recent"}

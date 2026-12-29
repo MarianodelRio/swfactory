@@ -26,7 +26,8 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    enough, one may run commands, only in a throwaway workspace and never a deploy. If a service has
    to be started, the agent says why and stops only what it started. It checks what matters itself.
 3. **Decisions.** It asks all of them, every time, each with what it found, its recommendation,
-   the alternatives and what the answer changes: language; each check (folder, time limit); what
+   the alternatives and what the answer changes: language; each check (test, lint, typecheck and
+   build are always proposed, or it says why one is missing; folder, time limit); what
    CI proves; `ready`, `exclusive` and worktree isolation; how work is integrated and merged; PR
    title and commit conventions; providers, and the model and effort of each role; where agents open; review modes; deploy
    environments; approval categories; sensitive data; where decision records live; and quieter, cheaper agent
@@ -96,8 +97,11 @@ no friction. Your feedback drives it, and every change it proposes comes with it
 6. **It applies the plan.** Everything it modifies or deletes is first copied to
    `.factory/state/backups/<timestamp>/`. Then it writes the files, the agreed configuration values
    and repository changes.
-7. **It tries the result** with [`swfactory init --trial`](#trying-the-setup-and-the-checks). For
-   each failure it diagnoses, proposes a fix, applies it with your OK and tries again. The measured
+7. **It tries the result** with [`swfactory init --trial`](#trying-the-setup-and-the-checks), on
+   every run except "only the analysis", and again after later edits to checks, `ready` or the
+   setup hook. It names the commands before running them, then reports each check's result and
+   seconds. It is not done while `doctor` still warns about the trial, unless you accept the
+   failure. For each failure it diagnoses, proposes a fix, applies it with your OK and tries again. The measured
    durations may change what you decided to leave to CI.
 8. **It documents and sums up.** It fills `AGENTS.md` and `docs/` from the real code, marking what
    it could not confirm, and ends with the decisions, the durations, what only CI checks and the
@@ -154,6 +158,10 @@ do instead; they are suggestions and nothing is rewritten. Applying records the 
 `/factory-init` runs it after applying; you can also run it yourself, with checks configured. The
 init changes need not be committed.
 
+`swfactory doctor` (and `init --apply`) warns while the checks were never tried, the commands,
+their folders, `ready` or the setup hook changed since the last trial (`ci` and time limits don't
+count), or the last trial failed. The warning goes away after a trial that passes.
+
 1. It creates a workspace `swfactory-trial-<timestamp>` from the base branch (or from the current
    worktree's `HEAD` when run in a linked worktree; Orca is not needed) and runs the setup hook
    there, as for a task.
@@ -163,7 +171,9 @@ init changes need not be committed.
 3. It runs `[verify] ready`, if set, and then every check, including `ci = true` ones, each with its
    time limit (`--timeout-minutes N` replaces them all). If `ready` fails, the checks are `not_run`.
 4. It always removes the workspace (running the archive hook, whose failure is only a warning) and
-   its branch. Nothing is recorded.
+   its branch. A trial that finishes (passed or failed) is recorded in the main checkout's
+   `.factory/state/init-trial.json`, with what was tried (as a digest) and how each check ended,
+   never its output. An interrupted trial records nothing.
 
 With `--json` you get the workspace name, `branch` and `commit` (the start point that was tested,
 before uncommitted changes were copied in), `setup` (`ran`, `failed` with the end of its output,
