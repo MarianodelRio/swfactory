@@ -13,7 +13,7 @@ from typing import Any, TypedDict
 
 from swfactory.core.clock import parse_time
 from swfactory.core.languages import say
-from swfactory.domain import limit_text, why
+from swfactory.domain import limit_text, why_base
 from swfactory.domain.why_steps import same_step
 
 ACTIONS: tuple[str, ...] = ("start", "resume", "ci_fix", "merge")
@@ -217,7 +217,7 @@ def _merge_sort_key(task: TaskPilotFact) -> tuple[int, float, str]:
 
 def _reason(task: TaskPilotFact) -> Any:
     """The task's explanation as a `say` param: still translatable when the board knows its message."""
-    text = why.clean_param(task.why_text)
+    text = why_base.clean_param(task.why_text)
     return {"text": text, "msg": dict(task.why_msg)} if task.why_msg else text
 
 
@@ -319,7 +319,7 @@ def _rule_guard_snapshot_error(facts: PilotFacts, state: Mapping[str, Any], at: 
         return _RuleHit(
             "none", None, "guard_snapshot_error",
             next=_next_info(None, "snapshot_error",
-                            say("Cannot read the board: {error}", error=why.clean_param(facts.snapshot_error))),
+                            say("Cannot read the board: {error}", error=why_base.clean_param(facts.snapshot_error))),
         )
     return None
 

@@ -27,8 +27,9 @@ from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time
 from swfactory.domain import design_model, design_parse, limit_text, review_policy, task_states
 from swfactory.domain.card import Card
-from swfactory.domain.why import RunFact, TaskFacts, Why
+from swfactory.domain.why import TaskFacts
 from swfactory.domain.why import explain_task as domain_explain_task
+from swfactory.domain.why_base import RunFact, Why
 from swfactory.domain.why_planning import ChangeFacts, IdeaFacts, designer_busy
 from swfactory.domain.why_planning import explain_change as domain_explain_change
 from swfactory.domain.why_planning import explain_idea as domain_explain_idea

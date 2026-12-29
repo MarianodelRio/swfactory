@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Literal, NamedTuple, TypedDict
 
 from swfactory.core.languages import say
-from swfactory.domain.why import Why
+from swfactory.domain.why_base import Why
 
 Kind = Literal["task", "change", "idea"]
 Button = Literal["design", "approve", "start", "approve_category", "merge"]

@@ -14,10 +14,13 @@ from swfactory.adapters.agents.base import clean_text as _text
 from swfactory.adapters.names import NAMES
 from swfactory.app import run_control, workspaces
 from swfactory.core.languages import say
+from swfactory.domain.why_base import Voice, attention_sentence
 from swfactory.store import runs as run_records
 from swfactory.store.state import State
 
-NEEDS_YOU = ("unstarted", "waiting", "asking", "limited", "error", "setup_failed")  # live, and waiting for the person
+# Live, and waiting for the person: the states hooks report (NEEDS_PERSON) and the two that `run_state` derives,
+# which no hook can report: no terminal was opened, and the workspace setup failed.
+NEEDS_YOU = ("unstarted", *run_records.NEEDS_PERSON, "setup_failed")
 # by the run's end reason; else "ended"
 ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed", "setup_failed": "setup_failed"}
 ENDED_LIKE = ("ended", *ENDED_STATES.values())  # a run in one of these states is not live
@@ -175,18 +178,23 @@ def needs_say(agent: dict[str, Any]) -> dict[str, Any]:
                        name=name, detail=detail)
         return say("{name} cannot use your account: account error. Fix the account, or continue with another agent",
                    name=name)
-    if state == "unstarted":
-        return say("The analyst waits for you to start it: run `swfactory agent open {run}` to see its command",
-                   run=agent["run"])
-    if state == "waiting":
-        return say("The analyst is waiting for you in its terminal: open it and answer")
-    if state == "asking":
-        return (say("The analyst asks you: {detail}", detail=detail) if detail
-                else say("The analyst asks you: open its terminal and answer it"))
     if state == "limited":
         return say("The analyst stopped at a usage limit")
-    return (say("The analyst failed: {detail}", detail=detail) if detail
-            else say("The analyst failed: unknown error"))
+
+    def failed(error: str) -> dict[str, Any]:
+        return (say("The analyst failed: {detail}", detail=error) if error
+                else say("The analyst failed: unknown error"))
+
+    voice = Voice(
+        asks=lambda question: (say("The analyst asks you: {detail}", detail=question) if question
+                               else say("The analyst asks you: open its terminal and answer it")),
+        waits=lambda: say("The analyst is waiting for you in its terminal: open it and answer"),
+        unstarted=lambda: say(
+            "The analyst waits for you to start it: run `swfactory agent open {run}` to see its command",
+            run=agent["run"]),
+        failed=failed,
+    )
+    return attention_sentence(voice, state, detail or "") or failed(detail or "")
 
 
 # --- Everything that runs in one workspace --------------------------------------------------------
