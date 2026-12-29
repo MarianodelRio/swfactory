@@ -240,7 +240,9 @@ brings only unrelated code (`kind = "code"` — no file the task changed),
 a passed `ci = true` check stays valid (`verify: keep`, reason `"the PR's CI confirms"`), while
 checks without `ci = true` and any `overlap` update still re-run locally. `task show --full`
 (`ci_owed`), `task finish`, the PR body and the merge still
-track those checks as owed by the PR's CI.
+track those checks as owed by the PR's CI: swfactory does not merge while that CI fails, runs or cannot be
+read. Use it when your CI runs those checks on every pull request; making them required on GitHub also covers
+merges made by hand there.
 
 ## Shared environments
 
