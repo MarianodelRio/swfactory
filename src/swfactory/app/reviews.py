@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory.adapters import git
-from swfactory.adapters.agents import antigravity
 from swfactory.adapters.agents import commands as agents
 from swfactory.app import (
     design,
@@ -69,10 +68,9 @@ def delivery_grace() -> float:
 
 
 def report_file(root: Path, run_id: str) -> Path:
-    """Where the reviewer of a review saves its report: a folder every agent's sandbox can write (the one
-    swfactory already passes to Antigravity), the same for all providers. Its launcher delivers it if the
-    reviewer cannot run `review-complete`."""
-    return antigravity.hooks_dir(root) / "reports" / f"{run_id}.json"
+    """Where the reviewer of a review saves its report. Its launcher delivers it if the reviewer cannot run
+    `review-complete`."""
+    return paths.reports_dir(root) / f"{run_id}.json"
 
 
 def _find(state: State, run_id: str) -> ReviewRun:

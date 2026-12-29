@@ -25,6 +25,8 @@ HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small f
 TEXT_LIMIT = 160
 LIMIT_TAIL_BYTES = 64 * 1024  # limit detection reads no more than this of each transcript
 LIMIT_NEWEST = 12  # transcripts of one workspace read per provider
+# The folder under `.factory/state` every agent's sandbox can write (Antigravity's hooks live in it too).
+SHARED_DIR = "antigravity"
 
 
 def content_text(content: Any) -> str:
@@ -205,6 +207,10 @@ class AgentProvider:
 
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         """Read transcript entries from `path` (up to `size` bytes from start or `tail`, or all if None)."""
+        return []
+
+    def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+        """Folders of all workspaces' sessions, found once and passed to `subagents` as `roots`."""
         return []
 
     def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],

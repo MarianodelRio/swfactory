@@ -192,7 +192,8 @@ def needs_say(agent: dict[str, Any]) -> dict[str, Any]:
 # --- Everything that runs in one workspace --------------------------------------------------------
 
 
-def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[Path] | None = None,
+def runs(task_id: str, record: State, home: Path, state_root: Path,
+         roots: dict[str, list[Path]] | None = None,
          index: dict[tuple[str, str], list[run_records.Run]] | None = None,
          scan_subagents: bool = True) -> list[dict[str, Any]]:
     """The task's agents (from their run records), then its subagents: the ones their hooks reported and
@@ -204,7 +205,7 @@ def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[
 
 
 def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Path,
-               roots: list[Path] | None) -> list[dict[str, Any]]:
+               roots: dict[str, list[Path]] | None) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for run in selected:
         for sub in run.get("subagents") or []:
@@ -218,7 +219,7 @@ def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Pa
     if workspace is None:
         return sorted(merged.values(), key=lambda s: s["started"] or "")
     for provider in agent_providers.PROVIDERS:
-        for found in provider.subagents(home, workspace, roots=roots):
+        for found in provider.subagents(home, workspace, roots=(roots or {}).get(provider.name)):
             sid = found["id"]
             if sid not in merged:
                 merged[sid] = {
