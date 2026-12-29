@@ -524,3 +524,21 @@ def file_stamp(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return st.st_mtime_ns, st.st_size
+
+
+def iter_tail_lines(path: Path, chunk_size: int = 65536) -> Iterator[bytes]:
+    """Yield non-empty lines of `path` from end to start without reading the whole file."""
+    with path.open("rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        tail = b""
+        while end > 0:
+            step = min(chunk_size, end)
+            start = end - step
+            handle.seek(start)
+            buf = handle.read(step) + tail
+            end = start
+            parts = buf.split(b"\n")
+            tail, lines = (parts[0], parts[1:]) if start > 0 else (b"", parts)
+            for raw in reversed(lines):
+                if raw:
+                    yield raw

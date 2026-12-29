@@ -82,7 +82,6 @@ def empty_state(task_id: str) -> State:
 
 
 TASK_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # one path component, never `..`
-_TAIL_CHUNK = 65536
 _entered_at_lock = threading.Lock()
 _entered_at_cache: dict[tuple[str, str], tuple[int, int, str | None]] = {}
 
@@ -199,37 +198,22 @@ class TaskStore:
         target: tuple[Any, Any] | None = None
         entered: str | None = None
         try:
-            with path.open("rb") as handle:
-                end = handle.seek(0, os.SEEK_END)
-                tail = b""
-                done = False
-                while end > 0 and not done:
-                    chunk_size = min(_TAIL_CHUNK, end)
-                    start = end - chunk_size
-                    handle.seek(start)
-                    buf = handle.read(chunk_size) + tail
-                    end = start
-                    parts = buf.split(b"\n")
-                    tail, lines = (parts[0], parts[1:]) if start > 0 else (b"", parts)
-                    for raw in reversed(lines):
-                        if not raw:
-                            continue
-                        try:
-                            entry = json.loads(raw.decode("utf-8"))
-                            st_obj = entry["state"]
-                            key = (st_obj["state"], st_obj.get("blocked_reason"))
-                            at = entry.get("at")
-                        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
-                            continue
-                        if target is None:
-                            if key[0] is None:
-                                return None
-                            target = key
-                        elif key != target:
-                            done = True
-                            break
-                        if isinstance(at, str):
-                            entered = at
+            for raw in system.iter_tail_lines(path):
+                try:
+                    entry = json.loads(raw.decode("utf-8"))
+                    st_obj = entry["state"]
+                    key = (st_obj["state"], st_obj.get("blocked_reason"))
+                    at = entry.get("at")
+                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+                    continue
+                if target is None:
+                    if key[0] is None:
+                        return None
+                    target = key
+                elif key != target:
+                    break
+                if isinstance(at, str):
+                    entered = at
         except OSError:
             return None
         return entered
