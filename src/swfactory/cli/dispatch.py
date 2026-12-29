@@ -6,7 +6,7 @@ import argparse
 import difflib
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 from swfactory.cli.registry import COMMANDS, REGISTRY
@@ -30,28 +30,20 @@ LEVELS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _iter_commands(nodes: tuple[Command | Group, ...]) -> Iterator[Command]:
-    for node in nodes:
-        if isinstance(node, Group):
-            yield from _iter_commands(node.commands)
-        else:
-            yield node
-
-
 def _build_handlers() -> dict[str, Handler]:
-    return {cmd.name: cmd.handler for cmd in _iter_commands(REGISTRY)}
+    return {cmd.name: cmd.handler for cmd in COMMANDS.values()}
 
 
 def _build_flag_rules() -> tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...]:
     return tuple(
         (cmd.name, r.wrong, r.message)
-        for cmd in _iter_commands(REGISTRY)
+        for cmd in COMMANDS.values()
         for r in cmd.rules
     )
 
 
 def _build_markdown() -> dict[str, Callable[[dict[str, Any]], str]]:
-    return {cmd.name: cmd.markdown for cmd in _iter_commands(REGISTRY) if cmd.markdown is not None}
+    return {cmd.name: cmd.markdown for cmd in COMMANDS.values() if cmd.markdown is not None}
 
 
 HANDLERS: dict[str, Handler] = _build_handlers()
@@ -131,9 +123,12 @@ _REDIRECTS: dict[tuple[str, str], str] = {
 _CHOICE_RE = re.compile(r"argument <(?:command|action|step)>: invalid choice: '([^']*)'")
 
 
+def _before_double_dash(argv: list[str]) -> list[str]:
+    return argv[:argv.index("--")] if "--" in argv else argv
+
+
 def _non_flag_tokens(argv: list[str]) -> list[str]:
-    head = argv[:argv.index("--")] if "--" in argv else argv
-    return [tok for tok in head if not tok.startswith("-")]
+    return [tok for tok in _before_double_dash(argv) if not tok.startswith("-")]
 
 
 def _next_after(tokens: list[str], target: str) -> str | None:
@@ -163,7 +158,7 @@ def _classify_usage_error(exc: UsageError, argv: list[str]) -> UsageError:
     parser = exc.parser
     if parser is None:
         return exc
-    head = argv[:argv.index("--")] if "--" in argv else argv
+    head = _before_double_dash(argv)
     if "--show" in head and _non_flag_tokens(argv)[:2] == ["task", "review"]:
         return UsageError(
             "swfactory task review: unknown option '--show'",
@@ -190,7 +185,7 @@ def _validate(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # Before parsing succeeds, only an option `--json` (not a value after `--`) asks for JSON.
-    as_json = "--json" in argv[:argv.index("--")] if "--" in argv else "--json" in argv
+    as_json = "--json" in _before_double_dash(argv)
     try:
         args = build_parser().parse_args(argv)
         args.full = getattr(args, "full", False)
@@ -219,22 +214,23 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_OK
     # A renderer gets the whole data; `task wait --full` prints it as any other command.
     markdown = None if as_json or (args.full and spec.markdown_unless_full) else MARKDOWN.get(args.command)
-    handled = data
-    if not args.full and markdown is None:
+    line = (spec.line(dict(data)) or None) if (not as_json and not args.full and spec.line is not None) else None
+    if not args.full and markdown is None and line is None:
         data = compact(spec.compact, data)
     envelope = ok_envelope(data, warnings)
-    if not as_json and not args.full and spec.line is not None and (line := spec.line(dict(handled))):
-        markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
-    elif markdown is not None and warnings:  # a page (report, task wait) still shows the warnings after it
-        page = markdown
-        markdown = lambda d: "\n".join([page(d), *(f"warning: {w}" for w in warnings)])  # noqa: E731
-    return _emit(envelope, as_json, EXIT_OK, markdown)
+    return _emit(envelope, as_json, EXIT_OK, markdown, line)
 
 
 def _emit(envelope: dict[str, Any], as_json: bool, code: int,
-          markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
+          markdown: Callable[[dict[str, Any]], str] | None = None,
+          line: str | None = None) -> int:
     stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
-    text = markdown(envelope["data"]) if markdown and envelope["ok"] else render(envelope, as_json)
+    if envelope["ok"] and not as_json and line is None and markdown is not None:
+        line = markdown(envelope["data"])
+    if envelope["ok"] and not as_json and line is not None:
+        text = "\n".join([line, *(f"warning: {w}" for w in envelope["warnings"])])
+    else:
+        text = render(envelope, as_json)
     try:
         print(mask_secrets(text), file=stream)  # every error message too: git's stderr may carry a remote URL
     except BrokenPipeError:  # `swfactory ... | head`: the reader left, nothing to report

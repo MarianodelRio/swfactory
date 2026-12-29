@@ -9,6 +9,8 @@ import contextlib
 import json
 import os
 import re
+import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable
@@ -529,6 +531,16 @@ def _review_report(path: Path) -> dict[str, Any]:
         raise FactoryError("review_invalid", f"{path} is not a valid review", EXIT_PRECONDITION, problems)
     return {key: report[key] for key in ("commit", "verdict", "findings", "coverage", "finding_status", "diagnosis")
             if key in report}
+
+
+def complete_from_source(task_id: str, run_id: str, source: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Complete a review from a file path or `-` (reading JSON from stdin)."""
+    if source == "-":
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "review.json"
+            path.write_text(sys.stdin.read(), encoding="utf-8")
+            return complete(task_id, run_id, path, ctx)
+    return complete(task_id, run_id, Path(source).resolve(), ctx)
 
 
 def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:

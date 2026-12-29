@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import sys
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +19,9 @@ def _ids(text: str) -> list[str]:
 
 
 def _task_list(data: dict[str, Any]) -> dict[str, Any]:
-    return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
+    from swfactory.app import task_show as task_show_app
+
+    return task_show_app.compact_list(data)
 
 
 def _wait(data: dict[str, Any]) -> dict[str, Any]:
@@ -70,52 +70,16 @@ def wait_line(data: dict[str, Any]) -> str:
     return line
 
 
-def _acceptance(entries: dict[str, Any]) -> dict[str, Any]:
-    """Criteria verified here, out of all; those left to the PR's CI are not pending."""
-    status = {ac: entry.get("status") for ac, entry in entries.items()}
-    return {"verified": sum(s == "verified" for s in status.values()), "total": len(status),
-            "pending": [ac for ac, s in status.items() if s not in ("verified", "deferred")]}
-
-
 def _verify(data: dict[str, Any]) -> dict[str, Any]:
-    """`task verify` after a run; `--manual` and `--refresh` are left as they are."""
-    if "executions" not in data:
-        return data
-    out: dict[str, Any] = {
-        "status": data["status"], "ran": data["ran"], "reused": data["reused"],
-        "failed": [{"id": f["id"], "evidence": f["evidence"]} for f in data["failed"]],
-        "seconds": data["seconds"],
-    }
-    if data.get("quick"):
-        out["quick"] = True
-    if "acceptance" in data:
-        out["acceptance"] = _acceptance(data["acceptance"])
-    return out
+    from swfactory.app import task_verify as app_verify
+
+    return app_verify.compact_verify(data)
 
 
-def verify_line(data: Mapping[str, Any]) -> str | None:
-    """The one line a person reads after `task verify`; None for `--manual` and `--refresh`."""
-    if "executions" not in data:
-        return None
-    if data.get("quick"):
-        if data["status"] == "pass":
-            return (f"{data['task']} verify --quick: PASS — ran {len(data['ran'])} checks "
-                    f"(no evidence recorded); {data['seconds']} s")
-        failed = ", ".join(f"{f['id'].removeprefix('check:')} ({f['reason']})"
-                           + (f" — log: {f['evidence']}" if f["evidence"] else "") for f in data["failed"])
-        return f"{data['task']} verify --quick: FAIL {failed}"
-    ac = _acceptance(data["acceptance"])
-    criteria = f"AC {ac['verified']}/{ac['total']} verified"
-    if deferred := ac["total"] - ac["verified"] - len(ac["pending"]):
-        criteria += f", {deferred} left to CI"
-    if ac["pending"]:
-        criteria += f" (pending: {', '.join(ac['pending'])})"
-    if data["status"] == "pass":
-        return (f"{data['task']} verify: PASS — ran {len(data['ran'])}, reused {len(data['reused'])} checks; "
-                f"{criteria}; {data['seconds']} s")
-    failed = ", ".join(f"{f['id'].removeprefix('check:')} ({f['reason']})"
-                       + (f" — evidence: {f['evidence']}" if f["evidence"] else "") for f in data["failed"])
-    return f"{data['task']} verify: FAIL {failed}; {criteria}"
+def verify_line(data: dict[str, Any]) -> str | None:
+    from swfactory.app import task_verify as app_verify
+
+    return app_verify.verify_line(data)
 
 
 def _review_started(data: dict[str, Any]) -> dict[str, Any]:
@@ -154,14 +118,7 @@ def task_verify(args: argparse.Namespace) -> Result:
 def review_complete(args: argparse.Namespace) -> Result:
     from swfactory.app import reviews
 
-    if args.file == "-":
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "review.json"
-            path.write_text(sys.stdin.read(), encoding="utf-8")
-            return reviews.complete(args.task, args.review, path, task_context())
-    return reviews.complete(args.task, args.review, Path(args.file).resolve(), task_context())
+    return reviews.complete_from_source(args.task, args.review, args.file, task_context())
 
 
 def task_merge(args: argparse.Namespace) -> Result:

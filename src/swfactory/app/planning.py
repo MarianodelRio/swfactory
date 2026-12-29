@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters.agents import commands as agents
-from swfactory.app import activity, design, replies, reviewers, run_control, spawn, task_catalog, task_context
+from swfactory.app import activity, replies, reviewers, run_control, spawn, task_catalog, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.output import (
@@ -100,7 +100,7 @@ def add_idea(state_dir: Path, text: str, title: str | None = None, from_task: st
     if run is not None:
         origin["agent"] = run["provider"]
     if from_task is not None and from_task.strip():
-        origin["task"] = design.full_id(from_task)
+        origin["task"] = design_model.full_id(from_task)
     if file is not None and file.strip():
         clean_file = file.strip()
         if "\n" in clean_file or "\r" in clean_file:
@@ -254,7 +254,7 @@ def _close_designer(root: Path, run: runs.Run) -> bool:
 def finish_approval(root: Path, change_id: str) -> list[str]:
     """After an approval: close the change's idle designer, unless the approval ran inside it
     (`close_approved_designers` closes that one later)."""
-    change = design.full_id(change_id)
+    change = design_model.full_id(change_id)
     try:
         run = _designer_run(root, change)
     except FactoryError:  # the approval is done: a corrupted planning file must not fail it
@@ -324,7 +324,7 @@ def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[s
 def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Ask the change's designer to revise (used by `task redesign`): its designer when one is known,
     otherwise a fresh designer run on the change in the main checkout."""
-    change = design.full_id(change_id)
+    change = design_model.full_id(change_id)
     problem = run_control.check_text(text)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
@@ -366,7 +366,7 @@ def _group_name(name: str | None) -> str | None:
 
 def set_group(change_id: str, name: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Name the group a change belongs to on the board; no name clears it."""
-    change = design.full_id(change_id)
+    change = design_model.full_id(change_id)
     if not design_model.CHANGE_ID.match(change) or designs.change_folder(ctx.changes_dir, change) is None:
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     group = _group_name(name)
@@ -383,7 +383,7 @@ def set_group(change_id: str, name: str | None, ctx: Context) -> tuple[dict[str,
 
 def set_todo(task_id: str, remove: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Add a task to the to-do list (approved and not started) or take it off."""
-    task_id = design.full_id(task_id)
+    task_id = design_model.full_id(task_id)
     if not remove:
         task = task_catalog.catalog(ctx, sync=False).get(task_id)
         if task is None:

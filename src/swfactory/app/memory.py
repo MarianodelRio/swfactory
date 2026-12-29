@@ -6,6 +6,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from swfactory.store import config
+
 AGENTS_MAX_LINES = 120
 ADR_FILE = re.compile(r"^(\d{4})-.+\.md$")
 SUPERSEDED = re.compile(r"^Status:\s*superseded", re.IGNORECASE | re.MULTILINE)
@@ -77,3 +79,8 @@ def _documents(root: Path) -> list[Path]:
 
 def _finding(kind: str, path: Path, root: Path, detail: str) -> dict[str, str]:
     return {"check": kind, "file": path.relative_to(root).as_posix(), "detail": detail}
+
+
+def check_repo(root: Path) -> dict[str, Any]:
+    """Run `check` using the repository's configured `[docs.adr]` settings."""
+    return check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"])

@@ -295,3 +295,65 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool =
     if record.get("published_at"):
         return f"{branch} is pushed: open its PR or merge it into {base} (the person decides)"
     return f"swfactory task publish {task['id']}"
+
+
+def compact_status(data: dict[str, Any]) -> dict[str, Any]:
+    """Compact projection of `swfactory status`."""
+    rows = []
+    for row in data["tasks"]:
+        kept = {key: row[key] for key in ("id", "state", "next_step")}
+        if "verify_lock" in row:
+            kept["verify_lock"] = row["verify_lock"]
+        if row.get("unpublished"):
+            kept["unpublished"] = True
+        if row.get("merge_requested"):
+            kept["merge_requested"] = True
+        if scanning := row.get("code_scanning"):
+            if scanning["count"]:
+                kept["code_scanning"] = scanning
+        if "why" in row and row["state"] != "done":
+            kept["why"] = app_why.compact_why(row["why"])
+        if "card" in row and row["state"] != "done":
+            kept["card"] = app_why.compact_card(row["card"])
+        rows.append(kept)
+    changes = [{"id": c["id"], "why": app_why.compact_why(c["why"]), "card": app_why.compact_card(c["card"])}
+               for c in (data.get("changes") or [])]
+    return {
+        "summary": data["summary"],
+        "tasks": rows,
+        **({"changes": changes} if "changes" in data else {}),
+        **({"lingering_agents": data["lingering_agents"]} if data.get("lingering_agents") else {}),
+        **({"pilot": data["pilot"]} if "pilot" in data else {}),
+    }
+
+
+def status_markdown(data: dict[str, Any]) -> str:
+    """Human-readable markdown projection of `swfactory status`."""
+    lines: list[str] = []
+    if pilot := data.get("pilot"):
+        mode = pilot.get("mode", "copilot")
+        paused = " (paused)" if pilot.get("paused") else ""
+        engine = pilot.get("engine") or {}
+        err = engine.get("error")
+        busy = mode == "autopilot" or pilot.get("merge_requests")
+        stopped = " (engine stopped)" if busy and not engine.get("running") and not err else ""
+        nxt = (pilot.get("next") or {}).get("text") or ""
+        line = f"Pilot: {mode}{paused}{stopped} · {pilot.get('running', 0)}/{pilot.get('max_running', 2)} · next: {nxt}"
+        if err:
+            line += f" · error: {err}"
+        lines.append(line)
+    for c in data.get("changes") or []:
+        why = c.get("why") or {}
+        text = why.get("text") or ""
+        nxt = why.get("next") or ""
+        lines.append(f"{c['id']}: {text}" + (f" Next: {nxt}" if nxt and nxt != "Nothing." else ""))
+    for row in data.get("tasks") or []:
+        why = row.get("why") or {}
+        text = why.get("text") or row.get("state") or ""
+        nxt = why.get("next") or row.get("next_step") or ""
+        suffix = f" Next: {nxt}" if nxt and nxt != "Nothing to do." else ""
+        lines.append(f"{row['id']} [{row['state']}]: {text}{suffix}")
+    for agent in data.get("lingering_agents") or []:
+        lines.append(f"! {agent['task']}: its {agent['role']} agent is still open; close its terminal when you no "
+                     "longer need it")
+    return "\n".join(lines) if lines else "No tasks."

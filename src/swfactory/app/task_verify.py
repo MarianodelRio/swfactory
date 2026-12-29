@@ -17,6 +17,7 @@ import shutil
 import statistics
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -649,3 +650,55 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     ctx.store.update_task(task_id, apply, "refresh_manual")
     data = {"task": task_id, "acceptance": {ac: json.loads(mask_secrets(json.dumps(refreshed)))}}
     return data, [task_execution.UNCOMMITTED_VERIFY] if dirty else []
+
+
+def acceptance_summary(entries: dict[str, Any]) -> dict[str, Any]:
+    """Criteria verified here, out of all; those left to the PR's CI are not pending."""
+    status = {ac: entry.get("status") for ac, entry in entries.items()}
+    return {"verified": sum(s == "verified" for s in status.values()), "total": len(status),
+            "pending": [ac for ac, s in status.items() if s not in ("verified", "deferred")]}
+
+
+def compact_verify(data: dict[str, Any]) -> dict[str, Any]:
+    """`task verify` after a run; `--manual` and `--refresh` are left as they are."""
+    if "executions" not in data:
+        return data
+    out: dict[str, Any] = {
+        "status": data["status"], "ran": data["ran"], "reused": data["reused"],
+        "failed": [{"id": f["id"], "evidence": f["evidence"]} for f in data["failed"]],
+        "seconds": data["seconds"],
+    }
+    if data.get("quick"):
+        out["quick"] = True
+    if "acceptance" in data:
+        out["acceptance"] = acceptance_summary(data["acceptance"])
+    return out
+
+
+def _format_failed(failed: list[dict[str, Any]], label: str) -> str:
+    return ", ".join(
+        f"{f['id'].removeprefix('check:')} ({f['reason']})"
+        + (f" — {label}: {f['evidence']}" if f["evidence"] else "")
+        for f in failed
+    )
+
+
+def verify_line(data: Mapping[str, Any]) -> str | None:
+    """The one line a person reads after `task verify`; None for `--manual` and `--refresh`."""
+    if "executions" not in data:
+        return None
+    if data.get("quick"):
+        if data["status"] == "pass":
+            return (f"{data['task']} verify --quick: PASS — ran {len(data['ran'])} checks "
+                    f"(no evidence recorded); {data['seconds']} s")
+        return f"{data['task']} verify --quick: FAIL {_format_failed(data['failed'], 'log')}"
+    ac = acceptance_summary(data["acceptance"])
+    criteria = f"AC {ac['verified']}/{ac['total']} verified"
+    if deferred := ac["total"] - ac["verified"] - len(ac["pending"]):
+        criteria += f", {deferred} left to CI"
+    if ac["pending"]:
+        criteria += f" (pending: {', '.join(ac['pending'])})"
+    if data["status"] == "pass":
+        return (f"{data['task']} verify: PASS — ran {len(data['ran'])}, reused {len(data['reused'])} checks; "
+                f"{criteria}; {data['seconds']} s")
+    return f"{data['task']} verify: FAIL {_format_failed(data['failed'], 'evidence')}; {criteria}"

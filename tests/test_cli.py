@@ -260,3 +260,24 @@ def test_importing_dispatch_leaves_the_app_layer_and_yaml_unloaded():
 def test_pilot_retry_takes_a_short_task_id():
     args = dispatch.build_parser().parse_args(["pilot", "retry", "1.1"])
     assert args.task == "CHG-1.1"
+
+
+def test_dispatch_skips_compact_when_line_renders(monkeypatch, capsys):
+    from dataclasses import replace
+
+    monkeypatch.setitem(dispatch.HANDLERS, "task verify", lambda _a: ({"ok": True}, ["heads up"]))
+    monkeypatch.setitem(dispatch.COMMANDS, "task verify",
+                        replace(dispatch.COMMANDS["task verify"], line=lambda _d: "one-line summary"))
+    called = False
+
+    def fail_compact(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("compact() should not run when spec.line formats the output")
+
+    monkeypatch.setattr(dispatch, "compact", fail_compact)
+    code = dispatch.main(["task", "verify", "CHG-1.1"])
+    assert code == 0
+    assert not called
+    assert capsys.readouterr().out == "one-line summary\nwarning: heads up\n"
+

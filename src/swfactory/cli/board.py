@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 
 from swfactory.cli.spec import Command, Group, Result, arg, task_context
-from swfactory.store import config, paths
+from swfactory.store import paths
 
 PORT = arg("--port", type=int, help="default: board.port in .factory/config.toml")
 
@@ -26,11 +26,7 @@ def board_open(args: argparse.Namespace) -> Result:
 def board_serve(args: argparse.Namespace) -> Result:
     from swfactory.board import server
 
-    main_checkout, state = paths.main_checkout(), paths.state_dir()
-    cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    port = cfg["board"]["port"] if args.port is None else args.port
-    server.serve(main_checkout, state, port, Path.home())
-    return {"stopped": True}, []
+    return server.serve_repo(paths.main_checkout(), paths.state_dir(), args.port, Path.home()), []
 
 
 def board_status(args: argparse.Namespace) -> Result:
