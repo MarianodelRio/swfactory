@@ -517,13 +517,30 @@ class Supervisor:
             for line in process.stdout:
                 self.out(line)
 
+    def fresh_setup(self, hook: records.RunSetup) -> tuple[str, dict[str, str]]:
+        """The setup command and its environment as configured now: the run's record is masked, so a password
+        in them would reach the hook as `[redacted]`. The record's copy when the configuration cannot be read."""
+        if not (self.root.name == "state" and self.root.parent.name == ".factory"):
+            return hook["command"], hook.get("env", {})
+        main = self.root.parent.parent
+        task_id = self.subject["id"] if self.subject.get("kind") == "task" else None
+        try:
+            cfg_path = main / ".factory" / "config.toml"
+            cfg = config.load_config(cfg_path) if cfg_path.is_file() else {}
+            command = workspaces.hook(main, cfg, "setup") or hook["command"]
+            branch = hook.get("env", {}).get("SWFACTORY_BRANCH", "")
+            return command, workspaces.hook_env(main, Path(self.cwd), branch, cfg, task_id)
+        except (FactoryError, OSError):
+            return hook["command"], hook.get("env", {})
+
     def run_setup(self, run: runs.Run) -> bool:
         hook = cast(records.RunSetup, run["setup"])
-        self.out(f"[swfactory] setup: {mask_secrets(hook['command'])}\n")
+        command, env = self.fresh_setup(hook)
+        self.out(f"[swfactory] setup: {mask_secrets(command)}\n")
         code: int | None = None
         try:
-            process = subprocess.Popen(workspaces.shell_command(hook["command"]), cwd=self.cwd,
-                                       env={**os.environ, **hook.get("env", {})}, stdin=subprocess.DEVNULL,
+            process = subprocess.Popen(workspaces.shell_command(command), cwd=self.cwd,
+                                       env={**os.environ, **env}, stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                        encoding="utf-8", errors="replace", **system.own_group())
             reader = threading.Thread(target=self.relay, args=(process,), daemon=True)
