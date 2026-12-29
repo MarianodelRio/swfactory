@@ -372,11 +372,20 @@ def revising(root: Path, change_id: str, designers: object = None) -> DesignerRe
     return None
 
 
-def refuse_if_revising(root: Path, change_id: str) -> None:
-    """Approving a design its designer is still editing would bind a half-written one."""
-    if revising(root, change_id):
-        raise FactoryError("design_revising", f"the designer is still revising {change_id}: approve it when it is "
-                           "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
+def refuse_if_revising(root: Path, change_id: str, *, allow_own_run: bool = True) -> None:
+    """Approving a design its designer is still editing would bind a half-written one.
+    The revising designer itself may approve from its own chat once no subagent is open."""
+    mark = revising(root, change_id)
+    if not mark:
+        return
+    if allow_own_run:
+        own_run = os.environ.get(runs.RUN_VARIABLE, "").strip()
+        if own_run == mark["run"]:
+            run = runs.read(root, mark["run"])
+            if run is not None and not runs.has_open_subagent(run):
+                return
+    raise FactoryError("design_revising", f"the designer is still revising {change_id}: approve it when it is "
+                       "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
 
 
 def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[str, Any]:

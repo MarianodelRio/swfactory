@@ -294,3 +294,34 @@ def test_redesign_resumes_designer_closed_on_approval(project, monkeypatch):  # 
     assert data["mode"] == "new_run"
     assert resumed and resumed[0][0] == "sess-closed"
     assert "Add field" in resumed[0][1]
+
+
+def test_revising_designer_can_approve_from_its_own_run_only(live, project, capsys, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    planning._mark_revising(state, "CHG-0012", run)
+    runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
+
+    # No run: refused
+    monkeypatch.delenv(runs.RUN_VARIABLE, raising=False)
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 3 and out["error"]["code"] == "design_revising"
+
+    # Another run: refused
+    monkeypatch.setenv(runs.RUN_VARIABLE, "other-run")
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 3 and out["error"]["code"] == "design_revising"
+
+    # Marked revising run, but with an open subagent: refused
+    monkeypatch.setenv(runs.RUN_VARIABLE, run)
+    runs.record_event(state, run, "SubagentStart", {"agent_id": "sub-1", "agent_type": "Explore"})
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 3 and out["error"]["code"] == "design_revising"
+
+    # Board is still refused even when SWFACTORY_RUN is the marked revising run
+    runs.record_event(state, run, "SubagentStop", {"agent_id": "sub-1", "agent_type": "Explore"})
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert (status, answer["error"]["code"]) == (409, "design_revising")
+
+    # Marked revising run with no open subagent: allowed
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 0, out
