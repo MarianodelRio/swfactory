@@ -6,19 +6,16 @@ read-modify-write inside it, and goes through `mask_secrets`. Unknown keys are k
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Protocol, TypeVar, cast
+from typing import Literal, Protocol
 
 from swfactory.adapters import git
-from swfactory.core import system
-from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.core.output import FactoryError
 from swfactory.domain.records import QuickDocument, QuickEntry
+from swfactory.store.quick import SCHEMA_VERSION as SCHEMA_VERSION
+from swfactory.store.quick import read as read
+from swfactory.store.quick import update as update
 from swfactory.store.state import TaskStore, now
-
-_T = TypeVar("_T")
-SCHEMA_VERSION = 1
 
 
 class _Context(Protocol):
@@ -26,48 +23,6 @@ class _Context(Protocol):
     store: TaskStore
 
     def base(self) -> str | None: ...
-
-
-def _file(state_dir: Path) -> Path:
-    return state_dir / "quick.json"
-
-
-def _defaults() -> QuickDocument:
-    return {"schema_version": SCHEMA_VERSION, "next_id": 1, "entries": []}
-
-
-def read(state_dir: Path) -> QuickDocument:
-    """The whole quick-changes document with defaults filled in; a missing file is an empty document."""
-    path = _file(state_dir)
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return _defaults()
-    except (OSError, ValueError) as exc:
-        raise FactoryError("quick_corrupted", f"{path} is unreadable: {exc}", EXIT_ERROR) from exc
-    if not isinstance(loaded, dict):
-        raise FactoryError("quick_corrupted", f"{path} is not a JSON object", EXIT_ERROR)
-    data = {**_defaults(), **loaded}
-    shapes: dict[str, type] = {"entries": list, "next_id": int}
-    for key, kind in shapes.items():
-        if not isinstance(data[key], kind):
-            raise FactoryError("quick_corrupted", f"{path}: '{key}' has the wrong type", EXIT_ERROR)
-    return cast(QuickDocument, data)
-
-
-def _write(state_dir: Path, data: QuickDocument) -> None:
-    system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
-
-
-def update(state_dir: Path, change: Callable[[QuickDocument], _T]) -> _T:
-    """Read, apply `change` and write back, all under the quick lock. If `change` raises,
-    nothing is written."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with system.exclusive_lock(state_dir / ".quick.mutex"):
-        data = read(state_dir)
-        result = change(data)
-        _write(state_dir, data)
-        return result
 
 
 def _outcome(entry: QuickEntry, ctx: _Context) -> tuple[Literal["merged", "dropped"], str] | None:

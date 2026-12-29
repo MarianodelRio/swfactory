@@ -33,14 +33,14 @@ from swfactory.adapters import git as swgit
 from swfactory.adapters import orca as sworca
 from swfactory.adapters import terminals
 from swfactory.app import models, trust
-from swfactory.app import planning as swplanning
-from swfactory.app import quick_records as swquick_records
 from swfactory.app import spawn as swspawn
 from swfactory.board import daemon as swdaemon
 from swfactory.cli.dispatch import main
 from swfactory.core import system
 from swfactory.domain import records as swrecords
 from swfactory.store import critiques as swcritiques
+from swfactory.store import planning as swplanning
+from swfactory.store import quick as swquick_records
 from swfactory.store import runs as swruns
 from swfactory.store.state import TaskStore, now
 
