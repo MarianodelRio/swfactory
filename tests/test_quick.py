@@ -10,7 +10,11 @@ import pytest
 from conftest import cli, git, worktree_paths
 
 from swfactory.adapters import github as swgithub
-from swfactory.app import planning, quick, quick_records, task_context, task_merges
+from swfactory.app import task_context
+from swfactory.app.design import planning
+from swfactory.app.quick import quick
+from swfactory.app.quick import records as quick_records
+from swfactory.app.task import merges as task_merges
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError

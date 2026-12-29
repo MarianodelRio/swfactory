@@ -8,7 +8,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import planning, sync, task_catalog, task_merges, task_remote_checks
+from swfactory.app import sync
+from swfactory.app.design import planning
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import merges as board_merges

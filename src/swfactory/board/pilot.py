@@ -9,8 +9,9 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import pilot as app_pilot
-from swfactory.app import pilot_facts, task_context
+from swfactory.app import task_context
+from swfactory.app.pilot import facts as pilot_facts
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import cache as board_cache
 from swfactory.board import jobs as board_jobs

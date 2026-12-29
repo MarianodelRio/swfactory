@@ -12,7 +12,7 @@ from launcher_support import fake_environment, make_run
 
 from swfactory.adapters.agents import antigravity
 from swfactory.adapters.agents import antigravity as antigravity_adapter
-from swfactory.app import agent_events
+from swfactory.app.agents import events as agent_events
 from swfactory.store import runs
 
 

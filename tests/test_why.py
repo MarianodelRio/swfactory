@@ -450,8 +450,9 @@ def test_app_why_to_merge_without_ci_is_partial(project, store, capsys) -> None:
 def test_explain_task_explicit_landing_none_does_not_read_lock(project, store, monkeypatch) -> None:  # noqa: F811
     from conftest import TASK
 
-    from swfactory.app import snapshot, task_catalog, task_context
+    from swfactory.app import snapshot, task_context
     from swfactory.app import why as app_why
+    from swfactory.app.task import catalog as task_catalog
     from swfactory.store import locks
 
     ctx = task_context.Context(project.root, store)
@@ -561,8 +562,10 @@ def test_app_why_detects_open_subagent_without_status_key(project, store) -> Non
     from conftest import TASK
     from launcher_support import set_liveness
 
-    from swfactory.app import planning, snapshot, task_catalog, task_context
+    from swfactory.app import snapshot, task_context
     from swfactory.app import why as app_why
+    from swfactory.app.design import planning
+    from swfactory.app.task import catalog as task_catalog
     from swfactory.store import runs
     from swfactory.store.state import empty_state
 

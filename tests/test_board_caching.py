@@ -4,7 +4,9 @@ import yaml
 from conftest import CHANGE, FOLDER
 from test_board_speed import collect, home, twenty, twenty_tasks_design  # noqa: F401
 
-from swfactory.app import task_catalog, task_context, task_status
+from swfactory.app import task_context
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import status as task_status
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
 from swfactory.domain import design_parse

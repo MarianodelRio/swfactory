@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from test_claim_launch import orca_calls
 
-from swfactory.app import improve_run
+from swfactory.app.improve import run as improve_run
 from swfactory.cli.spec import task_context
 from swfactory.core.output import FactoryError
 from swfactory.store import runs

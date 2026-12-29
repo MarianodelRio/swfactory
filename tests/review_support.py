@@ -8,7 +8,10 @@ from pathlib import Path
 
 from conftest import git
 
-from swfactory.app import review_status, reviews, task_catalog, task_context
+from swfactory.app import task_context
+from swfactory.app.review import reviews
+from swfactory.app.review import status as review_status
+from swfactory.app.task import catalog as task_catalog
 from swfactory.cli.dispatch import main
 from swfactory.store.state import TaskStore
 

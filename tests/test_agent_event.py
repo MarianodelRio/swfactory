@@ -8,7 +8,7 @@ import time
 import pytest
 from launcher_support import fake_environment, make_run
 
-from swfactory.app import agent_events
+from swfactory.app.agents import events as agent_events
 from swfactory.store import runs
 
 

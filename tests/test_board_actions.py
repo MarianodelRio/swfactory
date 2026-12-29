@@ -8,15 +8,12 @@ from pathlib import Path
 import pytest
 
 import swfactory
-from swfactory.app import (
-    design,
-    improve_run,
-    pilot,
-    planning,
-    task_approvals,
-    task_claim,
-    task_launch,
-)
+from swfactory.app.design import design, planning
+from swfactory.app.improve import run as improve_run
+from swfactory.app.pilot import pilot
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import launch as task_launch
 from swfactory.app.task_context import Context
 from swfactory.board import server
 from swfactory.board.actions import registry, spec

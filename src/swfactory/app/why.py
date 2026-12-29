@@ -7,21 +7,16 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from swfactory.adapters import names
-from swfactory.app import (
-    activity,
-    design,
-    limits,
-    planning,
-    review_status,
-    snapshot,
-    task_approvals,
-    task_cards,
-    task_cleanup,
-    task_context,
-    task_remote_checks,
-    task_views,
-)
+from swfactory.app import activity, snapshot, task_context
+from swfactory.app.agents import limits
+from swfactory.app.design import design, planning
+from swfactory.app.review import status as review_status
 from swfactory.app.snapshot import RepoSnapshot, TaskExtras
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import cards as task_cards
+from swfactory.app.task import cleanup as task_cleanup
+from swfactory.app.task import remote_checks as task_remote_checks
+from swfactory.app.task import views as task_views
 from swfactory.app.task_context import Context
 from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time

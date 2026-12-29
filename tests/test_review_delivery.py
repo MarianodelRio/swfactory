@@ -16,14 +16,12 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 
-from swfactory.app import (
-    review_status,
-    reviews,
-    run_control,
-    task_catalog,
-    task_context,
-    task_status,
-)
+from swfactory.app import task_context
+from swfactory.app.agents import run_control
+from swfactory.app.review import reviews
+from swfactory.app.review import status as review_status
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import status as task_status
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.store import paths, runs
 from swfactory.store.state import TaskStore, iso

@@ -10,7 +10,11 @@ from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
 from swfactory.adapters.orca import OrcaError
-from swfactory.app import review_status, reviews, task_catalog, task_context, task_recover
+from swfactory.app import task_context
+from swfactory.app.review import reviews
+from swfactory.app.review import status as review_status
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import recover as task_recover
 from swfactory.cli.dispatch import build_parser, main
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain import design_model

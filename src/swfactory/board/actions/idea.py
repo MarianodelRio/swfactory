@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory.app import planning
+from swfactory.app.design import planning
 from swfactory.app.task_context import Context
 from swfactory.board.actions.spec import (
     AGENT,

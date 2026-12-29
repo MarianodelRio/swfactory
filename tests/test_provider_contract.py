@@ -16,7 +16,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
 from swfactory.adapters.agents import commands as agents
 from swfactory.adapters.agents.base import EventOutcome, RepoPlan
-from swfactory.app import limits, tokens
+from swfactory.app.agents import limits, tokens
 from swfactory.app.task_context import Context
 from swfactory.board import collect
 from swfactory.core import system

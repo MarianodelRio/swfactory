@@ -30,7 +30,10 @@ from typing import Any
 import swfactory
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git, github, hosts, orca
-from swfactory.app import init_skills, init_warnings, spawn, trust
+from swfactory.app.agents import spawn
+from swfactory.app.init import skills as init_skills
+from swfactory.app.init import trust
+from swfactory.app.init import warnings as init_warnings
 from swfactory.core import system
 from swfactory.core.output import MASK, FactoryError, mask_secrets
 from swfactory.store import config, paths

@@ -7,7 +7,7 @@ import pytest
 from test_improve_extract import TASK, claude_project_dir, cost_state, seed, tool_use_assistant, write
 
 from swfactory.adapters import telemetry
-from swfactory.app import improve
+from swfactory.app.improve import improve
 from swfactory.store.state import TaskStore, now
 
 FIXTURES = Path(__file__).parent / "fixtures/telemetry"

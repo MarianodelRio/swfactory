@@ -9,7 +9,7 @@ from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import github as swgithub
-from swfactory.app import landing
+from swfactory.app.task import landing
 
 MARK = {"name": "swfactory/evidence", "bucket": "pass"}
 
@@ -49,14 +49,14 @@ def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  
     assert swgithub.pr_checks(1, finished["repo"].root)["status"] == "none"
     finished["repo"].commit("late.txt", "x\n", "base moved")  # merged into the branch: a commit never tested
     git("push", "-q", "origin", "main", cwd=finished["repo"].root)
-    monkeypatch.setattr("swfactory.app.task_execution.run_checks", lambda cwd, ctx: (
+    monkeypatch.setattr("swfactory.app.task.execution.run_checks", lambda cwd, ctx: (
         {"passed": False, "checks": {"test": {"status": "failed"}}, "skipped": []}, []))
     _, out = publish_merge()
     assert not out["data"]["merged"] and "project checks do not pass" in out["data"]["next_step"]
 
 
 def test_a_quick_change_is_marked_only_when_its_checks_hold(project, fake_gh, capsys, monkeypatch):
-    monkeypatch.setattr("swfactory.app.task_execution.run_checks", lambda cwd, ctx: (
+    monkeypatch.setattr("swfactory.app.task.execution.run_checks", lambda cwd, ctx: (
         {"passed": True, "checks": {"test": {"status": "passed"}}, "skipped": []}, []))
 
     def quick_change(number, name, checked):

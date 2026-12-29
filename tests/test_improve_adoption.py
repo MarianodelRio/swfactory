@@ -19,7 +19,7 @@ from test_improve_extract import (
 )
 
 from swfactory.adapters.agents import sessions
-from swfactory.app import improve
+from swfactory.app.improve import improve
 from swfactory.cli.dispatch import main
 from swfactory.cli.registry import COMMANDS
 from swfactory.core.output import FactoryError, compact

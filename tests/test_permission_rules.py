@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from swfactory.adapters.agents import get
-from swfactory.app import trust
+from swfactory.app.init import trust
 
 RULES = ["command(swfactory)", "command(git add)", "command(git commit)", "command(git switch)"]
 

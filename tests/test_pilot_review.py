@@ -15,7 +15,9 @@ from conftest import CHANGE, TASK
 from launcher_support import wait_for
 from test_pilot_engine import _ctx, _make_engine, pilot_repo  # noqa: F401
 
-from swfactory.app import planning, task_claim, task_launch
+from swfactory.app.design import planning
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import launch as task_launch
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import jobs as board_jobs
@@ -51,7 +53,7 @@ def _after_snapshot(monkeypatch: pytest.MonkeyPatch, snapshot: board_cache.Snaps
 def test_pause_or_copilot_after_the_decision_stops_the_action(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, change: str,
 ) -> None:
-    from swfactory.app import pilot as app_pilot
+    from swfactory.app.pilot import pilot as app_pilot
 
     ctx, engine, snapshot, _ = _queued(pilot_repo, monkeypatch)
     _after_snapshot(monkeypatch, snapshot, lambda: app_pilot.set_paused(ctx, True) if change == "pause"
@@ -75,7 +77,7 @@ def test_places_are_counted_again_before_a_start(pilot_repo: Any, monkeypatch: p
 def test_failure_of_an_action_started_before_continue_writes_nothing(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from swfactory.app import pilot as app_pilot
+    from swfactory.app.pilot import pilot as app_pilot
 
     ctx, engine, snapshot, _ = _queued(pilot_repo, monkeypatch)
 
@@ -163,7 +165,7 @@ def test_copilot_recovers_a_broken_pilot_json(pilot_repo: Any, capsys: pytest.Ca
 
 
 def test_new_max_or_quota_keeps_holds_and_says_what_changed(pilot_repo: Any) -> None:
-    from swfactory.app import pilot as app_pilot
+    from swfactory.app.pilot import pilot as app_pilot
 
     ctx = _ctx(pilot_repo)
     app_pilot.set_mode(ctx, "autopilot", confirm=True)

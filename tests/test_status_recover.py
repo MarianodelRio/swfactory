@@ -6,7 +6,7 @@ from conftest import FOLDER, TASK, build_once, cli
 from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
-from swfactory.app import task_status
+from swfactory.app.task import status as task_status
 from swfactory.cli.dispatch import main
 from swfactory.domain.task_states import transition
 from swfactory.store import runs

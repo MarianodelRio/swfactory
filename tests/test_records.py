@@ -16,7 +16,10 @@ from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 from review_support import commit_work, prove
 
-from swfactory.app import planning, pr_body, quick_records, review_status
+from swfactory.app.design import planning
+from swfactory.app.quick import records as quick_records
+from swfactory.app.review import status as review_status
+from swfactory.app.task import pr_body
 from swfactory.cli.spec import task_context
 from swfactory.domain import review_policy
 from swfactory.domain.records import (

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from swfactory.app import init_skills, trust
+from swfactory.app.init import skills as init_skills
+from swfactory.app.init import trust
 from swfactory.cli.dispatch import main
 
 
@@ -469,7 +470,7 @@ def test_the_init_skill_asks_for_code_scanning_only_when_it_is_used():
 
 
 def test_doctor_reports_machine_cores_and_memory(project, capsys, monkeypatch):
-    from swfactory.app import facts
+    from swfactory.app.init import facts
 
     with monkeypatch.context() as mp:
         mp.setattr(facts.os, "cpu_count", lambda: 4)
@@ -539,7 +540,7 @@ def test_doctor_setup_hint(project, capsys):
 
 
 def test_doctor_warns_trust_and_permissions_only_for_configured_agents(project, monkeypatch, capsys):
-    from swfactory.app import trust
+    from swfactory.app.init import trust
 
     home = Path.home()
 
@@ -578,7 +579,8 @@ def test_doctor_warns_trust_and_permissions_only_for_configured_agents(project, 
 
 
 def test_doctor_reads_config_and_datastore_warning_once(project, monkeypatch):
-    from swfactory.app import init, init_warnings
+    from swfactory.app.init import init
+    from swfactory.app.init import warnings as init_warnings
     from swfactory.store import config
 
     _verify_config(project.root, '[agents]\nlead = "claude"\n[checks]\ntest = "pytest"\n')

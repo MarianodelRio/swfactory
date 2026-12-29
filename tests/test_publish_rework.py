@@ -7,7 +7,9 @@ from test_publish import done as finished  # noqa: F401
 from test_publish_ci import merges
 from test_publish_ci import opened as opened  # noqa: F401
 
-from swfactory.app import landing, task_merges, task_recover
+from swfactory.app.task import landing
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import recover as task_recover
 from swfactory.cli.spec import task_context
 from swfactory.core.output import FactoryError
 

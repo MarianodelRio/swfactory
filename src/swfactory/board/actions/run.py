@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory.app import run_control, spawn
+from swfactory.app.agents import run_control, spawn
 from swfactory.app.task_context import Context
 from swfactory.board.actions.spec import Action, Params, Result, text
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError

@@ -6,7 +6,8 @@ from review_support import commit_work, deliver_review, prove, report_data
 from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
-from swfactory.app import review_status, task_context
+from swfactory.app import task_context
+from swfactory.app.review import status as review_status
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
 from swfactory.store.state import TaskStore

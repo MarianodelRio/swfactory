@@ -40,7 +40,7 @@
 1. Subclass `TerminalOpener` in `src/swfactory/adapters/terminals.py` (the only module allowed to run terminal programs,
    see `PROCESS_ALLOWLIST` in `tests/test_structure.py`), setting non-empty `name` and `label`, implementing `available()` and `open()`, and
    overriding `require()`, `focus()`, `close()`, `opened_message()`, or `conversation_message()` only where needed.
-2. Register the class in `NAMED` in `src/swfactory/adapters/hosts.py` (`store/config.py`, `app/report.py`, and `app/spawn.py` read from it;
+2. Register the class in `NAMED` in `src/swfactory/adapters/hosts.py` (`store/config.py`, `app/report.py`, and `app/agents/spawn.py` read from it;
    keep `AUTO_FIRST` unchanged unless it should take precedence under `[terminal] open = "auto"`).
 3. Add unit tests (e.g., in `tests/test_terminals.py`, guarding any new external program in `tests/conftest.py`) and
    run `tests/test_hosts.py` and `tests/test_host_contract.py`.
@@ -114,7 +114,7 @@ holds only plural/context entries).
 ## Known pitfalls
 
 - Codex's reasoning content is usually encrypted and its session schema drifts across `codex-cli`
-  versions — `app/improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
+  versions — `app/improve/improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
   (2026-10-28, CHG around `/factory-improve`)
 - When agents run long commands (large test runs such as `-m unit` or full-suite checks during large refactors, or builds), they use their client's background mechanism and wait
   for the single result instead of polling the output; the lead's rule is in

@@ -12,7 +12,10 @@ from test_review_runs import ctx as review_ctx  # noqa: F401
 from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory.app import improve_run, init_skills, planning, task_context
+from swfactory.app import task_context
+from swfactory.app.design import planning
+from swfactory.app.improve import run as improve_run
+from swfactory.app.init import skills as init_skills
 from swfactory.cli.spec import task_context as cli_context
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import config, runs

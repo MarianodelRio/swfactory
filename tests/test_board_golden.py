@@ -25,19 +25,15 @@ from conftest import TASK
 from test_board import get, home, live, post  # noqa: F401
 
 import swfactory
-from swfactory.app import (
-    design,
-    improve_run,
-    pilot,
-    planning,
-    reviewers,
-    run_control,
-    spawn,
-    task_approvals,
-    task_cards,
-    task_claim,
-    task_launch,
-)
+from swfactory.app.agents import run_control, spawn
+from swfactory.app.design import design, planning
+from swfactory.app.improve import run as improve_run
+from swfactory.app.pilot import pilot
+from swfactory.app.review import reviewers
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import cards as task_cards
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import launch as task_launch
 from swfactory.app.task_context import Context
 from swfactory.board import daemon, server
 from swfactory.board import template as board_page

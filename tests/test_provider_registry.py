@@ -18,7 +18,7 @@ from swfactory.adapters.agents.antigravity import Antigravity
 from swfactory.adapters.agents.base import EventOutcome
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
-from swfactory.app import agent_events
+from swfactory.app.agents import events as agent_events
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.store import config, runs
 

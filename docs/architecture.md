@@ -87,12 +87,12 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 
 Application workflows and use cases; may import `core/` through `store/`.
 
-- **Tasks & context**: `app/task_context.py`, `app/task_catalog.py`, `app/task_claim.py`, `app/task_launch.py`, `app/task_branch.py`, `app/task_blocks.py`, `app/task_recover.py`, `app/task_resume.py`, `app/task_finish.py`, `app/task_publish.py`, `app/task_merges.py`, `app/task_cleanup.py`, `app/task_show.py`, `app/task_status.py`, `app/task_views.py`, `app/task_cards.py`, `app/why.py`, `app/snapshot.py` (the records `why` and the Pilot pass around).
-- **Verification, freshness & approvals**: `app/task_execution.py`, `app/task_verify.py`, `app/task_evidence.py`, `app/task_approvals.py`, `app/task_remote_checks.py`, `app/freshness.py` (ADR 0002 incoming-file rule, runs no `git` itself), `app/memory.py` (`swfactory memory check`).
-- **Reviews & landing**: `app/reviews.py`, `app/review_status.py`, `app/reviewers.py`, `app/landing.py` (serial per-repo PR merge), `app/pr_body.py`, `app/sync.py`.
-- **Design, planning & quick mode**: `app/design.py` (with `command_check.py`), `app/planning.py`, `app/quick.py`, `app/quick_records.py`.
-- **Agent runs, events & measurement**: `app/spawn.py` (creates run record, `runs/<id>.prompt`, opens terminal), `app/run_control.py` (client half of the launcher control channel), `app/replies.py` (`swfactory agent reply`), `app/agent_events.py` (`swfactory agent-event`), `app/activity.py`, `app/limits.py`, `app/tokens.py`, `app/models.py`, `app/improve.py`, `app/improve_run.py`.
-- **Setup, doctor, workspaces & report**: `app/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/facts.py`, `app/trust.py`, `app/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot.py` (with `pilot_facts.py`, `pilot_actions.py`).
+- **Tasks & context**: `app/task_context.py`, `app/task/catalog.py`, `app/task/claim.py`, `app/task/launch.py`, `app/task/branch.py`, `app/task/blocks.py`, `app/task/recover.py`, `app/task/resume.py`, `app/task/finish.py`, `app/task/publish.py`, `app/task/merges.py`, `app/task/cleanup.py`, `app/task/show.py`, `app/task/status.py`, `app/task/views.py`, `app/task/cards.py`, `app/why.py`, `app/snapshot.py` (the records `why` and the Pilot pass around).
+- **Verification, freshness & approvals**: `app/task/execution.py`, `app/task/verify.py`, `app/task/evidence.py`, `app/task/approvals.py`, `app/task/remote_checks.py`, `app/task/freshness.py` (ADR 0002 incoming-file rule, runs no `git` itself), `app/memory.py` (`swfactory memory check`).
+- **Reviews & landing**: `app/review/reviews.py`, `app/review/status.py`, `app/review/reviewers.py`, `app/task/landing.py` (serial per-repo PR merge), `app/task/pr_body.py`, `app/sync.py`.
+- **Design, planning & quick mode**: `app/design/design.py` (with `command_check.py`), `app/design/planning.py`, `app/quick/quick.py`, `app/quick/records.py`.
+- **Agent runs, events & measurement**: `app/agents/spawn.py` (creates run record, `runs/<id>.prompt`, opens terminal), `app/agents/run_control.py` (client half of the launcher control channel), `app/agents/replies.py` (`swfactory agent reply`), `app/agents/events.py` (`swfactory agent-event`), `app/activity.py`, `app/agents/limits.py`, `app/agents/tokens.py`, `app/agents/models.py`, `app/improve/improve.py`, `app/improve/run.py`.
+- **Setup, doctor, workspaces & report**: `app/init/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/init/facts.py`, `app/init/trust.py`, `app/init/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot/pilot.py` (with `pilot_facts.py`, `pilot_actions.py`).
 
 ### `supervisor/` (layer 5)
 
@@ -122,7 +122,7 @@ Command-line interface; may import `core/` through `board/`. No business logic l
 
 ### `entry.py` (layer 8)
 
-Top-level package entry point (`entry.py`, `__main__.py`); may import any layer. `entry.py` handles `swfactory agent-event <event>` (via `app/agent_events.py`) before `cli.dispatch` is imported so agent hooks stay fast and silent.
+Top-level package entry point (`entry.py`, `__main__.py`); may import any layer. `entry.py` handles `swfactory agent-event <event>` (via `app/agents/events.py`) before `cli.dispatch` is imported so agent hooks stay fast and silent.
 
 ## Agent providers
 
@@ -148,7 +148,7 @@ where every default means "nothing") living under `src/swfactory/adapters/agents
 
 Core modules must not name a provider: `tests/test_structure.py` (`test_no_new_provider_literals`,
 `ALLOWED_PROVIDER_LITERALS`) fails if a provider name literal appears outside `src/swfactory/adapters/agents/`, and
-the existing allow-list only shrinks. What is left there is on purpose: `app/improve.py` puts each agent's evidence
+the existing allow-list only shrinks. What is left there is on purpose: `app/improve/improve.py` puts each agent's evidence
 together, and `adapters/orca.py` uses Orca's ids for the agents.
 
 ## Terminal openers and workspace hosts
@@ -165,14 +165,14 @@ Two narrow ports decouple launching terminals and host-side workspace decoration
 Both registries live in `adapters/hosts.py` so `adapters/terminals.py`, `adapters/workspace_host.py`, and `adapters/orca.py` do not import each other
 (`tests/test_structure.py` forbids import cycles): `NAMED` and `AUTO_FIRST` (with `opener_names()`, `opener()`, and
 `is_os_opener()`) for openers, and `HOSTS` (with `host()`, `usable_hosts()`, and the delegation helpers) for workspace
-hosts. `store/config.py`, `app/report.py`, and `app/spawn.py` read opener choices from `adapters/hosts.py`.
+hosts. `store/config.py`, `app/report.py`, and `app/agents/spawn.py` read opener choices from `adapters/hosts.py`.
 
 Orca implements both ports in `adapters/orca.py`: `OrcaTerminal` wraps `orca terminal create|switch|close` and `orca.ready`,
 while `OrcaHost` wraps `show_external_worktrees`, sidebar cards (`update_card` and `CARDS`), PR links
 (`link_pull_request`), opening the board URL in an Orca tab (`open_url`), and the agent accounts it manages with
 their usage (`accounts`, read by `Context.accounts`, Claude's transcript folders and init's trust facts).
 
-The rest stays Orca-only on purpose: Orca's model catalog (`app/models.py`), `doctor`/`init`/`report`
+The rest stays Orca-only on purpose: Orca's model catalog (`app/agents/models.py`), `doctor`/`init`/`report`
 Orca facts and plan actions, `orca.yaml` and `ORCA_*` hook variables, and legacy `orca_id` path handling in
 `app/workspaces.py`. Worktree creation/removal (`app/workspaces.py`) and setup/archive hooks remain swfactory's own Git and
 shell logic, and nothing reads or sends terminal text.
@@ -194,7 +194,7 @@ diagram (design → approve → build → verify → review → publish → done
 2. The launcher claims the run, starts the agent in that terminal and keeps the record current.
    Liveness (status, board, `recover`) is `runs.liveness` of the recorded run, never Orca's terminal list.
 3. `task resume` after a usage limit sends `restart` to the launcher of each stopped agent
-   (`run_control.control` in `app/run_control.py`); a run that already ended but knows its session gets a new run whose launcher
+   (`run_control.control` in `app/agents/run_control.py`); a run that already ended but knows its session gets a new run whose launcher
    resumes that session (`resume_session`); one with no session keeps the task blocked
    (`--relaunch`). `--relaunch` and `recover --replace` first stop the live runs (`run_control.stop`) and
    check that none is alive. On an interrupted task (or one `in_progress`/`in_review` whose lead run

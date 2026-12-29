@@ -13,7 +13,10 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import github
-from swfactory.app import planning, sync, task_context, task_merges, task_remote_checks
+from swfactory.app import sync, task_context
+from swfactory.app.design import planning
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import merges as board_merges

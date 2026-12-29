@@ -42,7 +42,8 @@ from typing import Any, cast
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import commands as agents
-from swfactory.app import run_control, workspaces
+from swfactory.app import workspaces
+from swfactory.app.agents import run_control
 from swfactory.core import system
 from swfactory.core.output import (
     EXIT_CONFLICT,

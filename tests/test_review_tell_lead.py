@@ -8,7 +8,10 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 
-from swfactory.app import reviews, run_control, task_catalog, why
+from swfactory.app import why
+from swfactory.app.agents import run_control
+from swfactory.app.review import reviews
+from swfactory.app.task import catalog as task_catalog
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import card
 from swfactory.store import runs

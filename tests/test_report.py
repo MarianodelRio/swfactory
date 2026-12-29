@@ -11,7 +11,9 @@ import pytest
 from conftest import set_home
 
 from swfactory.adapters.agents import get
-from swfactory.app import init_warnings, report, trust
+from swfactory.app import report
+from swfactory.app.init import trust
+from swfactory.app.init import warnings as init_warnings
 from swfactory.cli.dispatch import main
 
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
@@ -257,7 +259,7 @@ def test_default_board_port_is_omitted(project: Any, capsys: pytest.CaptureFixtu
 
 
 def test_template_drift(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
-    from swfactory.app import init_skills
+    from swfactory.app.init import skills as init_skills
 
     (project.root / ".factory").mkdir()
     for rel, text in init_skills.skill_files().items():
@@ -506,7 +508,7 @@ def test_windows_paths_match_in_any_case_and_slash() -> None:
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="needs permissions that are enforced")
 def test_an_unreadable_template_file_still_exits_zero(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
-    from swfactory.app import init_skills
+    from swfactory.app.init import skills as init_skills
 
     (project.root / ".factory").mkdir()
     rel = next(rel for rel, text in init_skills.skill_files().items() if init_skills.MARK.search(text))

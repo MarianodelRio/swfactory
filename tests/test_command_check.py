@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory.app import command_check
+from swfactory.app.init import command_check
 from swfactory.core import system
 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="there is no exec bit on Windows")
@@ -268,7 +268,7 @@ def test_report_reads_checks_in_their_cwd_and_masks_the_command(tmp_path, tools)
 
 def test_the_makefile_is_named_as_on_disk_whatever_the_filesystem(tmp_path, monkeypatch):
     """On macOS and Windows `makefile` also finds `Makefile`: the finding must name the real file."""
-    from swfactory.app import command_check
+    from swfactory.app.init import command_check
 
     (tmp_path / "Makefile").write_text("build:\n\ttrue\n")
     real_is_file = Path.is_file

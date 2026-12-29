@@ -22,16 +22,13 @@ from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import github, orca
-from swfactory.app import (
-    planning,
-    review_status,
-    run_control,
-    spawn,
-    task_claim,
-    task_context,
-    task_merges,
-    task_remote_checks,
-)
+from swfactory.app import task_context
+from swfactory.app.agents import run_control, spawn
+from swfactory.app.design import planning
+from swfactory.app.review import status as review_status
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
 from swfactory.board import daemon, details, timeline, usage, watch

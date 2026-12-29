@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from swfactory.app import init_detect
+from swfactory.app.init import detect as init_detect
 from swfactory.core import system
 
 

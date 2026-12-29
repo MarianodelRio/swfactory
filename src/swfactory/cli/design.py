@@ -49,7 +49,7 @@ SHOWN = Compact(_design, ("tasks", "problems", "command_warnings"))
 
 
 def design_register(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     state = state_dir() if args.change is None and args.idea else None  # only retiring an idea needs it
     return design.reserve_or_register(args.change, args.slug, args.idea, paths.changes_dir(), paths.main_checkout(),
@@ -57,7 +57,7 @@ def design_register(args: argparse.Namespace) -> Result:
 
 
 def design_show(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     store = TaskStore(state_dir())
     main = paths.main_checkout()
@@ -66,14 +66,14 @@ def design_show(args: argparse.Namespace) -> Result:
 
 
 def design_critique_start(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique start")
     return design.start_critique(args.change, changes, state_dir(), args.agent), []
 
 
 def design_critique_result(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique result")
     return design.record_critique(args.change, changes, state_dir(), args.round, args.verdict,
@@ -81,7 +81,7 @@ def design_critique_result(args: argparse.Namespace) -> Result:
 
 
 def design_approve(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     main = paths.main_checkout()
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
@@ -105,7 +105,7 @@ def design_approve(args: argparse.Namespace) -> Result:
 
 
 def design_reject(args: argparse.Namespace) -> Result:
-    from swfactory.app import design
+    from swfactory.app.design import design
 
     main = paths.main_checkout()
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "reject", fallback_to_main=False)

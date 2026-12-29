@@ -12,7 +12,7 @@ from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import github as swgithub
-from swfactory.app import task_recover
+from swfactory.app.task import recover as task_recover
 from swfactory.board import collect, timeline
 from swfactory.cli.spec import task_context as make_ctx
 from swfactory.core.output import FactoryError
@@ -254,7 +254,7 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
 
     from launcher_support import FakeLauncher
 
-    from swfactory.app import task_launch
+    from swfactory.app.task import launch as task_launch
     from swfactory.board import cache as board_cache
     from swfactory.board import jobs as board_jobs
     from swfactory.board import pilot as board_pilot

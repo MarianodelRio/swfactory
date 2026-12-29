@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.app import design
-from swfactory.app import pilot as app_pilot
+from swfactory.app.design import design
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache

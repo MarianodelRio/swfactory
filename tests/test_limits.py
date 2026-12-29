@@ -14,15 +14,13 @@ from test_claim_launch import orca_calls
 
 import swfactory
 from swfactory.adapters import orca
-from swfactory.app import (
-    improve,
-    limits,
-    reviews,
-    task_cards,
-    task_catalog,
-    task_context,
-    task_resume,
-)
+from swfactory.app import task_context
+from swfactory.app.agents import limits
+from swfactory.app.improve import improve
+from swfactory.app.review import reviews
+from swfactory.app.task import cards as task_cards
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import resume as task_resume
 from swfactory.core import clock
 from swfactory.core.output import FactoryError
 from swfactory.domain import limit_text, task_states
@@ -276,7 +274,7 @@ def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(workin
     from types import SimpleNamespace
 
     from swfactory.adapters.agents import get
-    from swfactory.app import agent_events
+    from swfactory.app.agents import events as agent_events
     from swfactory.store import runs
     from swfactory.supervisor import launcher
 

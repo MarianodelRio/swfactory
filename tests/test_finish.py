@@ -7,7 +7,8 @@ from review_support import deliver_review, report_data
 from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
 
-from swfactory.app import task_catalog, task_context
+from swfactory.app import task_context
+from swfactory.app.task import catalog as task_catalog
 from swfactory.cli.dispatch import main
 from swfactory.store.state import TaskStore
 
@@ -70,7 +71,9 @@ def test_finish_happy_path(ready_to_finish, fake_orca, capsys):
 @pytest.mark.parametrize("key", ["paths", "behavior_paths"])
 @pytest.mark.parametrize("policy_changed", [False, True])
 def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_path, key, policy_changed):
-    from swfactory.app import review_status, reviews, task_finish
+    from swfactory.app.review import reviews
+    from swfactory.app.review import status as review_status
+    from swfactory.app.task import finish as task_finish
     from swfactory.core.output import FactoryError
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]

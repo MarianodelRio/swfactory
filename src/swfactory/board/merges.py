@@ -7,7 +7,8 @@ from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from swfactory.app import task_catalog, task_merges
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import merges as task_merges
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets

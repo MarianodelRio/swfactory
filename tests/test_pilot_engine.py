@@ -13,15 +13,13 @@ from typing import Any
 import pytest
 from conftest import CHANGE, DESIGN, TASK, cli, set_home
 
-from swfactory.app import (
-    landing,
-    planning,
-    task_claim,
-    task_context,
-    task_launch,
-    task_publish,
-    task_resume,
-)
+from swfactory.app import task_context
+from swfactory.app.design import planning
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import landing
+from swfactory.app.task import launch as task_launch
+from swfactory.app.task import publish as task_publish
+from swfactory.app.task import resume as task_resume
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import daemon as board_daemon
@@ -298,7 +296,7 @@ def test_crash_between_claim_and_launch_is_never_claimed_again(
 
 def cli_why(repo: Any, ctx: task_context.Context) -> tuple[str, str]:
     """The `why` of the task as `swfactory status` computes it, and its words."""
-    from swfactory.app import task_status
+    from swfactory.app.task import status as task_status
 
     rows = task_status.status(_ctx(repo))[0]["tasks"]
     found = next(r for r in rows if r["id"] == TASK)["why"]
@@ -367,7 +365,7 @@ def test_failure_retried_1_5_15_then_held_and_why_pilot_held(
     # `swfactory status --json` shows `pilot_held`
     assert main(["status", "--json"]) == 0
     # Flush capsys via capsys fixture? Let's call app.task_status directly too:
-    from swfactory.app import task_status
+    from swfactory.app.task import status as task_status
     status_data, _ = task_status.status(ctx)
     row = next(r for r in status_data["tasks"] if r["id"] == TASK)
     assert row["why"]["code"] == "pilot_held"
@@ -875,8 +873,8 @@ def test_engine_thread_retries_lock_and_takes_over_when_released(
 def test_board_pilot_status_and_status_give_same_next(
     pilot_repo: Any, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from swfactory.app import pilot as app_pilot
-    from swfactory.app import task_status
+    from swfactory.app.pilot import pilot as app_pilot
+    from swfactory.app.task import status as task_status
 
     ctx = _ctx(pilot_repo)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})

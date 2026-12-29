@@ -22,7 +22,9 @@ from test_board import (  # noqa: F401
     working,
 )
 
-from swfactory.app import design, planning, run_control, spawn, task_context
+from swfactory.app import task_context
+from swfactory.app.agents import run_control, spawn
+from swfactory.app.design import design, planning
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
 

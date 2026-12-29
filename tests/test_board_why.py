@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from test_board import collect, home, run_page, working  # noqa: F401
 
-from swfactory.app import planning
+from swfactory.app.design import planning
 from swfactory.domain import why as domain_why
 
 

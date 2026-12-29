@@ -12,7 +12,8 @@ from test_init import plan
 
 from swfactory.adapters import hosts, orca, workspace_host
 from swfactory.adapters.agents import get
-from swfactory.app import init_detect, trust
+from swfactory.app.init import detect as init_detect
+from swfactory.app.init import trust
 
 
 @pytest.fixture

@@ -1379,7 +1379,7 @@ def _module_tests(tests_dir: Path, path: Path, notes: list[str]) -> set[str]:
     area = sorted(p.name for p in tests_dir.glob(f"test_{stem.split('_')[0]}*.py"))
     if len(area) <= CHECK_AREA_LIMIT:
         found.update(area)
-    module = ".".join(path.with_suffix("").parts[1:])  # swfactory.app.init_detect
+    module = ".".join(path.with_suffix("").parts[1:])  # swfactory.app.init.detect
     importing = sorted(p.name for p in tests_dir.glob("test_*.py") if module in _imported_modules(p))
     if len(importing) <= CHECK_IMPORT_LIMIT:
         found.update(importing)

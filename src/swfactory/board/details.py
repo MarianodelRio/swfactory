@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import design, tokens
+from swfactory.app.agents import tokens
+from swfactory.app.design import design
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import design_model, design_parse

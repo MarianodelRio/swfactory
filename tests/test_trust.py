@@ -1,4 +1,4 @@
-"""First-time trust (swfactory.app.trust): only on files inside tmp folders (conftest points HOME and
+"""First-time trust (swfactory.app.init.trust): only on files inside tmp folders (conftest points HOME and
 CODEX_HOME there)."""
 
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from swfactory.adapters.agents import get
-from swfactory.app import trust
+from swfactory.app.init import trust
 
 MAIN = Path("/work/repo")
 

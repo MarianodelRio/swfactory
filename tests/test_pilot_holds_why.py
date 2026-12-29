@@ -5,7 +5,11 @@ from __future__ import annotations
 from conftest import TASK
 from test_board import collect, home, working  # noqa: F401
 
-from swfactory.app import pilot_facts, planning, snapshot, task_context, task_show, task_status
+from swfactory.app import snapshot, task_context
+from swfactory.app.design import planning
+from swfactory.app.pilot import facts as pilot_facts
+from swfactory.app.task import show as task_show
+from swfactory.app.task import status as task_status
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import TaskStore
 

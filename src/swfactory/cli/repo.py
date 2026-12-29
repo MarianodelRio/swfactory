@@ -13,19 +13,19 @@ from swfactory.store.state import TaskStore
 
 
 def _status(data: dict[str, Any]) -> dict[str, Any]:
-    from swfactory.app import task_status
+    from swfactory.app.task import status as task_status
 
     return task_status.compact_status(data)
 
 
 def _status_markdown(data: dict[str, Any]) -> str:
-    from swfactory.app import task_status
+    from swfactory.app.task import status as task_status
 
     return task_status.status_markdown(data)
 
 
 def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
-    from swfactory.app import improve
+    from swfactory.app.improve import improve
 
     return improve.compact_extract(data)
 
@@ -37,7 +37,7 @@ def memory_check(args: argparse.Namespace) -> Result:
 
 
 def improve_extract(args: argparse.Namespace) -> Result:
-    from swfactory.app import improve
+    from swfactory.app.improve import improve
 
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
@@ -46,7 +46,7 @@ def improve_extract(args: argparse.Namespace) -> Result:
 
 
 def improve_audit(args: argparse.Namespace) -> Result:
-    from swfactory.app import improve
+    from swfactory.app.improve import improve
 
     return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
 
@@ -110,19 +110,19 @@ IMPROVE = Group(
 )
 
 def status_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_status
+    from swfactory.app.task import status as task_status
 
     return task_status.status(task_context(), full=args.full)
 
 
 def sync_command(_: argparse.Namespace) -> Result:
-    from swfactory.app import task_branch
+    from swfactory.app.task import branch as task_branch
 
     return task_branch.sync_command(task_context())
 
 
 def check_command(_: argparse.Namespace) -> Result:
-    from swfactory.app import task_execution
+    from swfactory.app.task import execution as task_execution
 
     return task_execution.run_checks(paths.repo_root(), task_context())
 

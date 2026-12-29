@@ -21,39 +21,32 @@ from typing import Any
 import pytest
 from test_compact import GENERIC, LONG, SHAPED
 
-from swfactory.app import (
-    agent_events,
-    design,
-    improve,
-    init,
-    memory,
-    models,
-    pilot,
-    planning,
-    quick,
-    replies,
-    report,
-    reviews,
-    run_control,
-    task_approvals,
-    task_blocks,
-    task_branch,
-    task_catalog,
-    task_claim,
-    task_cleanup,
-    task_execution,
-    task_finish,
-    task_launch,
-    task_merges,
-    task_publish,
-    task_recover,
-    task_remote_checks,
-    task_resume,
-    task_show,
-    task_status,
-    task_verify,
-    trial,
-)
+from swfactory.app import memory, report
+from swfactory.app.agents import events as agent_events
+from swfactory.app.agents import models, replies, run_control
+from swfactory.app.design import design, planning
+from swfactory.app.improve import improve
+from swfactory.app.init import init, trial
+from swfactory.app.pilot import pilot
+from swfactory.app.quick import quick
+from swfactory.app.review import reviews
+from swfactory.app.task import approvals as task_approvals
+from swfactory.app.task import blocks as task_blocks
+from swfactory.app.task import branch as task_branch
+from swfactory.app.task import catalog as task_catalog
+from swfactory.app.task import claim as task_claim
+from swfactory.app.task import cleanup as task_cleanup
+from swfactory.app.task import execution as task_execution
+from swfactory.app.task import finish as task_finish
+from swfactory.app.task import launch as task_launch
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import publish as task_publish
+from swfactory.app.task import recover as task_recover
+from swfactory.app.task import remote_checks as task_remote_checks
+from swfactory.app.task import resume as task_resume
+from swfactory.app.task import show as task_show
+from swfactory.app.task import status as task_status
+from swfactory.app.task import verify as task_verify
 from swfactory.app.task_context import Context
 from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page
@@ -228,9 +221,12 @@ def _dump_parser(parser: argparse.ArgumentParser, *, help_text: str | None = Non
     }
 
 
+_BUILD_PARSER = cli.build_parser  # the real builder: `_reuse_parser` replaces `cli.build_parser` with the cache
+
+
 @cache
 def _shared_parser() -> cli.Parser:
-    return cli.build_parser()
+    return _BUILD_PARSER()
 
 
 @contextmanager

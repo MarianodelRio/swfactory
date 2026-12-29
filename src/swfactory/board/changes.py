@@ -9,7 +9,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import activity, design
+from swfactory.app import activity
+from swfactory.app.design import design
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets

@@ -11,7 +11,10 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
-from swfactory.app import landing, task_cleanup, task_merges, task_publish
+from swfactory.app.task import cleanup as task_cleanup
+from swfactory.app.task import landing
+from swfactory.app.task import merges as task_merges
+from swfactory.app.task import publish as task_publish
 from swfactory.cli.spec import task_context
 
 
@@ -397,7 +400,7 @@ def test_auto_cleanup_off_leaves_idle_agent_and_workspace_open(finished, fake_or
 def test_explicit_cleanup_retires_idle_agents_immediately(finished, fake_orca, capsys):  # noqa: F811
     from launcher_support import FakeLauncher
 
-    from swfactory.app import task_cleanup
+    from swfactory.app.task import cleanup as task_cleanup
     from swfactory.store import runs
 
     set_git(finished["repo"], cleanup=False)

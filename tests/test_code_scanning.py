@@ -10,7 +10,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as swgit
 from swfactory.adapters import github as swgithub
-from swfactory.app import landing
+from swfactory.app.task import landing
 
 PR_REF, PR_HEAD_REF, BASE_REF = "refs/pull/1/merge", "refs/pull/1/head", "refs/heads/main"
 
@@ -273,7 +273,7 @@ def test_status_with_off_reads_nothing(finished, fake_gh, capsys):  # noqa: F811
 
 
 def test_the_scanning_view_names_the_policy():
-    view = __import__("swfactory.app.task_remote_checks", fromlist=["x"]).code_scanning_view
+    view = __import__("swfactory.app.task.remote_checks", fromlist=["x"]).code_scanning_view
     scan_ok = {"status": "ok", "new": [alert(1)], "count": 1}
     pr = {"number": 4, "url": "https://github.com/o/r/pull/4"}
     assert view("block", scan_ok, pr)["blocked"] is True and view("warn", scan_ok, pr)["blocked"] is False
@@ -285,7 +285,7 @@ def test_the_scanning_view_names_the_policy():
 
 
 def test_the_live_check_reads_alerts_at_the_head_of_the_task_branch(monkeypatch, tmp_path):
-    from swfactory.app import task_remote_checks
+    from swfactory.app.task import remote_checks as task_remote_checks
 
     seen: dict[str, object] = {}
     monkeypatch.setattr(task_remote_checks.task_context, "task_config",

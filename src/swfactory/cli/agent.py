@@ -20,7 +20,7 @@ def agent_root() -> Path:
 
 
 def agent_run(args: argparse.Namespace) -> Result:
-    from swfactory.app import reviews
+    from swfactory.app.review import reviews
     from swfactory.supervisor import launcher
 
     root = paths.state_dir(args.repo) if args.repo else agent_root()
@@ -28,26 +28,26 @@ def agent_run(args: argparse.Namespace) -> Result:
 
 
 def agent_status(args: argparse.Namespace) -> Result:
-    from swfactory.app import run_control
+    from swfactory.app.agents import run_control
 
     return run_control.status(agent_root(), args.run_id), []
 
 
 def agent_open(args: argparse.Namespace) -> Result:
-    from swfactory.app import task_launch
+    from swfactory.app.task import launch as task_launch
 
     return task_launch.open_run(args.run_id, task_context())
 
 
 def agent_reply(args: argparse.Namespace) -> Result:
-    from swfactory.app import replies
+    from swfactory.app.agents import replies
 
     return replies.send(agent_root(), task_context, args.run_id, sys.stdin.read(), args.kind, "cli",
                         args.expect_event_at), []
 
 
 def agent_event_command(args: argparse.Namespace) -> Result:
-    from swfactory.app import agent_events
+    from swfactory.app.agents import events as agent_events
 
     agent_events.agent_event(args.event)
     return {}, []

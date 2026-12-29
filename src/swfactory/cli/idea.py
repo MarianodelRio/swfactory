@@ -14,20 +14,20 @@ IDEA_ID = arg("idea")
 
 
 def idea_list(_: argparse.Namespace) -> Result:
-    from swfactory.app import planning
+    from swfactory.app.design import planning
 
     return {"ideas": planning.read(state_dir())["ideas"]}, []
 
 
 def idea_add(args: argparse.Namespace) -> Result:
-    from swfactory.app import planning
+    from swfactory.app.design import planning
 
     return planning.add_idea(state_dir(), args.text, args.title, from_task=args.from_task, file=args.file,
                              run_id=os.environ.get(runs.RUN_VARIABLE))
 
 
 def idea_design(args: argparse.Namespace) -> Result:
-    from swfactory.app import planning
+    from swfactory.app.design import planning
 
     return planning.design_idea(args.idea, args.agent, task_context())
 

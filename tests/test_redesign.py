@@ -5,7 +5,8 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import make_run, set_liveness
 
-from swfactory.app import design, planning, replies, spawn
+from swfactory.app.agents import replies, spawn
+from swfactory.app.design import design, planning
 from swfactory.core.output import FactoryError
 from swfactory.domain import task_states
 from swfactory.store import runs

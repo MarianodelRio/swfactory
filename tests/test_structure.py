@@ -40,7 +40,7 @@ FORBIDDEN_PROCESS_IMPORTS = {"subprocess", "pty", "multiprocessing"}
 CLI_LITERAL_ALLOWLIST = {"adapters.git", "adapters.github", "adapters.orca"}
 CLI_BINARIES = {"git", "gh", "orca"}
 # Module-level TOML config table/key constants whose tuples happen to start with "git"/"orca".
-NON_ARGV_CONSTANTS = {("app.init_config", "RECONCILED_TABLES"), ("app.init_config", "UNWRITTEN_KEYS")}
+NON_ARGV_CONSTANTS = {("app.init.config", "RECONCILED_TABLES"), ("app.init.config", "UNWRITTEN_KEYS")}
 
 # Directed import edges (importer, imported) that lie inside today's import cycles.
 # Shrink-only: never add new edges; remove entries as cycles are broken.
@@ -80,7 +80,7 @@ DEFAULT_TEST_MAX_LINES = 1000
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
     'tests/test_board.py': 2500,
-    'src/swfactory/app/reviews.py': 815,  # until the app/ move splits it into app/review/
+    'src/swfactory/app/review/reviews.py': 815,  # until the app/ move splits it into app/review/
 }
 
 
@@ -89,7 +89,7 @@ SIZE_LIMITS: dict[str, int] = {
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'adapters/orca.py': 3,
-    'app/improve.py': 16,
+    'app/improve/improve.py': 16,
 }
 
 
@@ -595,7 +595,7 @@ def test_no_new_provider_literals() -> None:
 
 def test_pilot_safety_boundaries() -> None:
     """Pin `app/pilot.py`'s imports (no approval, unblock, recover, mark_merged) and the four action names."""
-    from swfactory.app import pilot as app_pilot
+    from swfactory.app.pilot import pilot as app_pilot
     from swfactory.domain import pilot as domain_pilot
 
     expected_actions = ("start", "resume", "ci_fix", "merge")
@@ -604,18 +604,18 @@ def test_pilot_safety_boundaries() -> None:
 
     mod_ids = set(_discover_modules(SRC))
     forbidden = {
-        "app.design",
-        "app.task_approvals",
-        "app.task_blocks",
-        "app.task_merges",
-        "app.task_cleanup",
-        "app.task_finish",
-        "app.replies",
-        "app.run_control",
+        "app.design.design",
+        "app.task.approvals",
+        "app.task.blocks",
+        "app.task.merges",
+        "app.task.cleanup",
+        "app.task.finish",
+        "app.agents.replies",
+        "app.agents.run_control",
     }
-    for rel_name in ("pilot", "pilot_facts", "pilot_actions"):
+    for rel_name in ("pilot/pilot", "pilot/facts", "pilot/actions"):
         pilot_path = SRC / "app" / f"{rel_name}.py"
-        mod_id = f"app.{rel_name}"
+        mod_id = "app." + rel_name.replace("/", ".")
         pkg_parts = pilot_path.relative_to(SRC).parent.parts
         nodes = _walk(pilot_path)
         targets, _, _ = _resolve_imports(nodes, mod_id, pkg_parts, mod_ids)
@@ -623,13 +623,12 @@ def test_pilot_safety_boundaries() -> None:
             f"app/{rel_name}.py imported forbidden module(s): {sorted(targets & forbidden)}"
         )
         for node in nodes:
-            if isinstance(node, ast.ImportFrom) and node.module in ("swfactory.app", "swfactory.app.task_recover"):
-                if node.module == "swfactory.app":
-                    imported = {a.name for a in node.names}
-                    assert not (imported & {"design", "task_approvals", "task_blocks", "task_merges"})
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("swfactory.app"):
+                if node.module == "swfactory.app.task.recover":
+                    assert {a.name for a in node.names} <= {"rework"}
                 else:
-                    imported = {a.name for a in node.names}
-                    assert imported <= {"rework"}
+                    imported = {f"{node.module}.{a.name}".removeprefix("swfactory.") for a in node.names}
+                    assert not (imported & forbidden), f"app/{rel_name}.py imports {sorted(imported & forbidden)}"
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
                 if node.value.id == "task_recover":
                     assert node.attr == "rework"

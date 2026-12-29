@@ -3,7 +3,7 @@
 import re
 from importlib import resources
 
-from swfactory.app.init_skills import read_template, skill_files
+from swfactory.app.init.skills import read_template, skill_files
 from swfactory.domain import artifact_text
 
 RULE = ("Commits, PR titles and bodies, designs (content only; headings stay in English), docs, memory, "

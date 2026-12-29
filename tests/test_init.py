@@ -8,7 +8,8 @@ from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
 from swfactory import __version__
-from swfactory.app import init_config, trust
+from swfactory.app.init import config as init_config
+from swfactory.app.init import trust
 from swfactory.cli.dispatch import main
 from swfactory.store import config
 
@@ -480,7 +481,7 @@ def test_an_untouched_section_follows_the_template(project, capsys):
     # As if an older template had been installed and recorded: the section is not the person's.
     old = "## Software Factory\n\nAn older text.\n"
     agents.write_text(agents.read_text().split("## Software Factory")[0] + old)
-    from swfactory.app.init_files import sha
+    from swfactory.app.init.files import sha
     cfg.write_text(cfg.read_text().replace(
         tomllib.loads(cfg.read_text())["templates"]["AGENTS.md#software-factory"], sha(old.rstrip())))
     data = plan(capsys)
@@ -896,7 +897,7 @@ def test_templates_table_with_a_comment_is_removed_whole():
 
 
 def test_init_plan_warns_about_codex_rules_only_when_codex_is_installed(project, monkeypatch, capsys):
-    from swfactory.app import trust
+    from swfactory.app.init import trust
 
     monkeypatch.setattr(trust, "which", lambda name: "/usr/bin/agy" if name == "agy" else None)
     without_codex = plan(capsys)
