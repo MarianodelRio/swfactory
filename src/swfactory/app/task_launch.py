@@ -88,8 +88,8 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
            note: str | None = None, terminal: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
-    given are those of the previous attempt, else `[agents]`; their models come from the config. `terminal`
-    names the opener of an earlier run to reuse while it is usable."""
+    given are those of the previous attempt, else this computer's (⚙ Config), else `[agents]`; their models come
+    from the config. `terminal` names the opener of an earlier run to reuse while it is usable."""
     task = task_catalog.find_task(task_id, ctx)
     if (existing := ctx.store.read_task(task_id)) is None:
         task_states.reject(empty_state(task_id), "launch",

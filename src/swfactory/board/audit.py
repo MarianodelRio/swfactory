@@ -14,7 +14,7 @@ from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
 
 # The only keys of an action's body that are logged: ids and switches, never what a person wrote.
-LOGGED_KEYS = ("task", "change", "run", "idea", "agent", "reviewer", "category", "group", "preview",
+LOGGED_KEYS = ("task", "change", "run", "idea", "agent", "lead", "reviewer", "category", "group", "preview",
                "replace", "relaunch", "remove", "confirm", "keep", "fresh",
                "mode", "paused", "max_running", "quota_threshold", "git_cleanup")
 VALUE_LIMIT = 80

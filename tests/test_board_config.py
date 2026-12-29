@@ -181,7 +181,8 @@ const yestIso = new Date(Date.now() - 86400000).toISOString();
 data = {
   repo: "demo",
   counts: { planning: 0, development: 0 },
-  providers: { installed: ["claude"], agent: "claude", reviewer: "claude" },
+  providers: { installed: ["claude", "codex"], agent: "claude", reviewer: null,
+    machine: { lead: "codex", reviewer: null } },
   usage: [{ provider: "claude", plan: "max", usage_status: "ok",
     session: { used_percent: 85, resets_at: "2099-01-01T12:00:00Z" }, weekly: null }],
   config: { git: { cleanup: true } },
@@ -215,6 +216,27 @@ await cleanupSw._on.click();
 const cfgCall = calls.find((c) => c.url === "api/config");
 if (!cfgCall || cfgCall.body.git_cleanup !== false) {
   throw new Error("expected POST api/config git_cleanup=false, got " + JSON.stringify(calls));
+}
+{
+const pick = (label) => nodes.find((e) => e.tag === "SELECT" && e.attrs["aria-label"] === label);
+const chosen = (sel) => sel.children.filter((o) => "selected" in o.attrs).map((o) => o.value);
+if (chosen(pick("Implements"))[0] !== "codex" || chosen(pick("Reviews"))[0] !== "") {
+  throw new Error("expected the saved agents selected");
+}
+if (!pick("Implements").textContent.includes("From the repository (Claude")) throw new Error("repo lead not named");
+if (!pick("Reviews").textContent.includes("Same as implements")) throw new Error("no 'same as implements'");
+await pick("Reviews")._on.change({ target: { value: "claude", blur() {} } });
+const saved = calls.find((c) => c.url === "api/config/agents");
+if (!saved || saved.body.lead !== "codex" || saved.body.reviewer !== "claude") {
+  throw new Error("expected both agents posted, got " + JSON.stringify(calls));
+}
+const startValues = {}, designValues = {};
+providerForm(startValues, true);
+providerForm(designValues, false);
+if (startValues.agent !== "codex" || startValues.reviewer !== "codex") {
+  throw new Error("Start must preselect this computer's agent: " + JSON.stringify(startValues));
+}
+if (designValues.agent !== "claude") throw new Error("the design dialog stays on the repository's agent");
 }
 const darkBtn = nodes.find((e) => e.tag === "BUTTON" && e.textContent === "Dark");
 darkBtn._on.click();
