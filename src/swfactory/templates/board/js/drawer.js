@@ -21,7 +21,8 @@ async function fetchTokens(taskId) {
     const text = await reply.text();
     let answer = null;
     try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    cacheSet(ui.tokens, taskId, reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` }, openId());
+    const refused = reply.status === 403 ? restartedText() : (answer && answer.error) || text || `HTTP ${reply.status}`;
+    cacheSet(ui.tokens, taskId, reply.ok && answer ? answer : { error: refused }, openId());
   } catch (e) {
     cacheSet(ui.tokens, taskId, { error: e.message || String(e) }, openId());
   } finally {
@@ -43,7 +44,8 @@ async function fetchTimeline(taskId) {
     const text = await reply.text();
     let answer = null;
     try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    cacheSet(ui.timelines, taskId, reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` }, openId());
+    const refused = reply.status === 403 ? restartedText() : (answer && answer.error) || text || `HTTP ${reply.status}`;
+    cacheSet(ui.timelines, taskId, reply.ok && answer ? answer : { error: refused }, openId());
   } catch (e) {
     cacheSet(ui.timelines, taskId, { error: e.message || String(e) }, openId());
   } finally {
@@ -71,7 +73,7 @@ function openIdea(id) {
 function openChange(id, fromTask) {
   rememberTrigger();
   ui.drawer = { kind: "change", id, fromTask: fromTask || null }; setHash(); renderDrawer();
-  if (!ui.design[id]) fetchDesign(id);
+  if (!ui.design[id] || ui.design[id].error) fetchDesign(id);
 }
 function closeDrawer() {
   ui.drawer = null; ui.ideaEdit = null; drawerKey = ""; document.body.classList.remove("drawer-open"); setHash();
@@ -83,7 +85,8 @@ function closeDrawer() {
 }
 function renderDrawer() {
   const drawer = $("drawer");
-  if (!ui.drawer || !data) return closeDrawer();
+  if (!ui.drawer) return;  // a late answer: closing here would also hide the Config panel
+  if (!data) return closeDrawer();
   const { kind, id } = ui.drawer;
   const item = kind === "task" ? taskOf(id) : kind === "idea" ? (data.ideas || []).find((i) => i.id === id) : changeOf(id);
   const change = item && kind === "task" ? changeOf(item.change) : null;

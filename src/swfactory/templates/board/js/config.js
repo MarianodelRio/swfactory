@@ -121,13 +121,15 @@ function configDrawerContent() {
   const pilotBusy = Boolean(ui.pending["pilot:mode"] || ui.pending["pilot:max"] || ui.pending["pilot:quota"]);
   const usageItems = visibleUsage();
 
+  // A refused number stays in the focused field: forget what was drawn, so it is drawn again.
+  const redraw = () => { configKey = ""; };
   const quotaVal = (p && p.quota_threshold) ?? 90;
   const quotaInput = p ? h("input", {
     class: "field num-input", type: "number", min: 50, max: 100, value: quotaVal,
     disabled: !canAct() || pilotBusy, "aria-label": tr("Quota threshold"),
     onchange: () => {
       const n = parseInt(quotaInput.value, 10);
-      if (n >= 50 && n <= 100) return act("pilot:quota", "api/pilot/mode", { mode: p.mode, quota_threshold: n });
+      if (n >= 50 && n <= 100) return act("pilot:quota", "api/pilot/mode", { mode: p.mode, quota_threshold: n }, null, redraw);
       quotaInput.value = quotaVal;
     },
   }) : null;
@@ -137,7 +139,7 @@ function configDrawerContent() {
     disabled: !canAct() || pilotBusy, "aria-label": tr("Tasks at once"),
     onchange: () => {
       const n = parseInt(maxInput.value, 10);
-      if (n >= 1 && n <= 10) return act("pilot:max", "api/pilot/mode", { mode: p.mode, max_running: n });
+      if (n >= 1 && n <= 10) return act("pilot:max", "api/pilot/mode", { mode: p.mode, max_running: n }, null, redraw);
       maxInput.value = p.max_running;
     },
   }) : null;

@@ -426,6 +426,7 @@
   "The base was merged by hand and nothing verified the result.": "La base se fusionó a mano y nada verificó el resultado.",
   "The board could not be refreshed and shows what it read before ({error}).": "No se pudo actualizar el tablero; se muestra lo leído antes ({error}).",
   "The board could not load some details: {detail}": "El tablero no pudo cargar algunos detalles: {detail}",
+  "The board restarted: reload the page": "El tablero se reinició: recarga la página",
   "The checks failed on the updated branch.": "Los checks fallaron en la rama actualizada.",
   "The critical review left open blockers": "La revisión crítica dejó bloqueantes abiertos",
   "The critical review of {id} is still running: its findings are not in yet": "La revisión crítica de {id} sigue en curso: sus hallazgos aún no están listos",

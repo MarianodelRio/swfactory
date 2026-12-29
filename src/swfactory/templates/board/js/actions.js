@@ -4,12 +4,15 @@ function toast(text, bad) {
   $("toasts").append(node);
   setTimeout(() => node.remove(), bad ? 8000 : 3500);
 }
+// Each board process has its own action token, so a tab left open across a restart is refused.
+const restartedText = () => tr("The board restarted: reload the page");
 async function postAction(route, body, timeoutMs) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs || ACTION_TIMEOUT_MS);
   try {
     const reply = await fetch(route, { method: "POST", cache: "no-store", signal: abort.signal,
       headers: { "Content-Type": "application/json", "X-Swfactory-Token": TOKEN }, body: JSON.stringify(body) });
+    if (reply.status === 403) throw new Error(restartedText());
     let answer = null;
     try { answer = await reply.json(); } catch (e) { answer = null; }
     if (!reply.ok || !answer || !answer.ok) {
