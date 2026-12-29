@@ -82,7 +82,7 @@ def _file_stamp(path: Path) -> tuple[int, int] | None:
     return st.st_mtime_ns, st.st_size
 
 
-def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
+def catalog(ctx: Context, sync: bool = True, *, errors: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """Every task of every approved, not rejected change: id -> task definition plus `change`
     and whether the change's approval is still valid. Syncs each change with its design first,
     unless `sync` is False (read-only views)."""
@@ -107,7 +107,13 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
             approval_present = stamp[2] is not None
         else:
             approval = design_model.approval_of(folder)
-            current = design_model.digest(design_file.read_text(encoding="utf-8"))
+            try:
+                current = design_model.digest(design_model.read_design(design_file))
+            except FactoryError as exc:
+                if errors is None:
+                    raise
+                errors.append(exc.message)
+                continue
             approved = approval is not None and approval.get("design_digest") == current
             approval_present = approval is not None
             digest = approval.get("design_digest") if approval else None

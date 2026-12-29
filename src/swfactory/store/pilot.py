@@ -215,7 +215,7 @@ def append_log(state_dir: Path, entry: dict[str, Any]) -> None:
             os.fsync(handle.fileno())
         if path.stat().st_size < LOG_MAX_LINES * 100:  # too short to hold LOG_MAX_LINES lines: skip counting
             return
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = [line for line in path.read_text(encoding="utf-8", errors="replace").split("\n") if line]
         if len(lines) >= LOG_MAX_LINES:
             kept = "\n".join(lines[-LOG_KEEP_LINES:]) + "\n"
             system.write_atomic(path, kept)

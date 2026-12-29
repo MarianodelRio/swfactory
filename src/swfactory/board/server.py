@@ -338,7 +338,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
                 self.end_headers()
                 if body:
                     self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 self.close_connection = True  # the client went away: nobody to answer, nothing to report
 
         def log_message(self, format: str, *args: Any) -> None:
@@ -376,7 +376,21 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
         pilot_engine.wake()
         server.server_close()
         jobs.close()
+        _wait_for_acting(acting, STOP_ACTION_WAIT_SECONDS)
         pilot_thread.join(timeout=5)
         snapshot_cache.close()
         if daemon.read_info(state_dir).get("token") == token:
             info_path.unlink(missing_ok=True)
+
+
+STOP_ACTION_WAIT_SECONDS = 60.0
+
+
+def _wait_for_acting(acting: threading.Lock, timeout: float) -> None:
+    """Wait up to `timeout` seconds for a running action or Pilot step to finish before exiting."""
+    if acting.acquire(blocking=False):
+        acting.release()
+        return
+    print("board: waiting for a running action to finish before stopping...", flush=True)
+    if acting.acquire(timeout=timeout):
+        acting.release()
