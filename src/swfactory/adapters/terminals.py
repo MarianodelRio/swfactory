@@ -53,11 +53,13 @@ def platform() -> str:
 
 
 def spawn(argv: list[str], cwd: Path | None = None, **options: object) -> int:
-    """Start `argv` in the background and return its pid. Stdio is detached on POSIX, so the
-    terminal outlives us; a thread reaps the child so a long-lived caller leaves no zombie."""
+    """Start `argv` in the background and return its pid. On POSIX its stdio is detached and it gets its
+    own session, so the terminal outlives us even when our caller kills our process group as we exit (an
+    agent's tool runner does); a thread reaps the child so a long-lived caller leaves no zombie."""
     extra: dict[str, object] = dict(options)
     if sys.platform != "win32":
         extra.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        extra.setdefault("start_new_session", True)
     try:
         process = subprocess.Popen(argv, cwd=cwd, **extra)  # type: ignore[call-overload]
     except OSError as exc:

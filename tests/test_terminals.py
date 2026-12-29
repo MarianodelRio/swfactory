@@ -238,6 +238,14 @@ def test_spawn_detaches_and_reports_a_missing_program(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions")
+def test_spawn_gives_the_terminal_its_own_session(tmp_path: Path) -> None:
+    """#563: `agy` kills the process group of a finished command, so an opener left in ours never opened."""
+    pid = terminals.spawn([sys.executable, "-c", "import time; time.sleep(2)"], tmp_path)
+    assert os.getsid(pid) == pid != os.getsid(0)
+
+
+@pytest.mark.integration
 def test_run_returns_output_or_the_error() -> None:
     assert terminals.run([sys.executable, "-c", "print('x')"], 10) == (0, "x")
     code, out = terminals.run([sys.executable, "-c", "import sys; sys.stderr.write('bad'); sys.exit(3)"], 10)
