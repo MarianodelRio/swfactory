@@ -79,3 +79,12 @@ def test_first_version_tag_returns_oldest_version_tag_containing_commit(repo: Re
 def test_first_version_tag_handles_missing_commit_and_empty_sha(repo: Repo) -> None:
     assert git.first_version_tag("0" * 40, repo.root) is None
     assert git.first_version_tag("", repo.root) is None
+
+
+def test_changed_files_lists_a_renamed_file_by_both_names(repo: Repo) -> None:
+    repo.commit("src/old_name.py", "x = 1\n" * 20, "a file")
+    wt = repo.add_worktree("rename")
+    run_git("mv", "src/old_name.py", "src/new_name.py", cwd=wt)
+    run_git("commit", "-qm", "rename", cwd=wt)
+    # someone else editing `old_name.py` must still overlap with this task
+    assert set(git.changed_files("main", wt)) == {"src/old_name.py", "src/new_name.py"}
