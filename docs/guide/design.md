@@ -47,8 +47,31 @@ The **Tasks** section is a YAML block. Each task has:
 An AC command is one program with its arguments, run in the task's workspace **without a shell**.
 `swfactory design register` refuses pipes, `&&`, `;`, redirections, globs and `$VAR` outside quotes
 (wrapping them as `bash -c '...'` is allowed, though not portable to Windows: call a test or
-script directly if the repo runs there), and warns when the program is not found, such as a sentence written
-where a command goes. What only a person or a screenshot can prove is `manual`.
+script directly if the repo runs there). What only a person or a screenshot can prove is `manual`.
+
+`design register` and `design approve` also warn about an AC command that cannot run as written, and
+`design show` lists it (all three give `command_warnings` with `--json`). The files are only read; nothing is
+run. It is checked for:
+
+| Code | Meaning |
+|---|---|
+| `shell_only` | it needs a shell (`cd`, an unquoted operator) |
+| `program_missing` | the program is not found (on `PATH`, or as a file in the command's folder), such as a sentence written where a command goes; or it starts with `VAR=value` |
+| `not_executable` | a repository script run directly without the exec bit (not on Windows) |
+| `script_missing` | `bash`, `sh`, `python` or `node` is given a `.sh`, `.py`, `.js`, `.mjs` or `.ts` file that is not there |
+| `target_missing` | `make` or `just` without that target or recipe |
+| `npm_script_missing` | `npm`, `pnpm`, `yarn` or `bun run`, or `npm test`, without that `package.json` script |
+| `bash_on_windows` | `bash -c` or `sh -c` on Windows, or in a repository whose CI has a `windows-` runner |
+
+Not checked, to avoid false alarms: a Makefile with `include`, `%` or computed rules; a justfile with
+`import` or `mod`; options that read another folder or file (`-C`, `-f`, `-w`, `--prefix`, `--filter`);
+a bare `yarn name`; `uv run` and `npx`; the arguments of test runners (a new test file is normal); and the
+text inside `bash -c`.
+
+A task may create what is missing. When the file that would have to change (the Makefile, justfile,
+`package.json` or script) matches the `scope` of the task or of one it depends on, the finding is marked
+`expected` and is not a warning; otherwise the warning says to list the file in the scope. A `scope` of `**`
+therefore silences these.
 
 `review` is `false` for trivial tasks and `true` otherwise.
 

@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@31 -->
+<!-- factory-template: skills/factory-design@32 -->
 
 # /factory-design
 
@@ -41,8 +41,10 @@ request.
    `references/reviews.md` for each task's verification, complexity and review. Give every task a
    `brief` (2-6 lines: goal, what to read first, pattern to copy, what to avoid).
 7. **Validate**: `swfactory design register <id> --json`; fix every error and warning and repeat
-   until it is clean.
-8. **Self-review** with a subagent playing `references/roles/design_critic.md`: one round, and a
+   until it is clean. A command warning that must stay (such as `bash -c` in a repository used on
+   Windows) is told to the person.
+8. **Self-review** with a subagent playing `references/roles/design_critic.md`, given the
+   `command_warnings` of the last validation: one round, and a
    second only to confirm the fix of a blocker. Record it (approving is refused while the review runs,
    and warns if it found blockers): `swfactory design critique start <id> --json` just before
    launching the critic, and when it answers `swfactory design critique result <id> --verdict
