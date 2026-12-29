@@ -193,7 +193,6 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             change["designer"] = found["agent"]
         agent = activity.designer(run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
         change["agent"] = board_changes.shown_agent(agent)
-        change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["why"] = app_why.explain_change(
             change, rows_by_change.get(change["id"], ()), ctx, at=now_at, run_index=run_index, planning_doc=plan
         )

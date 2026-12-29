@@ -118,7 +118,6 @@ TABLE: dict[str, Row] = {
     "designer_idle": _TERMINAL,
     "designer_limit": _HIDDEN,
     "designer_closed": _HIDDEN,
-    "design_revising": _DESIGNING,
     "designing": _DESIGNING,
     "critique_running": _REVIEWING,
     "awaiting_approval": _APPROVE,

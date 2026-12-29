@@ -55,6 +55,34 @@ def test_approve_on_base_branch_commits_only_the_change(project, capsys):
     assert out["data"]["commit"] == git("rev-parse", "HEAD", cwd=project.root)
 
 
+def test_approve_refuses_a_design_that_moved_since_it_was_shown(project, capsys):
+    head = git("rev-parse", "HEAD", cwd=project.root)
+    shown = cli(capsys, "design", "show", CHANGE)[1]["data"]["digest"]
+    design_file = project.root / FOLDER / "design.md"
+    design_file.write_text(DESIGN + "\nEdited since.\n")
+
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--digest", shown)
+    assert code == 3 and out["error"]["code"] == "design_changed", out
+    assert out["error"]["next"] == "read the design again, then approve"
+    assert git("rev-parse", "HEAD", cwd=project.root) == head
+    assert not (project.root / FOLDER / "approval.json").exists()
+
+    current = cli(capsys, "design", "show", CHANGE)[1]["data"]["digest"]
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--digest", current)
+    assert code == 0, out
+
+
+def test_approve_typed_in_a_terminal_refuses_a_design_edited_while_typing(project, capsys, monkeypatch):
+    def typed() -> str:
+        (project.root / FOLDER / "design.md").write_text(DESIGN + "\nEdited while typing.\n")
+        return CHANGE
+
+    monkeypatch.setattr("swfactory.cli.design.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", typed)
+    code, out = cli(capsys, "design", "approve", CHANGE)
+    assert code == 3 and out["error"]["code"] == "design_changed", out
+
+
 def test_approve_keeps_the_brief_and_only_warns_when_it_is_missing(project, capsys):
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
     assert code == 0 and not any("brief" in w for w in out["warnings"])

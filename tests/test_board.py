@@ -2184,62 +2184,48 @@ def redesign(project, state, text="x"):
     return planning.request_redesign("CHG-0012", "CHG-0012.1", text, ctx)[0]
 
 
-def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, project, monkeypatch):  # noqa: F811
+def test_ask_for_changes_reaches_the_designer_and_approve_stays_open(live, project, monkeypatch):  # noqa: F811
     url, token, state, run = awaiting_designer(live, project)
     sent = []
     monkeypatch.setattr(planning.replies, "send",
                         lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
-    assert change_row(url)["revising"] is False
     data = redesign(project, state, f"drop the cache {SECRET}")
     assert data == {"change": "CHG-0012", "run": run, "mode": "restarted"}
     [(root, _context, run_id, text, kind, by, _expect)] = sent
     assert (root, run_id, kind, by) == (state, run, "changes", "board") and text.endswith(f"drop the cache {SECRET}")
-    stored = planning.read(state)["designers"]["CHG-0012"]
-    assert stored["idea"] == "I-1" and stored["revising"]["run"] == run and "hunter2xyz" not in json.dumps(stored)
-    # the resumed agent starts working: revising shows, and approve is refused until its turn ends
+    # a working designer is information, never a lock: what the person saw can be approved
     runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
-    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
-    assert (status, answer["error"]["code"]) == (409, "design_revising")
-    row = change_row(url)  # the refused action made the board read again
-    assert row["revising"] is True and row["card"]["state"] == "Designing"  # not the person's turn
-    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="stop",
-                                               last_event_at="2999-01-01T00:00:00Z"))
     post(url + "api/changes/approve", {"change": "CHG-0099"}, token)  # any action makes the board read again
     row = change_row(url)
-    assert row["revising"] is False and row["card"]["button"] == "approve"  # the person's turn again
-    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert row["card"]["state"] == "Designing" and row["why"]["code"] == "designing"
+    seen = json.loads(get(url + "api/design?change=CHG-0012")[1])["digest"]
+    assert seen == row["digest"]
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "digest": seen}, token)
     assert status == 200, answer
 
 
-def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypatch):  # noqa: F811
-    url, _, state, run = awaiting_designer(live, project)
-    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    redesign(project, state)
-    runs.update(state, run, lambda r: r.update(agent_state="working"))
-    assert planning.revising(state, "CHG-0012")
-    runs.update(state, run, lambda r: r.update(agent_state="asking", last_event="stop",
-                                               last_event_at="2999-01-01T00:00:00Z"))
-    assert planning.revising(state, "CHG-0012") is None  # it asks the person something: its turn ended
-    runs.update(state, run, lambda r: r.update(agent_state="working"))
-    assert planning.revising(state, "CHG-0012")
-    set_liveness(state, run, "finished")  # the launcher died mid-revision
-    assert planning.revising(state, "CHG-0012") is None and change_row(url)["revising"] is False
-    # idle since before the request: it has not started yet, for a while only; a restart's sessionend is no end
-    set_liveness(state, run, "alive")
-    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="sessionend",
-                                               last_event_at="2999-01-01T00:00:00Z"))
-    assert planning.revising(state, "CHG-0012")
-    monkeypatch.setattr(planning, "REVISING_GRACE", -1)
-    assert planning.revising(state, "CHG-0012") is None
+def test_board_approve_refuses_a_design_that_moved_since_it_was_shown(live, project):  # noqa: F811
+    url, token, _state, _run = awaiting_designer(live, project)
+    seen = change_row(url)["digest"]
+    design_file = project.root / ".factory" / "changes" / "CHG-0012" / "design.md"
+    design_file.write_text(design_file.read_text(encoding="utf-8") + "\nEdited since.\n", encoding="utf-8")
+    approval = design_file.parent / "approval.json"
+    before = approval.read_text(encoding="utf-8") if approval.exists() else None
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "digest": seen}, token)
+    assert (status, answer["error"]["code"]) == (409, "design_changed"), answer
+    assert (approval.read_text(encoding="utf-8") if approval.exists() else None) == before
+    current = change_row(url)["digest"]
+    assert current != seen
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "digest": current}, token)
+    assert status == 200, answer
 
 
-def test_ask_for_changes_to_a_busy_designer_marks_nothing(live, project):  # noqa: F811
+def test_ask_for_changes_to_a_busy_designer_is_refused(live, project):  # noqa: F811
     _, _, state, run = awaiting_designer(live, project)
     runs.update(state, run, lambda r: r.update(agent_state="working"))
     with pytest.raises(FactoryError) as refused:
         redesign(project, state)
     assert refused.value.code == "agent_busy"
-    assert "revising" not in planning.read(state)["designers"]["CHG-0012"]
 
 
 def test_a_designer_with_no_session_is_replaced_by_a_new_one(live, project, monkeypatch):  # noqa: F811
@@ -2260,17 +2246,7 @@ def test_a_designer_with_no_session_is_replaced_by_a_new_one(live, project, monk
     assert "Write to the person in English" in started[0][2]
     new = runs.read(state, data["new_run"])
     assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
-    assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["new_run"]
     assert "hunter2xyz" not in (state / "planning.json").read_text()
-
-
-def test_the_cli_approve_waits_for_a_revising_designer_too(live, project, capsys, monkeypatch):  # noqa: F811
-    _, _, state, run = awaiting_designer(live, project)
-    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    redesign(project, state)
-    runs.update(state, run, lambda r: r.update(agent_state="working"))
-    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
-    assert code == 3 and out["error"]["code"] == "design_revising"
 
 
 def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finished, home, capsys):  # noqa: F811

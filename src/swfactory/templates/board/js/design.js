@@ -2,8 +2,7 @@
 function designSummary(change, summary) {
   const crit = change.critique || {};
   const chips = [];
-  if (change.revising) chips.push(h("span", { class: "tag info" }, tr("Designer is revising")));
-  else if (designerBusy(change)) chips.push(h("span", { class: "tag info" }, tr("Designing")));
+  if (designerBusy(change)) chips.push(h("span", { class: "tag info" }, tr("Designing")));
   else if (change.phase === "awaiting_approval" && !reviewing(change)) chips.push(h("span", { class: "tag" }, tr("Awaiting your approval")));
   if (change.phase === "awaiting_approval") {
     if (crit.status === "running") chips.push(h("span", { class: "tag info" }, tr("Critical review running")));
@@ -43,10 +42,6 @@ function foldedDesign(id, text) {
     : lazy(`sec:${id}:${i}`, heads[i], () => markdown(part.replace(/^##.*\n/, ""))));
 }
 function designActions(change) {
-  if (change.revising) {
-    return h("div", { class: "sec" }, h("div", { class: "busy-note", role: "status" },
-      h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), tr("The designer is revising the design…")));
-  }
   if (EMBEDDED || !canAct() || change.phase !== "awaiting_approval") return null;
   return h("div", { class: "sec" }, h("div", { class: "dim", style: "font-size:13px" },
     change.agent && change.agent.active ? tr("To change or reject it, tell the designer in its terminal.")
