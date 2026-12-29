@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from swfactory.adapters import git
 from swfactory.app import (
     limits,
     planning,
@@ -45,6 +46,11 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     observe = sync.observation_due(ctx.store.root) or full
     if observe:
         synced += task_merges.record_merges(ctx) + task_remote_checks.record_deploys(ctx)
+    with git.reading():
+        return _status_read(ctx, full, observe, synced)
+
+
+def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> tuple[dict[str, Any], list[str]]:
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []

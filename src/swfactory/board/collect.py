@@ -44,6 +44,7 @@ from swfactory.core.output import FactoryError, capture_errors, mask_secrets
 from swfactory.domain import card as domain_card
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states, verification
+from swfactory.domain.records import PlanningDocument
 from swfactory.domain.why import TaskFacts
 from swfactory.store import config, locks, runs
 from swfactory.store import pilot as store_pilot
@@ -91,7 +92,6 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             if got is not None:
                 local_usage[provider.name] = got
     transcripts = claude_adapter.roots(home, accounts)
-    rows = []
     design_errors: list[str] = []
     catalog = task_catalog.catalog(ctx, sync=False, errors=design_errors)
     run_index = runs.by_subject(ctx.store.root)
@@ -104,6 +104,18 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     _prune(ctx, catalog, done_ids)
     if fetch_remote:
         watch.fetch_ci(ctx, records)
+    with git.reading():
+        return _collect_read(ctx, home, cfg, categories, base, plan, plan_error, todo, accounts, orca_stamp,
+                             local_usage, active_action, fetch_remote, transcripts, design_errors, catalog,
+                             run_index, stamps, records)
+
+
+def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dict[str, Any], base: str | None,
+                  plan: PlanningDocument, plan_error: str | None, todo: set[str], accounts: dict[str, Any],
+                  orca_stamp: str, local_usage: dict[str, dict[str, Any]],
+                  active_action: tuple[str, str] | None, fetch_remote: bool, transcripts: Any,
+                  design_errors: list[str], catalog: dict[str, Any], run_index: Any,
+                  stamps: dict[str, Any], records: dict[str, Any]) -> dict[str, Any]:
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
@@ -115,6 +127,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     pilot_held = pilot_state.get("held") or {}
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"  # paused: nothing acts by itself
     now_at = now()
+    rows: list[dict[str, Any]] = []
     task_extras: dict[str, dict[str, Any]] = {}
     for task in catalog.values():
         record = records[task["id"]]
