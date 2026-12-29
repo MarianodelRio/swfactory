@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git
-from swfactory.app import command_check, sync, task_catalog, workspaces
+from swfactory.app import command_check, planning, sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import Said, say
@@ -251,6 +251,20 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     return {"change": change_id, "digest": design_model.digest(text), **parsed, "command_warnings": found}, warnings
 
 
+def reserve_or_register(
+    change_id: str | None, slug: str | None, idea: str | None,
+    changes_dir: Path, main_checkout: Path, state_root: Path | None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Reserve the next change id (retiring the board idea it came from, in `state_root`) or validate an
+    existing design."""
+    if change_id is None:
+        reserved = reserve_change(changes_dir, slug)
+        warnings = planning.retire_idea(state_root, idea, reserved["change"]) if idea and state_root else []
+        return reserved, warnings
+    resolved = resolve_changes_dir(change_id, changes_dir, main_checkout, "register")
+    return register(change_id, resolved)
+
+
 def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: Path) -> dict[str, Any]:
     """Change state, digest, criteria, tasks with their stored state, approval or rejection.
     An invalid design is still shown, with its problems. Whether the design changed after its
@@ -327,6 +341,63 @@ def _design_text(folder: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _validate_approval(
+    change_id: str, changes_dir: Path, folder: Path, text: str,
+    message: str, method: str, confirm: bool, seen: str | None, store_root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], str, dict[str, Any], list[str]]:
+    current = design_model.digest(text)
+    if seen and seen != current:
+        raise FactoryError("design_changed", f"the design of {change_id} changed since it was shown: not approved",
+                           EXIT_PRECONDITION, next="read the design again, then approve")
+    removed = _removed_tasks(text, folder)
+    cfg = config.load_config(changes_dir.parent / "config.toml")
+    checks = cfg["checks"]
+    try:
+        parsed = parse_design(text, change_id, designs.known_tasks(changes_dir, exclude=change_id), checks)
+    except FactoryError as exc:
+        exc.details += removed
+        raise
+    if removed:
+        raise FactoryError("design_invalid", f"the design of {change_id} removes approved tasks",
+                           EXIT_PRECONDITION, removed)
+    previous = designs.read_json(folder / "approval.json")
+    if previous and previous.get("design_digest") == current:
+        raise FactoryError("already_approved", f"{change_id} is already approved", EXIT_PRECONDITION)
+    if method == "terminal" and message.strip() != change_id:
+        raise FactoryError("approval_not_confirmed",
+                           f"typed '{message.strip()}', expected {change_id}: not approved", EXIT_PRECONDITION)
+    if method in ("chat", "board") and not _names_change(message, change_id):
+        raise FactoryError("approval_not_explicit",
+                           f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')",
+                           EXIT_PRECONDITION)
+    critique = critique_status(change_id, store_root, text)
+    _refuse_reviewing(change_id, critique)
+    asked = critique_warnings(change_id, critique)  # same text as `current`
+    if asked and not confirm:
+        raise FactoryError("critique_unconfirmed", f"{change_id} has a critical review to read before approving",
+                           EXIT_PRECONDITION, asked,
+                           next="approve again with --confirm-critique, only if the person still wants to")
+    return cfg, parsed, current, critique, asked
+
+
+def prepare_terminal_approval(
+    change_id: str, changes_dir: Path, main_checkout: Path, store: TaskStore,
+) -> tuple[list[str], str]:
+    """Warnings and current digest to show before asking the person to type the change id."""
+    lines = approval_warnings(change_id, changes_dir, store.root)
+    shown = show(change_id, changes_dir, store, main_checkout / ".factory" / "changes")
+    return lines, str(shown["digest"])
+
+
+def approve_change(
+    change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore,
+    confirm: bool = False, seen: str | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Approve a change and finish any post-approval designer cleanup."""
+    data, warnings = approve(change_id, changes_dir, message, method, main_checkout, store, confirm, seen)
+    return data, warnings + planning.finish_approval(store.root, change_id)
+
+
 def approve(
     change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore,
     confirm: bool = False, seen: str | None = None,
@@ -341,37 +412,10 @@ def approve(
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    current = design_model.digest(text)
-    if seen and seen != current:
-        raise FactoryError("design_changed", f"the design of {change_id} changed since it was shown: not approved",
-                           EXIT_PRECONDITION, next="read the design again, then approve")
-    removed = _removed_tasks(text, folder)
-    cfg = config.load_config(changes_dir.parent / "config.toml")
+    cfg, parsed, current, critique, asked = _validate_approval(
+        change_id, changes_dir, folder, text, message, method, confirm, seen, store.root,
+    )
     checks = cfg["checks"]
-    try:
-        parsed = parse_design(text, change_id, designs.known_tasks(changes_dir, exclude=change_id), checks)
-    except FactoryError as exc:
-        exc.details += removed
-        raise
-    if removed:
-        message = f"the design of {change_id} removes approved tasks"
-        raise FactoryError("design_invalid", message, EXIT_PRECONDITION, removed)
-    previous = designs.read_json(folder / "approval.json")
-    if previous and previous.get("design_digest") == current:
-        raise FactoryError("already_approved", f"{change_id} is already approved", EXIT_PRECONDITION)
-    if method == "terminal" and message.strip() != change_id:
-        message = f"typed '{message.strip()}', expected {change_id}: not approved"
-        raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-    if method in ("chat", "board") and not _names_change(message, change_id):
-        message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
-        raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
-    critique = critique_status(change_id, store.root, text)
-    _refuse_reviewing(change_id, critique)
-    asked = critique_warnings(change_id, critique)  # same text as `current`
-    if asked and not confirm:
-        raise FactoryError("critique_unconfirmed", f"{change_id} has a critical review to read before approving",
-                           EXIT_PRECONDITION, asked,
-                           next="approve again with --confirm-critique, only if the person still wants to")
     email, base = _ready_to_commit(change_id, folder, main_checkout, cfg)
     warnings = sync.refresh(main_checkout, store.root, base)
 

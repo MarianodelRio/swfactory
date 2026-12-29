@@ -309,6 +309,9 @@ FLAG_RULE_ARGVS: list[list[str]] = [
     ["task", "verify", TASK, "--reason", "because"],
     ["task", "verify", TASK, "--manual", "AC-01"],
     ["task", "verify", TASK, "--by", "person"],
+    ["improve", "extract", "--all", "--tasks", TASK],
+    ["improve", "extract"],
+    ["improve", "extract", "--until", "2026-01-02"],
     # Precedence: breaks two or more rules at once.
     ["init", "--plan", "--delete", "a.txt", "--timeout-minutes", "5"],
     ["task", "verify", TASK, "--only", "unit", "--force", "--manual", "AC-01"],

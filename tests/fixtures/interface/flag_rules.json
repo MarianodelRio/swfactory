@@ -200,6 +200,38 @@
   },
   {
     "argv": [
+      "improve",
+      "extract",
+      "--all",
+      "--tasks",
+      "CHG-0012-01"
+    ],
+    "exit": 2,
+    "message": "--all cannot be combined with --tasks, --since or --until",
+    "next": "swfactory improve extract --help"
+  },
+  {
+    "argv": [
+      "improve",
+      "extract"
+    ],
+    "exit": 2,
+    "message": "improve extract needs --tasks, --since or --all",
+    "next": "swfactory improve extract --help"
+  },
+  {
+    "argv": [
+      "improve",
+      "extract",
+      "--until",
+      "2026-01-02"
+    ],
+    "exit": 2,
+    "message": "improve extract needs --tasks, --since or --all",
+    "next": "swfactory improve extract --help"
+  },
+  {
+    "argv": [
       "init",
       "--plan",
       "--delete",

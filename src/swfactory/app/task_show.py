@@ -225,3 +225,8 @@ def _behind(record: State | None, ctx: Context) -> int | None:
         return git.behind(base, cwd)
     except FactoryError:
         return None  # showing a task never fails for this
+
+
+def compact_list(data: dict[str, Any]) -> dict[str, Any]:
+    """Compact projection of `swfactory task list`."""
+    return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}

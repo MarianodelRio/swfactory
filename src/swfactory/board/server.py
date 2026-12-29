@@ -47,6 +47,7 @@ from swfactory.core.output import (
     mask_secrets,
     ok_envelope,
 )
+from swfactory.store import config
 from swfactory.store.state import TaskStore, now
 
 APPROVE_DESIGN = "/api/changes/approve"
@@ -383,6 +384,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
+
+
+def serve_repo(main_checkout: Path, state_dir: Path, port: int | None, home: Path) -> dict[str, bool]:
+    """Load the configured board port when omitted and serve the board in the foreground."""
+    cfg = config.load_config(main_checkout / ".factory" / "config.toml")
+    serve(main_checkout, state_dir, cfg["board"]["port"] if port is None else port, home)
+    return {"stopped": True}
 
 
 def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:

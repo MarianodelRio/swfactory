@@ -565,3 +565,24 @@ def _check_duplicates(
 
 def _finding(check: str, path: str, detail: str) -> dict[str, str]:
     return {"check": check, "file": path, "detail": detail}
+
+
+_EXTRACT_EVIDENCE = ("sessions", "subagents", "tool_calls", "repeated_failing_commands", "command_outcomes", "tokens")
+_EXTRACT_TOKEN_DROP = ("models", "subagent_cost_states", "scope")
+_EXTRACT_SOURCE = ("id", "role", "attribution", "continues", "start", "end")
+
+
+def compact_extract(data: dict[str, Any]) -> dict[str, Any]:
+    """`improve extract` for the skill's summary: per task its lifecycle, verifies, error codes and
+    sessions with their roles; no file paths, raw counts or per-model cost states."""
+    def provider(entry: dict[str, Any]) -> dict[str, Any]:
+        kept = {key: entry[key] for key in _EXTRACT_EVIDENCE if key in entry}
+        if isinstance(kept.get("tokens"), dict):
+            kept["tokens"] = {k: v for k, v in kept["tokens"].items() if k not in _EXTRACT_TOKEN_DROP}
+        return {**kept, "sources": [{k: s[k] for k in _EXTRACT_SOURCE if k in s} for s in entry.get("sources", [])]}
+
+    tasks_out = [{**{k: v for k, v in task.items() if k != "evidence"},
+                  **({"evidence": {name: provider(entry) for name, entry in task["evidence"].items()}}
+                     if "evidence" in task else {})}
+                 for task in data.get("tasks", [])]
+    return {**data, "tasks": tasks_out} if "tasks" in data else data

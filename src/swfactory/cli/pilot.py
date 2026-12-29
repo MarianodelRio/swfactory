@@ -7,6 +7,7 @@ from typing import Any
 
 from swfactory.cli.spec import Command, Group, Result, arg, task_context, task_id
 from swfactory.core.output import Compact
+from swfactory.domain.pilot import DEFAULT_QUOTA_THRESHOLD
 from swfactory.store import paths
 
 
@@ -32,7 +33,7 @@ def _status_markdown(data: dict[str, Any]) -> str:
     where = "config" if source == "config" else "set here"
     lines = [
         f"Pilot: {mode}{paused} · {running} running of {max_running} ({where}) · "
-        f"no new starts above {data.get('quota_threshold', 90)} % quota",
+        f"no new starts above {data.get('quota_threshold', DEFAULT_QUOTA_THRESHOLD)} % quota",
         f"Engine: {eng_text}",
         f"Next: {nxt}",
     ]
@@ -74,18 +75,6 @@ def pilot_mode(args: argparse.Namespace) -> Result:
     return data, warnings
 
 
-def _continue(args: argparse.Namespace) -> Result:
-    from swfactory.app import pilot as app_pilot
-    from swfactory.board import daemon
-
-    ctx = task_context()
-    data, warnings = app_pilot.set_paused(ctx, False, changed_by="cli")
-    if data.get("mode", "copilot") != "copilot":
-        data = {**data, "board": daemon.start(paths.main_checkout(), ctx.store.root, None),
-                "message": "Pilot continues."}
-    return data, warnings
-
-
 def _message(data: dict[str, Any]) -> str:
     return str(data.get("message") or ("Paused: nothing new starts; agents keep working." if data.get("paused")
                                        else f"Pilot: {data.get('mode')}"))
@@ -98,7 +87,15 @@ def pilot_pause(args: argparse.Namespace) -> Result:
 
 
 def pilot_continue(args: argparse.Namespace) -> Result:
-    return _continue(args)
+    from swfactory.app import pilot as app_pilot
+    from swfactory.board import daemon
+
+    ctx = task_context()
+    data, warnings = app_pilot.set_paused(ctx, False, changed_by="cli")
+    if data.get("mode", "copilot") != "copilot":
+        data = {**data, "board": daemon.start(paths.main_checkout(), ctx.store.root, None),
+                "message": "Pilot continues."}
+    return data, warnings
 
 
 def pilot_retry(args: argparse.Namespace) -> Result:
