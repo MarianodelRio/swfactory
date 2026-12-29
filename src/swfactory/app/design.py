@@ -208,15 +208,7 @@ def resolve_changes_dir(
     return local_changes
 
 
-def full_id(text: str) -> str:
-    """What the person types (`12`, `12.1`, `chg-12.1`, `CHG-12.1`) as the canonical id."""
-    text = text.strip()
-    if re.fullmatch(r"\d+(?:\.\d+|-\d{2,})?", text):
-        return f"CHG-{text}"
-    if re.fullmatch(r"chg-\d+(?:\.\d+|-\d{2,})?", text, re.IGNORECASE):
-        return "CHG-" + text[4:]
-    return text
-
+full_id = design_model.full_id
 
 FILLER = {"a", "an", "the", "and", "or", "of", "to", "for", "with", "in", "on", "by"}
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from swfactory.app import pilot as app_pilot
 from swfactory.cli.spec import Command, Group, Result, arg, task_context
 from swfactory.core.output import Compact
 from swfactory.store import paths
@@ -53,10 +52,13 @@ def _status_markdown(data: dict[str, Any]) -> str:
 
 
 def pilot_status(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
+
     return app_pilot.status(task_context(), full=args.full)
 
 
 def pilot_mode(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
     from swfactory.board import daemon
 
     ctx = task_context()
@@ -73,6 +75,7 @@ def pilot_mode(args: argparse.Namespace) -> Result:
 
 
 def _continue(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
     from swfactory.board import daemon
 
     ctx = task_context()
@@ -89,6 +92,8 @@ def _message(data: dict[str, Any]) -> str:
 
 
 def pilot_pause(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
+
     return app_pilot.set_paused(task_context(), True, changed_by="cli")
 
 
@@ -97,6 +102,8 @@ def pilot_continue(args: argparse.Namespace) -> Result:
 
 
 def pilot_retry(args: argparse.Namespace) -> Result:
+    from swfactory.app import pilot as app_pilot
+
     return app_pilot.retry(task_context(), args.task, changed_by="cli")
 
 

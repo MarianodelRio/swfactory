@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -244,3 +246,12 @@ def test_compact_status_keeps_each_card_and_the_open_agents():
     assert out["tasks"][0]["card"] == {"state": "Stopped", "notify": True}
     assert out["lingering_agents"] == data["lingering_agents"]
     assert "lingering_agents" not in _status({**data, "lingering_agents": []})
+
+
+@pytest.mark.integration
+def test_importing_dispatch_leaves_the_app_layer_and_yaml_unloaded():
+    """Every command pays for what dispatch imports; handlers import what they use when they run."""
+    code = ("import sys; import swfactory.cli.dispatch; "
+            "print(sorted(m for m in sys.modules if m == 'yaml' or m.startswith('swfactory.app.')))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "[]"

@@ -6,8 +6,6 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import task_branch, task_execution, task_status
-from swfactory.app import why as app_why
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.core.output import EXIT_USAGE, Compact, FactoryError, compact_checks
 from swfactory.store import config, paths
@@ -19,6 +17,8 @@ _EXTRACT_SOURCE = ("id", "role", "attribution", "continues", "start", "end")
 
 
 def _status(data: dict[str, Any]) -> dict[str, Any]:
+    from swfactory.app import why as app_why
+
     rows = []
     for row in data["tasks"]:
         kept = {key: row[key] for key in ("id", "state", "next_step")}
@@ -175,10 +175,28 @@ IMPROVE = Group(
     ),
 )
 
+def status_command(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_status
+
+    return task_status.status(task_context(), full=args.full)
+
+
+def sync_command(_: argparse.Namespace) -> Result:
+    from swfactory.app import task_branch
+
+    return task_branch.sync_command(task_context())
+
+
+def check_command(_: argparse.Namespace) -> Result:
+    from swfactory.app import task_execution
+
+    return task_execution.run_checks(paths.repo_root(), task_context())
+
+
 STATUS = Command(
     name="status",
     help="summary of changes and tasks",
-    handler=lambda a: task_status.status(task_context(), full=a.full),
+    handler=status_command,
     compact=Compact(_status, ("tasks", "changes")),
     markdown=_status_markdown,
     markdown_unless_full=True,
@@ -188,14 +206,14 @@ STATUS = Command(
 SYNC = Command(
     name="sync",
     help="fetch origin and bring the base branch up to date",
-    handler=lambda _: task_branch.sync_command(task_context()),
+    handler=sync_command,
     examples=((),),
 )
 
 CHECK = Command(
     name="check",
     help="run the project checks here (for a quick change; nothing is recorded)",
-    handler=lambda _: task_execution.run_checks(paths.repo_root(), task_context()),
+    handler=check_command,
     compact=Compact(compact_checks, ("checks",)),
     examples=((),),
 )

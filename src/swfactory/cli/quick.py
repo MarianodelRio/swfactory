@@ -2,11 +2,52 @@
 
 from __future__ import annotations
 
-from swfactory.app import quick
-from swfactory.cli.spec import Command, Group, OneOf, arg, state_dir, task_context
+import argparse
+
+from swfactory.cli.spec import Command, Group, OneOf, Result, arg, state_dir, task_context
 from swfactory.core.output import Compact, compact_checks
 
 QUICK_ID = arg("id")
+
+def quick_start(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return quick.start(args.what, task_context(), idea_id=args.idea)
+
+
+def quick_proof(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return (
+        quick.proof_passes(args.id, task_context())
+        if args.passes
+        else quick.proof_fails(args.id, args.fails, task_context())
+    )
+
+
+def quick_check(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return quick.check(args.id, task_context())
+
+
+def quick_finish(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return quick.finish(args.id, args.why, args.review == "passed", args.pr, task_context())
+
+
+def quick_drop(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return quick.drop(args.id, task_context())
+
+
+def quick_list(args: argparse.Namespace) -> Result:
+    from swfactory.app import quick
+
+    return quick.list_entries(state_dir(), full=args.full)
+
 
 QUICK = Group(
     name="quick",
@@ -19,7 +60,7 @@ QUICK = Group(
                 arg("what"),
                 arg("--idea", help="the board idea (I-N) this change comes from; it is retired"),
             ),
-            handler=lambda a: quick.start(a.what, task_context(), idea_id=a.idea),
+            handler=quick_start,
             examples=(("x",),),
         ),
         Command(
@@ -35,11 +76,7 @@ QUICK = Group(
                     required=True,
                 ),
             ),
-            handler=lambda a: (
-                quick.proof_passes(a.id, task_context())
-                if a.passes
-                else quick.proof_fails(a.id, a.fails, task_context())
-            ),
+            handler=quick_proof,
             compact=Compact(payload=("output",)),
             examples=(("Q-1", "--passes"), ("Q-1", "--fails", "pytest")),
         ),
@@ -47,7 +84,7 @@ QUICK = Group(
             name="quick check",
             help="run project checks and suggest review if risky",
             args=(QUICK_ID,),
-            handler=lambda a: quick.check(a.id, task_context()),
+            handler=quick_check,
             compact=Compact(compact_checks, ("checks", "suggest_review")),
             examples=(("Q-1",),),
         ),
@@ -60,20 +97,20 @@ QUICK = Group(
                 arg("--review", choices=["passed"], help="mark review as passed"),
                 arg("--pr", type=int, help="pull request number"),
             ),
-            handler=lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr, task_context()),
+            handler=quick_finish,
             examples=(("Q-1", "--why", "w"),),
         ),
         Command(
             name="quick drop",
             help="drop a quick change",
             args=(QUICK_ID,),
-            handler=lambda a: quick.drop(a.id, task_context()),
+            handler=quick_drop,
             examples=(("Q-1",),),
         ),
         Command(
             name="quick list",
             help="list quick changes, newest first",
-            handler=lambda a: quick.list_entries(state_dir(), full=a.full),
+            handler=quick_list,
             compact=Compact(payload=("quick",)),
             examples=((),),
         ),

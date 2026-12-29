@@ -6,7 +6,6 @@ import argparse
 import sys
 from pathlib import Path
 
-from swfactory.app import reviews, task_launch
 from swfactory.cli.spec import Command, Group, Result, arg, state_dir, task_context
 from swfactory.store import paths
 
@@ -21,6 +20,7 @@ def agent_root() -> Path:
 
 
 def agent_run(args: argparse.Namespace) -> Result:
+    from swfactory.app import reviews
     from swfactory.supervisor import launcher
 
     root = paths.state_dir(args.repo) if args.repo else agent_root()
@@ -31,6 +31,12 @@ def agent_status(args: argparse.Namespace) -> Result:
     from swfactory.app import run_control
 
     return run_control.status(agent_root(), args.run_id), []
+
+
+def agent_open(args: argparse.Namespace) -> Result:
+    from swfactory.app import task_launch
+
+    return task_launch.open_run(args.run_id, task_context())
 
 
 def agent_reply(args: argparse.Namespace) -> Result:
@@ -74,7 +80,7 @@ AGENT = Group(
             name="agent open",
             help="(internal) open a terminal again for a run nobody has started",
             args=(RUN_ID,),
-            handler=lambda a: task_launch.open_run(a.run_id, task_context()),
+            handler=agent_open,
             examples=(("r",),),
         ),
         Command(
