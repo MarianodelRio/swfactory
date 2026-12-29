@@ -33,10 +33,10 @@ def execute_action(
 ) -> tuple[dict[str, Any], list[str]]:
     """Run one Pilot action through the exact same app functions used by the CLI/board."""
     pilot_ctx = Context(ctx.main_checkout, TaskStore(ctx.store.root, {"via": "pilot"}))
-    if ctx._accounts is not None:
-        pilot_ctx.use_accounts(ctx._accounts)
-    if ctx.known_base() is not None:
-        pilot_ctx.use_base(ctx.known_base() or "")
+    if (accounts := ctx.known_accounts()) is not None:
+        pilot_ctx.use_accounts(accounts)
+    if (base := ctx.known_base()) is not None:
+        pilot_ctx.use_base(base)
 
     if action == "start":
         reviewers.launch_choices(None, None, pilot_ctx)  # a bad choice claims nothing

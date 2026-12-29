@@ -35,7 +35,7 @@ def test_other_tasks_builds_catalog_once_per_collect(twenty, home, monkeypatch):
 
     catalog_calls = 0
     ctx = task_context.Context(repo.root, store)
-    task_status._status_read(ctx, False, False, [])
+    task_status._status_read(ctx, False, [])
     assert catalog_calls == 1
 
 

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters.agents import commands as agents
-from swfactory.app import design, replies, reviewers, run_control, spawn, task_catalog, task_context
+from swfactory.app import activity, design, replies, reviewers, run_control, spawn, task_catalog, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.output import (
@@ -268,22 +268,26 @@ def finish_approval(root: Path, change_id: str) -> list[str]:
 
 def close_approved_designers(ctx: Context, *, at: str | None = None) -> None:
     """Close the designers that stayed idle for `APPROVAL_CLOSE_GRACE` after their design's approval."""
-    now = clock.parse_time(at) or datetime.now(UTC)
+    current_time = clock.parse_time(at) or datetime.now(UTC)
+    designers = read(ctx.store.root).get("designers")
+    run_index = runs.by_subject(ctx.store.root)
     for change_id, folder in designs.change_folders(ctx.changes_dir):
         try:
             meta = designs.read_change_meta(folder)
             approval = meta.approval
             if not approval or meta.rejected or not meta.is_current:
                 continue
-            run = _designer_run(ctx.store.root, change_id)
-            if run is None or not runs.is_idle(run, now):
+            holder = designers.get(change_id) if isinstance(designers, dict) else None
+            idea_id = holder.get("idea") if isinstance(holder, dict) and isinstance(holder.get("idea"), str) else None
+            run = activity.designer_run(run_index, idea_id=idea_id, change_id=change_id)
+            if run is None or not runs.is_idle(run, current_time):
                 continue
             approved_at = str(approval.get("approved_at") or "")
             # Started or asked something after the approval: it is working on that, not left over.
             if max(run["created_at"], str(run.get("last_reply_at") or "")) > approved_at:
                 continue
             quiet_since = clock.parse_time(max(approved_at, str(run.get("last_event_at") or "")))
-            if quiet_since and (now - quiet_since).total_seconds() >= APPROVAL_CLOSE_GRACE:
+            if quiet_since and (current_time - quiet_since).total_seconds() >= APPROVAL_CLOSE_GRACE:
                 _close_designer(ctx.store.root, run)
         except (FactoryError, OSError):
             continue

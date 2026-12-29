@@ -65,6 +65,10 @@ class Context:
         """The base branch if it was already read; never asks Orca."""
         return self._base
 
+    def known_accounts(self) -> dict[str, Any] | None:
+        """Host-managed accounts if they were already read; never asks a host."""
+        return self._accounts
+
     def base_error(self) -> str:
         return self._base_error or ""
 

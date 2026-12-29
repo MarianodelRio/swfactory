@@ -75,8 +75,9 @@ def build(cwd: Path) -> dict[str, Any]:
     """The report for the folder `cwd`, already redacted. A section that fails unexpectedly is
     recorded as "unavailable": the report never crashes."""
     root = _repo_root(cwd)
-    floor, shown_floor = _min_version(root)
-    setting = _terminal_setting(root)
+    raw_cfg = _raw_config(root / ".factory" / "config.toml") if root and (root / ".factory").is_dir() else {}
+    floor, shown_floor = _min_version(raw_cfg)
+    setting = _terminal_setting(raw_cfg)
     with ThreadPoolExecutor(max_workers=8) as pool:
         orca_job = pool.submit(orca.snapshot, floor, VERSION_TIMEOUT, ORCA_TIMEOUT, OVERALL_TIMEOUT)
         git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
@@ -84,7 +85,7 @@ def build(cwd: Path) -> dict[str, Any]:
         uv_job = pool.submit(lambda: system.probe_version("uv", timeout=VERSION_TIMEOUT)["version"])
         agent_jobs = {p.name: pool.submit(p.probe_version, VERSION_TIMEOUT)
                       for p in agent_providers.PROVIDERS}
-        repo_job = pool.submit(_repo, root) if root else None
+        repo_job = pool.submit(_repo, root, raw_cfg) if root else None
         snapshot = _guard(orca_job.result)
         orca_facts: Any = UNAVAILABLE
         problems: list[str] = []
@@ -126,11 +127,10 @@ def _repo_root(cwd: Path) -> Path | None:
         return None
 
 
-def _min_version(root: Path | None) -> tuple[str, str]:
+def _min_version(raw: dict[str, Any] | None) -> tuple[str, str]:
     """(the Orca floor to check against, the floor to show). The floor is configured text, so it
     is shown only if it looks like a version number, else "invalid" (and the default is checked)."""
     default = str(config.DEFAULTS["orca"]["min_version"])
-    raw = _raw_config(root / ".factory" / "config.toml") if root else {}
     section = (raw or {}).get("orca")
     if not isinstance(section, dict) or "min_version" not in section:
         return default, default
@@ -140,9 +140,8 @@ def _min_version(root: Path | None) -> tuple[str, str]:
     return default, "invalid"
 
 
-def _terminal_setting(root: Path | None) -> str:
+def _terminal_setting(raw: dict[str, Any] | None) -> str:
     """`[terminal] open`, shown only when it is one of the values that exist, else "other"."""
-    raw = _raw_config(root / ".factory" / "config.toml") if root else {}
     section = (raw or {}).get("terminal")
     value = section.get("open") if isinstance(section, dict) else None
     if value is None:
@@ -248,14 +247,13 @@ def _install_method() -> str:
     return "pip" if installer in ("pip", "uv") else "unknown"
 
 
-def _repo(root: Path) -> dict[str, Any]:
+def _repo(root: Path, raw: dict[str, Any] | None) -> dict[str, Any]:
     """Facts about the repository, read-only: counts and names, never values or content."""
     present = (root / ".factory").is_dir()
     info: dict[str, Any] = {"factory_present": present, "schema_version": None, "tasks": {}, "config": {},
                             "template_drift": None, "board_port": None}
     if not present:
         return info
-    raw = _raw_config(root / ".factory" / "config.toml")
     if raw is None:
         info["config"] = "invalid"
     else:

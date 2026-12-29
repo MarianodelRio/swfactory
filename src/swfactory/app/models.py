@@ -31,6 +31,7 @@ from typing import Any
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import orca
 from swfactory.core.output import EXIT_USAGE, FactoryError
+from swfactory.store import config
 
 CATALOG_DIRS = (".config/orca", "Library/Application Support/orca", "AppData/Roaming/orca")
 CATALOG_DB = "agent-model-catalog.db"
@@ -174,6 +175,12 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
         if completed and completed != given:
             return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"] * orca_used
         return given, [f"{where}: passing the model '{given}' as given"] * orca_used
+    return _resolve_from_models(agent, wanted, effort, models, provider)
+
+
+def _resolve_from_models(agent: str, wanted: str, effort: str | None, models: list[dict[str, Any]],
+                         provider: agent_providers.AgentProvider | None) -> tuple[str, list[str]]:
+    """`resolve` against the catalog's `models` for `agent`, already read."""
     exact = [m for m in models if m["id"] == wanted.strip()]
     matches = exact or [m for m in models if _key(m["label"]) == _key(wanted)] or \
         [m for m in models if _key(wanted) in (_key(m["id"]), _key(m.get("full_id", "")))]
@@ -226,7 +233,7 @@ def list_models(home: Path, agent: str | None) -> tuple[dict[str, Any], list[str
 
 
 def unlisted_models(configured: dict[str, Any] | None, home: Path,
-                    roles: tuple[str, ...] = ("lead", "reviewer", "advisor", "worker")) -> list[str]:
+                    roles: tuple[str, ...] = config.MODEL_ROLES) -> list[str]:
     """Warnings for each configured `[models.*]` / `[agents]` model that Orca's catalog for that
     agent does not list (nor `resolve` accepts), with the closest listed id when there is a clear
     one. Silent when there is no catalog for that agent."""
@@ -241,12 +248,13 @@ def unlisted_models(configured: dict[str, Any] | None, home: Path,
         if not agent_models or not isinstance(table, dict):
             continue
         ids = [m["id"] for m in agent_models]
+        provider = agent_providers.find(agent)
         for role in roles:
             wanted = table.get(role)
             if not isinstance(wanted, str) or not wanted.strip():
                 continue
             try:
-                resolve(agent, wanted, None, home, orca_used=True)
+                _resolve_from_models(agent, wanted, None, agent_models, provider)
             except FactoryError:
                 closest = _closest_model(wanted, ids)
                 hint = f" (closest: {closest})" if closest else ""

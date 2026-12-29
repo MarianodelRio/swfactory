@@ -102,8 +102,7 @@ def record_deploys(ctx: Context) -> list[str]:
     if not environments or not ctx.store.root.is_dir():
         return []
     warnings: list[str] = []
-    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
-        task_id = path.name.removesuffix(".events.jsonl")
+    for task_id in ctx.store.task_ids():
         record = ctx.store.read_task(task_id)
         if record is None or record["state"] != "done":
             continue

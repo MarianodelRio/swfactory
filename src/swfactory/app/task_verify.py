@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory.adapters import git, runner
-from swfactory.app import task_catalog, task_context, task_evidence, task_execution
+from swfactory.app import task_catalog, task_context, task_evidence, task_execution, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import file_policy
 from swfactory.core.output import (
@@ -116,7 +116,8 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     slot_run = [(n, e, c) for n, e, c in to_run if e.get("slot") is not False]
     ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
     if light is None and to_run:
-        task_execution.require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]], env=ws_env)
+        task_execution.require_ready(
+            cfg, cwd, lambda report: [mask_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
     executions: list[dict[str, Any]] = list(light["executions"]) if light is not None else []
     failures: list[dict[str, Any]] = list(light["failures"]) if light is not None else []
     folder = (light["folder"] if light is not None
@@ -236,7 +237,7 @@ def _require_valid_workspace_config(cwd: Path, main_checkout: Path) -> None:
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "to_merge":
-        fresh = task_evidence.task_freshness(task, record, task_context.task_config(ctx), ctx)
+        fresh = task_evidence.task_freshness(record, task_context.task_config(ctx), ctx)
         if (fresh is not None and fresh["verify"] == "repeat") or not task_evidence.last_verify_passed(record):
             return task, record
     task_states.require(record, task_states.WORKING, "verify")

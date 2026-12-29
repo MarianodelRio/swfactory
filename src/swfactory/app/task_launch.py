@@ -33,6 +33,7 @@ from swfactory.store.state import State, empty_state, now
 
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
 AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
+TIMEOUT_EXIT_CODE = 124
 
 
 def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
@@ -69,7 +70,7 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
     with system.exclusive_lock(workspaces.setup_lock(path)):  # not while a launcher runs it too
         done = workspaces.run_hook(command, path, env, workspaces.SETUP_TIMEOUT)
-    code = 124 if done.exit_code is None else done.exit_code
+    code = TIMEOUT_EXIT_CODE if done.exit_code is None else done.exit_code
 
     def apply(state: State) -> State:
         ws = state["workspace"]
@@ -79,7 +80,8 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     ctx.store.update_task(task_id, apply, "setup")
     if code != 0:
-        why = "did not end in 30 minutes" if done.exit_code is None else f"failed (exit {code})"
+        why = (f"did not end in {workspaces.SETUP_TIMEOUT // 60} minutes"
+               if done.exit_code is None else f"failed (exit {code})")
         raise FactoryError("setup_failed", f"the setup hook of {task_id} {why}: {done.output.strip()}",
                            EXIT_PRECONDITION, next=f"fix the cause and run swfactory task setup {task_id} again")
     return {"task": task_id, "setup": "done"}, []

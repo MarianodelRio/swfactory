@@ -368,3 +368,20 @@ def test_without_orca_installed_nothing_is_asked(home, no_zstd, monkeypatch):
     monkeypatch.setenv("SWFACTORY_ORCA", "/nonexistent/orca")
     keyed_db(home, ("claude", 1, compressed(claude_entry("x"))))
     assert models.read_catalog(home) == (None, ["claude"])
+
+
+def test_unlisted_models_reads_catalog_once_across_roles(home, monkeypatch):
+    catalog_db(home, (1, claude_entry("opus")))
+    calls = 0
+    real_catalog = models.catalog
+
+    def counted(path):
+        nonlocal calls
+        calls += 1
+        return real_catalog(path)
+
+    monkeypatch.setattr(models, "catalog", counted)
+    cfg = {"models": {"claude": {"lead": "unknown-1", "reviewer": "unknown-2", "advisor": "unknown-3"}}}
+    warnings = models.unlisted_models(cfg, home)
+    assert len(warnings) == 3
+    assert calls == 1
