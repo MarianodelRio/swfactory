@@ -537,3 +537,42 @@ def test_doctor_setup_hint(project, capsys):
     assert main(["doctor"]) == 0
     assert not any(line.startswith("setup: suggest ") for line in capsys.readouterr().out.splitlines())
 
+
+def test_doctor_warns_trust_and_permissions_only_for_configured_agents(project, monkeypatch, capsys):
+    from swfactory.app import trust
+
+    home = Path.home()
+
+    monkeypatch.setattr(trust, "which", lambda name: f"/usr/bin/{name}")
+    (home / ".claude.json").write_text("{}")
+    (home / ".codex").mkdir()
+    (home / ".codex/config.toml").write_text("")
+    (home / ".gemini/antigravity-cli").mkdir(parents=True)
+    (home / ".gemini/antigravity-cli/settings.json").write_text("{}")
+    (project.root / ".claude").mkdir()
+    (project.root / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+
+    unconfigured = doctor(capsys)
+    assert set(unconfigured["trust"]) == {"claude", "codex"}
+    assert "antigravity" in unconfigured["permissions"]
+    assert any("claude does not trust" in w for w in unconfigured["warnings"])
+    assert any("skips permission prompts" in w for w in unconfigured["warnings"])
+
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[agents]\nlead = "antigravity"\nreviewer = ""\n'
+    )
+    antigravity_only = doctor(capsys)
+    assert antigravity_only["trust"] == {}
+    assert "antigravity" in antigravity_only["permissions"]
+    assert not any("claude" in w or "codex" in w for w in antigravity_only["warnings"])
+    assert not any("skips permission prompts" in w for w in antigravity_only["warnings"])
+
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[agents]\nlead = "antigravity"\nreviewer = "claude"\n'
+    )
+    with_claude_reviewer = doctor(capsys)
+    assert set(with_claude_reviewer["trust"]) == {"claude"}
+    assert any("claude does not trust" in w for w in with_claude_reviewer["warnings"])
+    assert any("skips permission prompts" in w for w in with_claude_reviewer["warnings"])
+

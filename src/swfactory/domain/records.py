@@ -612,6 +612,7 @@ class TaskRecord(TypedDict):
     scope_warnings: NotRequired[list[str]]
     pull_request: PullRequest | None
     published_at: NotRequired[str | None]
+    evidence_commit: NotRequired[str]
     merged_at: NotRequired[str | None]
     deploy: dict[str, DeployEntry]
     category_approvals: NotRequired[list[CategoryApproval]]

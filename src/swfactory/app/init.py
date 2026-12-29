@@ -79,8 +79,9 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings.append("no agent was found (claude, codex or agy): install one, or check that it is on PATH")
     if configured is not None and not configured["checks"]:
         warnings.append("[checks] is empty in .factory/config.toml: a task needs at least one to finish")
-    report["trust"] = init_detect.trust_facts(main_checkout, terminal, warnings)
-    report["permissions"] = init_detect.rule_facts(warnings)
+    agents = trust.configured_agents(configured)
+    report["trust"] = init_detect.trust_facts(main_checkout, terminal, warnings, agents)
+    report["permissions"] = init_detect.rule_facts(warnings, agents)
     report["agent_settings"] = init_detect.agent_settings(root, configured, report["agents"])
     if (hint := init_detect.setup_hint(root, configured)) is not None:
         report["setup_hint"] = hint
@@ -99,7 +100,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += init_warnings.agents_mcp_warning(configured)
     warnings += init_warnings.effort_warnings(configured)
     warnings += init_warnings.deploy_command_warnings(configured)
-    warnings += init_warnings.permission_warnings(root)
+    warnings += init_warnings.permission_warnings(root, agents)
     warnings += init_warnings.stale_references(root)
     warnings += init_warnings.shared_test_environment_warning(root)
     warnings += init_warnings.verify_ready_warning(root)
@@ -138,7 +139,8 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     covered = [f" {marker} " for marker, items in ((init_detect.NOT_TRUSTED, plan.trust),
                                                    (init_detect.NO_RULE, plan.permissions)) if items]
     plan.warnings = [w for w in report["warnings"] if not any(marker in w for marker in covered)] + [
-        w for provider in agent_providers.PROVIDERS for w in provider.init_warnings
+        w for provider in agent_providers.PROVIDERS
+        if report["agents"].get(provider.name) for w in provider.init_warnings
     ]
 
     installed = {f"{base}/{rel}": content

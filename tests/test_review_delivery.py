@@ -333,3 +333,15 @@ def test_wait_returns_stalled_with_reason_when_reviewer_hits_account_error(ctx):
     assert "cannot use your account: Billing is past due" in answer["stalled"]
     assert "review-cancel" in answer["next_step"]
     assert "task review" in answer["next_step"] and "--agent" in answer["next_step"]
+
+
+def test_wait_returns_stalled_window_never_opened_on_launch_failed(ctx):
+    started = reserve(ctx)
+    agent_id = started["run"]["agent_run"]
+    runs.update(ctx.store.root, agent_id,
+                lambda r: r.update(status="finished", end_reason="launch_failed", ended_at="2026-12-29T12:00:00Z"))
+    answer = reviews.wait(TASK, started["review_id"], 0, ctx)
+    assert answer["pending"] is False
+    assert answer["stalled"] == "the reviewer's window never opened"
+    assert "window never opened" in answer["next_step"]
+

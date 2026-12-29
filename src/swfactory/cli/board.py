@@ -74,6 +74,7 @@ BOARD = Group(
             help="serve the board in the foreground",
             args=(PORT,),
             handler=board_serve,
+            output="silent",
             examples=((),),
         ),
         Command(

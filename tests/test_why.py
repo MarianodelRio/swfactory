@@ -601,3 +601,12 @@ def test_app_why_detects_open_subagent_without_status_key(project, store) -> Non
     assert chg_why["why"]["who"] == "agent"
 
 
+def test_why_launch_failed_reviewer_says_window_never_opened():
+    failed_rev = RunFact(id="r1", role="reviewer", state="ended", liveness="finished", end_reason="launch_failed")
+    for state, extra in (("in_review", {}), ("to_merge", {"pr_number": 1})):
+        w = explain_task(TaskFacts(id="CHG-1.1", change="CHG-1", state=state, review_status="reviewer_ended",
+                                   reviewer_run=failed_rev, lead_run=_run("idle"), **extra), AT)
+        assert w["code"] == "reviewer_ended"
+        assert str(w["text"]) == "The reviewer's window never opened."
+
+

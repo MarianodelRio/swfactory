@@ -234,7 +234,7 @@ def collect_parser() -> dict[str, Any]:
 
 def collect_output() -> dict[str, Any]:
     out: dict[str, Any] = {}
-    commands = sorted(set(cli.HANDLERS) - {"agent run", "agent-event"})
+    commands = sorted(set(cli.HANDLERS) - {"agent run", "agent-event", "board serve"})
     for command in commands:
         data = EXTRA_SHAPED.get(command, SHAPED.get(command, GENERIC))
         base = [*command.split(), *OUTPUT_ARGV.get(command, [TASK])]
@@ -252,10 +252,12 @@ def collect_output() -> dict[str, Any]:
         finally:
             cli.HANDLERS[command] = orig_handler
 
-    # Special output modes: `agent run` returns exit_code silently; `agent-event` returns 0 silently.
+    # Special output modes: `agent run` returns exit_code silently; `agent-event` and `board serve`
+    # return 0 silently.
     for command, argv, stub_data, expected_exit in (
         ("agent run", ["agent", "run", "--run", "r1"], {"exit_code": 7}, 7),
         ("agent-event", ["agent-event", "Stop"], {}, 0),
+        ("board serve", ["board", "serve", "--port", "8080"], {"stopped": True}, 0),
     ):
         orig_handler = cli.HANDLERS[command]
         cli.HANDLERS[command] = lambda _args, d=stub_data: (d, [])

@@ -100,14 +100,15 @@ def terminal_facts(configured: dict[str, Any] | None, setting: str, warnings: li
     return {"setting": setting, "opener": found.name, "label": getattr(found, "label", found.name)}
 
 
-def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
-    """For each installed agent, whether it trusts the main checkout (so it does not ask on its first
-    launch there) in each of its configuration files: the person's own and, when Orca is where agents
-    open, each Orca account's."""
+def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[str],
+                agents: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """For each installed agent among `agents` (default: all), whether it trusts the main checkout
+    (so it does not ask on its first launch there) in each of its configuration files: the person's
+    own and, when Orca is where agents open, each Orca account's."""
     host = hosts.host(str(terminal.get("opener") or ""))
     accounts = host.accounts() if host is not None else {}
     found: dict[str, Any] = {}
-    for agent in config.AGENT_NAMES:
+    for agent in (config.AGENT_NAMES if agents is None else agents):
         files = []
         for target in trust.targets(main_checkout, accounts, (agent,)):
             checked, problem = trust.check(target)
@@ -128,10 +129,11 @@ def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[st
     return found
 
 
-def rule_facts(warnings: list[str]) -> dict[str, Any]:
-    """For each installed agent that needs saved allow rules, which ones its own settings lack."""
+def rule_facts(warnings: list[str], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """For each installed agent among `agents` (default: all) that needs saved allow rules, which
+    ones its own settings lack."""
     found: dict[str, Any] = {}
-    for target in trust.rule_targets():
+    for target in trust.rule_targets(agents):
         state, missing, problem = trust.check_rules(target)
         found[target.agent] = {"state": state, "file": str(target.file), "missing": missing,
                                **({"problem": problem} if problem else {})}

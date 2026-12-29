@@ -11,16 +11,20 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.app import facts, init_skills
+from swfactory.app import facts, init_skills, trust
 from swfactory.core import languages, system
 from swfactory.core.output import mask_secrets
 from swfactory.store import config
 
 
-def permission_warnings(root: Path) -> list[str]:
+def permission_warnings(root: Path, agents: tuple[str, ...] | None = None) -> list[str]:
     """Agent settings that skip permission prompts (then approval rests on the skills' rules)."""
+    if agents is None:
+        agents = trust.repo_agents(root)
     home = Path.home()
-    return [w for p in agent_providers.PROVIDERS for w in p.permission_warnings(root, home)]
+    return [w for p in agent_providers.PROVIDERS
+            if agents is None or p.name in agents
+            for w in p.permission_warnings(root, home)]
 
 
 # Names that older versions wrote into a repository's instructions, and what replaced them.

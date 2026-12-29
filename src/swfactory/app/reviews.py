@@ -658,7 +658,8 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
                 if deliver(ctx.store.root, review_status.agent_record(ctx.store.root, run)) in ("delivered", "over"):
                     continue  # its report was valid, or the review ended meanwhile: the next look finds it
                 return {"task": task_id, "run": run, "review": None, "open": review_status.open_reviews(record),
-                        "pending": False, "stalled": condition[1], "next_step": _stalled_next(task_id, run, ctx)}
+                        "pending": False, "stalled": condition[1],
+                        "next_step": _stalled_next(task_id, run, ctx, condition[1])}
         if report or run["status"] in ("cancelled", "launch_failed") or time.monotonic() >= deadline:
             pending = not report and run["status"] not in ("cancelled", "launch_failed")
             data = {"task": task_id, "run": run, "review": report, "open": review_status.open_reviews(record),
@@ -671,15 +672,18 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
-def _stalled_next(task_id: str, run: ReviewRun, ctx: Context) -> str:
+def _stalled_next(task_id: str, run: ReviewRun, ctx: Context, reason: str = "") -> str:
     """Cancel the stalled review and request another, with the repository's other agent when there is one."""
     stored = ctx.store.read_task(task_id)
     attempts = stored.get("attempts") if stored else None
     agent_on_attempt = attempts[-1].get("agent") if attempts else None
     other = agent_on_attempt if agent_on_attempt not in (None, run["agent"]) else None
     again = f"swfactory task review {task_id}" + (f" --agent {other}" if other else "") + " --json"
-    return (f'swfactory task review-cancel {task_id} --review {run["id"]} --reason "reviewer ended without a '
-            f'result" --json, then {again}')
+    cancel_reason = ("the reviewer's window never opened"
+                     if reason == "the reviewer's window never opened"
+                     else "reviewer ended without a result")
+    return (f'swfactory task review-cancel {task_id} --review {run["id"]} --reason "{cancel_reason}" --json, '
+            f'then {again}')
 
 
 def deliver(root: Path, agent: runs.Run) -> str:

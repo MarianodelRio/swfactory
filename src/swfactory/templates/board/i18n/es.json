@@ -480,6 +480,7 @@
   "The reviewer failed: {detail}": "El revisor falló: {detail}",
   "The reviewer waits for you to start it.": "El revisor espera a que lo inicies.",
   "The reviewer waits for your permission.": "El revisor espera tu permiso.",
+  "The reviewer's window never opened.": "La ventana del revisor no se abrió.",
   "The tasks appear once the design is written.": "Las tareas aparecerán cuando se escriba el diseño.",
   "The verify of the result did not pass.": "La verificación del resultado no pasó.",
   "The workspace of {task} was kept: {reason}": "Se conservó el espacio de trabajo de {task}: {reason}",
