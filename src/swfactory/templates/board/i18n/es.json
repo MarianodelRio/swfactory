@@ -474,6 +474,7 @@
   "The review found problems and no agent is working on them.": "La revisión encontró problemas y ningún agente está trabajando en ellos.",
   "The review keeps finding problems after several rounds.": "La revisión sigue encontrando problemas tras varias rondas.",
   "The review of what came in found problems.": "La revisión de lo que entró encontró problemas.",
+  "The review passed and no agent is working on it.": "La revisión ha pasado y ningún agente está trabajando en la tarea.",
   "The reviewer asks: {question}": "El revisor pregunta: {question}",
   "The reviewer ended without a result.": "El revisor terminó sin resultado.",
   "The reviewer failed: {detail}": "El revisor falló: {detail}",

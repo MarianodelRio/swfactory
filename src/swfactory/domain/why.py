@@ -631,7 +631,7 @@ def _rule_active_runs(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | N
         has_session = bool(f.lead_run and f.lead_run.has_session)
         return _make(
             "agent_closed", "person",
-            say("Its agent stopped before finishing."),
+            why_steps.closed_says(f.state, f.review_status),
             say("Resume it.") if has_session else say("Recover it with a new agent."),
             command=f"swfactory task resume {f.id}" if has_session else f"swfactory task recover {f.id}",
             since=f.lead_run.ended_at if f.lead_run else None,
