@@ -135,6 +135,26 @@ def test_supervise_never_acts_on_a_lead(ctx):
     assert reviews.supervise(ctx.store.root, lead, ended=True) is False
 
 
+def test_supervise_waits_for_working_reviewer_until_idle_or_ceiling(ctx, monkeypatch):
+    monkeypatch.setenv(reviews.DELIVERY_VARIABLE, "5")
+    started = reserve(ctx)
+    reviews.complete(TASK, started["review_id"], saved_report(ctx, started), ctx)
+    ctx.store.update_task(TASK, lambda s: {**s, "review_runs": [
+        {**r, "completed_at": iso(datetime.now(UTC).timestamp() - 10)} for r in s["review_runs"]]}, "age-10")
+    working_agent = make_idle(ctx, started, seconds=1, state="working")
+    assert reviews.supervise(ctx.store.root, working_agent) is False
+    idle_agent = make_idle(ctx, started, seconds=1, state="idle")
+    assert reviews.supervise(ctx.store.root, idle_agent) is True
+    ctx.store.update_task(TASK, lambda s: {**s, "review_runs": [
+        {**r, "completed_at": iso(datetime.now(UTC).timestamp() - 65)} for r in s["review_runs"]]}, "age-65")
+    assert reviews.supervise(ctx.store.root, working_agent) is True
+    ctx.store.update_task(TASK, lambda s: {**s, "review_runs": [
+        {**r, "completed_at": iso(datetime.now(UTC).timestamp())} for r in s["review_runs"]]}, "age-0")
+    assert reviews.supervise(ctx.store.root, working_agent, ended=True) is True
+    ended_agent = make_idle(ctx, started, seconds=0, state="ended")
+    assert reviews.supervise(ctx.store.root, ended_agent) is True
+
+
 # ---- a mistyped id, a stalled reviewer
 
 def test_a_wrong_review_id_names_the_open_one(ctx):
