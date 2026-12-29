@@ -157,7 +157,7 @@ def test_the_board_row_says_who_waits(claimed, tmp_path):  # noqa: F811
     ctx = task_context.Context(claimed.root, TaskStore(root))
 
     def row():
-        return next(r for r in collect.collect(ctx, tmp_path, fetch_antigravity=False)["tasks"] if r["id"] == TASK)
+        return next(r for r in collect.collect(ctx, tmp_path, fetch_usage=False)["tasks"] if r["id"] == TASK)
 
     assert "verify_lock" not in row()
     with locks.shared_verify(root, A), locks._place(root, TASK):

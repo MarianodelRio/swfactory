@@ -14,8 +14,8 @@ def _focus_terminal(p: Params, ctx: Context) -> Result:
     one the run was opened in."""
     run_id = p["run"]
     run = runs.read(ctx.store.root, run_id)
-    handle = runs.terminal_ref(ctx.store.root, run_id)
     terminal = run.get("terminal") if run else None
+    handle = terminal.get("ref") if terminal else None
     opener = terminal.get("opener") if terminal else None
     if not handle and opener != "manual":
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {run_id}", EXIT_PRECONDITION)
@@ -52,4 +52,3 @@ STOP_RUN = Action(
     examples=({"run": "r1"},),
 )
 
-ACTIONS: tuple[Action, ...] = (FOCUS_TERMINAL, STOP_RUN)

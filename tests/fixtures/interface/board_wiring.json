@@ -123,20 +123,13 @@
       "kwargs": {}
     },
     {
-      "fn": "runs.terminal_ref",
-      "args": [
-        "<STATE>",
-        "r1"
-      ],
-      "kwargs": {}
-    },
-    {
       "fn": "spawn.focus",
       "args": [
         {
           "id": "r1",
           "terminal": {
-            "opener": "orca"
+            "opener": "orca",
+            "ref": "term-1"
           }
         },
         "term-1"

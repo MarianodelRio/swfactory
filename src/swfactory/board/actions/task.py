@@ -88,10 +88,3 @@ MERGE_TASK = Action(
     locked=False,  # only asks: the engine merges it
     examples=({"task": TASK_ID},),
 )
-
-ACTIONS: tuple[Action, ...] = (
-    TODO_TASK,
-    LAUNCH_TASK,
-    APPROVE_CATEGORY,
-    MERGE_TASK,
-)

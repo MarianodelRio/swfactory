@@ -62,4 +62,3 @@ DESIGN_IDEA = Action(
     examples=({"idea": "I-1", "agent": AGENT},),
 )
 
-ACTIONS: tuple[Action, ...] = (ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA)

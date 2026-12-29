@@ -154,7 +154,7 @@ class _BoardState:
             ctx,
             self.home,
             local_usage=local_usage,
-            fetch_antigravity=False,
+            fetch_usage=False,
             orca_at=self.usage["as_of"],
             active_action=self.pilot_engine.active_action(),
             fetch_remote=False,

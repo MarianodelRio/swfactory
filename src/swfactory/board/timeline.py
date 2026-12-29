@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -55,154 +56,192 @@ def _last_attempt_provider(state: dict[str, Any]) -> tuple[str | None, str | Non
     return (agent if isinstance(agent, str) else None, model if isinstance(model, str) else None)
 
 
+def _step(said: dict[str, Any], role: str, provider: str | None, when: Any, **extra: Any) -> dict[str, Any]:
+    return {"what": said["text"], "msg": said["msg"], "who": {"role": role, "provider": provider}, "when": when,
+            **extra}
+
+
+# Each builder gets `(event_name, at, state, provider, prev_verify_passed)` and returns
+# `(step, is_routine, verify_passed)`.
+_StepResult = tuple[dict[str, Any], bool, bool]
+
+
+def _launch_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    model = _last_attempt_provider(state)[1]
+    if provider and model:
+        said = say("Launched {provider} ({model})", provider=provider, model=model)
+    elif provider:
+        said = say("Launched {provider}", provider=provider)
+    elif model:
+        said = say("Launched ({model})", model=model)
+    else:
+        said = say("Launched")
+    return _step(said, "lead", provider, at), False, prev
+
+
+def _rework_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    last = _last_dict(state.get("rework"))
+    when = last.get("at") if isinstance(last.get("at"), str) else at
+    if last.get("source") == "ci":
+        ci_checks = ", ".join(str(c) for c in (last.get("checks") or []) if c) or "CI"
+        said = say("CI failed ({checks}); fixed automatically", checks=ci_checks)
+        return _step(said, "lead", None, when, stand_out=True, tone="amber"), False, False
+    feedback = last.get("feedback") if isinstance(last.get("feedback"), str) else ""
+    said = say("Changes asked for: {feedback}", feedback=feedback) if feedback else say("Changes asked for")
+    return _step(said, "person", None, when, stand_out=True, tone="amber"), False, False
+
+
+def _checkpoint_step(event_name: str, at: str, state: dict[str, Any], provider: str | None,
+                     prev: bool) -> _StepResult:
+    return _step(say("checkpoint"), "lead", None, at), True, prev
+
+
+def _verify_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    checks = _as_dict(state.get("checks"))
+    status = _as_str(checks.get("status"), "unknown")
+    runs_list = _as_list(state.get("verification_runs"))
+    secs = [r["seconds"] for r in runs_list if isinstance(r, dict) and isinstance(r.get("seconds"), (int, float))]
+    passed = status == "passed"
+    if passed:
+        said = say("Verify passed")
+    elif status == "failed":
+        said = say("Verify failed")
+    elif status == "unknown":
+        said = say("Verify unknown")
+    else:
+        said = say("Verify {status}", status=status)
+    step = _step(said, "lead", None, _as_str(checks.get("at"), at))
+    if secs:
+        step["seconds"] = round(sum(secs), 1)
+    if not passed and status != "unknown":
+        step["stand_out"] = True
+        step["tone"] = "red"
+    return step, (passed and prev), passed
+
+
+def _review_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    rev = _last_dict(state.get("reviews"))
+    rtype = _as_str(rev.get("type"), "review")
+    verdict = rev.get("verdict") if isinstance(rev.get("verdict"), str) else None
+    findings = _as_list(rev.get("findings"))
+    reviewer = rev.get("reviewer") if isinstance(rev.get("reviewer"), str) else None
+    if rtype == "review":
+        if verdict == "pass":
+            said = say("Review passed")
+        elif verdict:
+            said = say("Review failed · {count} finding", count=len(findings))
+        else:
+            said = say("Review")
+    else:
+        rlabel = rtype.capitalize()
+        if verdict == "pass":
+            said = say("{type} review passed", type=rlabel)
+        elif verdict:
+            said = say("{type} review failed · {count} finding", count=len(findings), type=rlabel)
+        else:
+            said = say("{type} review", type=rlabel)
+    when = _as_str(rev.get("at"), at)
+    step = _step(said, "reviewer", reviewer, when)
+    run_id = rev.get("run_id")
+    rev_runs = _as_list(state.get("review_runs"))
+    matched = next((r for r in rev_runs if isinstance(r, dict) and r.get("id") == run_id), None) if run_id else None
+    if matched:
+        seconds = _duration_seconds(matched.get("requested_at"), matched.get("completed_at") or when)
+        if seconds is not None:
+            step["seconds"] = seconds
+    if verdict and verdict != "pass":
+        step["stand_out"] = True
+        step["tone"] = "red"
+    elif verdict == "pass":
+        step["tone"] = "green"
+    return step, False, prev
+
+
+def _publish_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    num = _as_dict(state.get("pull_request")).get("number")
+    said = say("Published PR #{number}", number=num) if num is not None else say("Published")
+    return _step(said, "lead", provider, at), False, prev
+
+
+def _merged_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    num = _as_dict(state.get("pull_request")).get("number")
+    said = say("Merged PR #{number}", number=num) if num is not None else say("Merged")
+    return _step(said, "person", None, _as_str(state.get("merged_at"), at), tone="green"), False, prev
+
+
+def _pr_closed_step(event_name: str, at: str, state: dict[str, Any], provider: str | None,
+                    prev: bool) -> _StepResult:
+    return _step(say("PR closed without merging"), "person", None, at, stand_out=True, tone="red"), False, prev
+
+
+def _finish_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    return _step(say("Finished"), "lead", provider, at, tone="green"), False, prev
+
+
+def _note_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    last = _last_dict(state.get("notes"))
+    text = last.get("text") if isinstance(last.get("text"), str) else ""
+    if event_name == "pause_note":
+        said = say("Paused with note: {text}", text=text) if text else say("Paused with note")
+    else:
+        said = say("Note: {text}", text=text) if text else say("Note")
+    when = last.get("at") if isinstance(last.get("at"), str) else at
+    if event_name == "pause_note":
+        return _step(said, "person", None, when, stand_out=True, tone="amber"), False, prev
+    return _step(said, "person", None, when), False, prev
+
+
+def _block_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    reason = state.get("blocked_reason")
+    said = say("Blocked: {reason}", reason=reason) if reason else say("Blocked")
+    return _step(said, "person", None, at, stand_out=True, tone="red"), False, prev
+
+
+# Events that only say one thing: what, who says it (a lead shows its provider), stand out, tone.
+_SIMPLE_STEPS: dict[str, tuple[Callable[[], dict[str, Any]], str, bool, str | None]] = {
+    "unblock": (lambda: say("Unblocked"), "person", False, None),
+    "interrupted": (lambda: say("Interrupted"), "lead", True, "red"),
+    "recover": (lambda: say("Recovered"), "person", False, None),
+    "design_changed": (lambda: say("Design changed"), "person", True, "amber"),
+    "reapproved": (lambda: say("Design reapproved"), "person", False, None),
+    "resume": (lambda: say("Resumed"), "lead", False, None),
+}
+
+
+def _simple_step(event_name: str, at: str, state: dict[str, Any], provider: str | None, prev: bool) -> _StepResult:
+    said, role, stand_out, tone = _SIMPLE_STEPS[event_name]
+    step = _step(said(), role, provider if role == "lead" else None, at)
+    if stand_out:
+        step["stand_out"] = True
+    if tone:
+        step["tone"] = tone
+    return step, False, prev
+
+
+_STEP_BUILDERS: dict[str, Callable[[str, str, dict[str, Any], str | None, bool], _StepResult]] = {
+    "launch": _launch_step,
+    "rework": _rework_step,
+    "checkpoint": _checkpoint_step,
+    "verify": _verify_step,
+    "review": _review_step,
+    "publish": _publish_step,
+    "merged": _merged_step,
+    "pr_closed": _pr_closed_step,
+    "finish": _finish_step,
+    "note": _note_step,
+    "pause_note": _note_step,
+    "block": _block_step,
+    **dict.fromkeys(_SIMPLE_STEPS, _simple_step),
+}
+
+
 def _timeline_step(event_name: str, at: str, state: dict[str, Any],
                    prev_verify_passed: bool) -> tuple[dict[str, Any] | None, bool, bool]:
     """Return `(step, is_routine, verify_passed)` for one event, or `(None, False, prev)` to skip."""
-    if event_name in _TIMELINE_SKIP:
+    builder = _STEP_BUILDERS.get(event_name)
+    if event_name in _TIMELINE_SKIP or builder is None:
         return None, False, prev_verify_passed
-    provider, model = _last_attempt_provider(state)
-    if event_name == "launch":
-        if provider and model:
-            said = say("Launched {provider} ({model})", provider=provider, model=model)
-        elif provider:
-            said = say("Launched {provider}", provider=provider)
-        elif model:
-            said = say("Launched ({model})", model=model)
-        else:
-            said = say("Launched")
-        return {"what": said["text"], "msg": said["msg"],
-                "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
-    if event_name == "rework":
-        last = _last_dict(state.get("rework"))
-        when = last.get("at") if isinstance(last.get("at"), str) else at
-        if last.get("source") == "ci":
-            ci_checks = ", ".join(str(c) for c in (last.get("checks") or []) if c) or "CI"
-            said = say("CI failed ({checks}); fixed automatically", checks=ci_checks)
-            return {"what": said["text"], "msg": said["msg"], "who": {"role": "lead", "provider": None}, "when": when,
-                    "stand_out": True, "tone": "amber"}, False, False
-        feedback = last.get("feedback") if isinstance(last.get("feedback"), str) else ""
-        said = say("Changes asked for: {feedback}", feedback=feedback) if feedback else say("Changes asked for")
-        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when,
-                "stand_out": True, "tone": "amber"}, False, False
-    if event_name == "checkpoint":
-        said = say("checkpoint")
-        return {"what": said["text"], "msg": said["msg"],
-                "who": {"role": "lead", "provider": None}, "when": at}, True, prev_verify_passed
-    if event_name == "verify":
-        checks = _as_dict(state.get("checks"))
-        status = _as_str(checks.get("status"), "unknown")
-        runs_list = _as_list(state.get("verification_runs"))
-        secs = [r["seconds"] for r in runs_list if isinstance(r, dict) and isinstance(r.get("seconds"), (int, float))]
-        passed = status == "passed"
-        if passed:
-            said = say("Verify passed")
-        elif status == "failed":
-            said = say("Verify failed")
-        elif status == "unknown":
-            said = say("Verify unknown")
-        else:
-            said = say("Verify {status}", status=status)
-        when = _as_str(checks.get("at"), at)
-        step: dict[str, Any] = {"what": said["text"], "msg": said["msg"],
-                                "who": {"role": "lead", "provider": None}, "when": when}
-        if secs:
-            step["seconds"] = round(sum(secs), 1)
-        if not passed and status != "unknown":
-            step["stand_out"] = True
-            step["tone"] = "red"
-        return step, (passed and prev_verify_passed), passed
-    if event_name == "review":
-        rev = _last_dict(state.get("reviews"))
-        rtype = _as_str(rev.get("type"), "review")
-        verdict = rev.get("verdict") if isinstance(rev.get("verdict"), str) else None
-        findings = _as_list(rev.get("findings"))
-        reviewer = rev.get("reviewer") if isinstance(rev.get("reviewer"), str) else None
-        if rtype == "review":
-            if verdict == "pass":
-                said = say("Review passed")
-            elif verdict:
-                said = say("Review failed · {count} finding", count=len(findings))
-            else:
-                said = say("Review")
-        else:
-            rlabel = rtype.capitalize()
-            if verdict == "pass":
-                said = say("{type} review passed", type=rlabel)
-            elif verdict:
-                said = say("{type} review failed · {count} finding", count=len(findings), type=rlabel)
-            else:
-                said = say("{type} review", type=rlabel)
-        when = _as_str(rev.get("at"), at)
-        step = {"what": said["text"], "msg": said["msg"],
-                "who": {"role": "reviewer", "provider": reviewer}, "when": when}
-        run_id = rev.get("run_id")
-        rev_runs = _as_list(state.get("review_runs"))
-        matched = next((r for r in rev_runs if isinstance(r, dict) and r.get("id") == run_id), None) if run_id else None
-        if matched:
-            seconds = _duration_seconds(matched.get("requested_at"), matched.get("completed_at") or when)
-            if seconds is not None:
-                step["seconds"] = seconds
-        if verdict and verdict != "pass":
-            step["stand_out"] = True
-            step["tone"] = "red"
-        elif verdict == "pass":
-            step["tone"] = "green"
-        return step, False, prev_verify_passed
-    if event_name == "publish":
-        pr = _as_dict(state.get("pull_request"))
-        num = pr.get("number")
-        said = say("Published PR #{number}", number=num) if num is not None else say("Published")
-        return {"what": said["text"], "msg": said["msg"],
-                "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
-    if event_name == "merged":
-        pr = _as_dict(state.get("pull_request"))
-        num = pr.get("number")
-        said = say("Merged PR #{number}", number=num) if num is not None else say("Merged")
-        when = _as_str(state.get("merged_at"), at)
-        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when,
-                "tone": "green"}, False, prev_verify_passed
-    if event_name == "pr_closed":
-        said = say("PR closed without merging")
-        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": at,
-                "stand_out": True, "tone": "red"}, False, prev_verify_passed
-    if event_name == "finish":
-        said = say("Finished")
-        return {"what": said["text"], "msg": said["msg"], "who": {"role": "lead", "provider": provider}, "when": at,
-                "tone": "green"}, False, prev_verify_passed
-    if event_name in ("note", "pause_note"):
-        last = _last_dict(state.get("notes"))
-        text = last.get("text") if isinstance(last.get("text"), str) else ""
-        if event_name == "pause_note":
-            said = say("Paused with note: {text}", text=text) if text else say("Paused with note")
-        else:
-            said = say("Note: {text}", text=text) if text else say("Note")
-        when = last.get("at") if isinstance(last.get("at"), str) else at
-        step = {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when}
-        if event_name == "pause_note":
-            step["stand_out"] = True
-            step["tone"] = "amber"
-        return step, False, prev_verify_passed
-    blocked_reason = state.get("blocked_reason")
-    simple: dict[str, tuple[dict[str, Any], str, bool, str | None]] = {
-        "block": (say("Blocked: {reason}", reason=blocked_reason) if blocked_reason else say("Blocked"),
-                  "person", True, "red"),
-        "unblock": (say("Unblocked"), "person", False, None),
-        "interrupted": (say("Interrupted"), "lead", True, "red"),
-        "recover": (say("Recovered"), "person", False, None),
-        "design_changed": (say("Design changed"), "person", True, "amber"),
-        "reapproved": (say("Design reapproved"), "person", False, None),
-        "resume": (say("Resumed"), "lead", False, None),
-    }
-    if event_name in simple:
-        said, role, stand_out, tone = simple[event_name]
-        step = {"what": said["text"], "msg": said["msg"],
-                "who": {"role": role, "provider": provider if role == "lead" else None}, "when": at}
-        if stand_out:
-            step["stand_out"] = True
-        if tone:
-            step["tone"] = tone
-        return step, False, prev_verify_passed
-    return None, False, prev_verify_passed
+    return builder(event_name, at, state, _last_attempt_provider(state)[0], prev_verify_passed)
 
 
 def _build_rounds(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:

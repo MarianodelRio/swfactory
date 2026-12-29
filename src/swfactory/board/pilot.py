@@ -379,6 +379,57 @@ class PilotEngine:
                 # `start_failed` remains for a person's failed Start click on the board.
                 board_starts.end_start(self.state_dir, starting, None)
 
+    def _log_action(self, decision: domain_pilot.Decision, pilot_state: dict[str, Any], at: str, outcome: str,
+                    error: str | None, said: dict[str, Any], *, code: str | None = None) -> None:
+        """A line of the log for what the engine did with this decision's task."""
+        store_pilot.append_log(self.state_dir, _said({
+            "at": at, "mode": str(pilot_state["mode"]), "action": decision["action"], "task": decision["task"],
+            "outcome": outcome, "code": code or decision["why_code"], "error": error,
+        }, said))
+
+    def _handle_action_error(self, exc: FactoryError, decision: domain_pilot.Decision,
+                             pilot_state: dict[str, Any], ctx: Context, at: str) -> None:
+        """What a refused action means: done after all, set aside, skipped, waiting, or a failed try."""
+        action = decision["action"]
+        task_id = str(decision["task"])
+        why_code = decision["why_code"]
+        revision = pilot_state["revision"]
+        self.snapshot_cache.invalidate()
+        if action == "merge" and (record := ctx.store.read_task(task_id)) and record["state"] == "done":
+            # What failed came after the merge (tidying up): the task was merged.
+            self._settle(action, task_id)
+            self._log_action(decision, pilot_state, at, "done", exc.message, _done_msg(action, task_id))
+            return
+        if exc.code in _HOLD_CODES:
+            # A failed launch leaves the task somewhere else: the hold is on where it is now.
+            held_code = self._why_code_now(task_id) if exc.code == "lead_not_started" else why_code
+            self._hold_task(task_id, action, exc.message, held_code, at, revision)
+            self._log_action(decision, pilot_state, at, "held", exc.message,
+                             say("{task} set aside: it needs you ({error})", task=task_id,
+                                 error=store_pilot.clean_line(exc.message) or "?"))
+            return
+        if exc.code in _SKIP_CODES:
+            self._log_action(decision, pilot_state, at, "skipped", exc.message, _skip_msg(exc.code, task_id))
+            return
+        if exc.code in _WAIT_CODES:
+            self._last_wait_key = None
+            self._log_wait(_said({
+                "at": at, "mode": str(pilot_state["mode"]), "action": action, "task": task_id,
+                "outcome": "waiting", "code": exc.code, "error": exc.message,
+            }, say("{task} waits: {reason}", task=task_id, reason=store_pilot.clean_line(exc.message) or "?")))
+            return
+        self._log_failure(decision, pilot_state, at, exc.message)
+
+    def _log_failure(self, decision: domain_pilot.Decision, pilot_state: dict[str, Any], at: str,
+                     reason: str) -> None:
+        """Count a failed try; after the last one the task is set aside and the person is asked."""
+        action, task_id = decision["action"], str(decision["task"])
+        outcome = self._record_failure(task_id, action, reason, decision["why_code"], pilot_state["revision"])
+        err = store_pilot.clean_line(reason) or "?"
+        said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
+                if outcome == "held" else _failed_msg(action, task_id, err))
+        self._log_action(decision, pilot_state, at, outcome, reason, said)
+
     def _run_action(
         self,
         decision: domain_pilot.Decision,
@@ -386,11 +437,8 @@ class PilotEngine:
         ctx: Context,
         at: str,
     ) -> None:
-        revision = pilot_state["revision"]
         action = decision["action"]
         task_id = decision["task"]
-        why_code = decision["why_code"]
-        mode = str(pilot_state["mode"])
         assert task_id is not None
 
         with self._active_lock:
@@ -404,93 +452,37 @@ class PilotEngine:
                     return
                 data, warnings = done
             except FactoryError as exc:
-                self.snapshot_cache.invalidate()
-                if action == "merge" and (record := ctx.store.read_task(task_id)) and record["state"] == "done":
-                    # What failed came after the merge (tidying up): the task was merged.
-                    self._settle(action, task_id)
-                    store_pilot.append_log(self.state_dir, _said({
-                        "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "done", "code": why_code, "error": exc.message,
-                    }, _done_msg(action, task_id)))
-                    return
-                if exc.code in _HOLD_CODES:
-                    # A failed launch leaves the task somewhere else: the hold is on where it is now.
-                    held_code = self._why_code_now(task_id) if exc.code == "lead_not_started" else why_code
-                    self._hold_task(task_id, action, exc.message, held_code, at, revision)
-                    store_pilot.append_log(self.state_dir, _said({
-                        "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "held", "code": why_code, "error": exc.message,
-                    }, say("{task} set aside: it needs you ({error})", task=task_id,
-                           error=store_pilot.clean_line(exc.message) or "?")))
-                    return
-                if exc.code in _SKIP_CODES:
-                    store_pilot.append_log(self.state_dir, _said({
-                        "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "skipped", "code": why_code, "error": exc.message,
-                    }, _skip_msg(exc.code, task_id)))
-                    return
-                if exc.code in _WAIT_CODES:
-                    self._last_wait_key = None
-                    self._log_wait(_said({
-                        "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "waiting", "code": exc.code, "error": exc.message,
-                    }, say("{task} waits: {reason}", task=task_id,
-                           reason=store_pilot.clean_line(exc.message) or "?")))
-                    return
-                outcome = self._record_failure(task_id, action, exc.message, why_code, revision)
-                err = store_pilot.clean_line(exc.message) or "?"
-                said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
-                        if outcome == "held" else _failed_msg(action, task_id, err))
-                store_pilot.append_log(self.state_dir, _said({
-                    "at": at, "mode": mode, "action": action, "task": task_id,
-                    "outcome": outcome, "code": why_code, "error": exc.message,
-                }, said))
+                self._handle_action_error(exc, decision, pilot_state, ctx, at)
                 return
 
             self.snapshot_cache.invalidate()
             self._last_wait_key = None
             if action == "resume" and data.get("state") == "blocked" and not data.get("sent"):
                 reason = warnings[0] if warnings else "lead left no session to resume"
-                held = self._hold_task(task_id, action, reason, why_code, at, revision)
+                held = self._hold_task(task_id, action, reason, decision["why_code"], at, pilot_state["revision"])
                 err = store_pilot.clean_line(reason) or "?"
-                store_pilot.append_log(self.state_dir, _said({
-                    "at": at, "mode": mode, "action": action, "task": task_id,
-                    "outcome": "held" if held else "failed", "code": why_code, "error": reason,
-                }, say("{task} set aside: it needs you ({error})", task=task_id, error=err)
-                   if held else _failed_msg(action, task_id, err)))
+                self._log_action(decision, pilot_state, at, "held" if held else "failed", reason,
+                                 say("{task} set aside: it needs you ({error})", task=task_id, error=err)
+                                 if held else _failed_msg(action, task_id, err))
                 return
 
             if action == "merge" and not data.get("merged"):
                 if wait_reason := _merge_wait_reason(data):
                     self._log_wait(_said({
-                        "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "waiting", "code": why_code, "error": wait_reason["text"],
+                        "at": at, "mode": str(pilot_state["mode"]), "action": action, "task": task_id,
+                        "outcome": "waiting", "code": decision["why_code"], "error": wait_reason["text"],
                     }, say("{task} waits: {reason}", task=task_id, reason=wait_reason)))
                     return
-                reason = str(data.get("next_step") or (warnings[-1] if warnings else "") or "not merged")
-                outcome = self._record_failure(task_id, action, reason, why_code, revision)
-                err = store_pilot.clean_line(reason) or "?"
-                said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
-                        if outcome == "held" else _failed_msg(action, task_id, err))
-                store_pilot.append_log(self.state_dir, _said({
-                    "at": at, "mode": mode, "action": action, "task": task_id,
-                    "outcome": outcome, "code": why_code, "error": reason,
-                }, said))
-                return
-
-            if action == "merge" and data.get("already_merged"):
-                self._settle(action, task_id)
-                store_pilot.append_log(self.state_dir, _said({
-                    "at": at, "mode": mode, "action": action, "task": task_id,
-                    "outcome": "skipped", "code": why_code, "error": None,
-                }, say("{task} was already merged.", task=task_id)))
+                self._log_failure(decision, pilot_state, at,
+                                  str(data.get("next_step") or (warnings[-1] if warnings else "") or "not merged"))
                 return
 
             self._settle(action, task_id)
-            store_pilot.append_log(self.state_dir, _said({
-                "at": at, "mode": mode, "action": action, "task": task_id,
-                "outcome": "done", "code": why_code, "error": None,
-            }, _done_msg(action, task_id)))
+            if action == "merge" and data.get("already_merged"):
+                self._log_action(decision, pilot_state, at, "skipped", None,
+                                 say("{task} was already merged.", task=task_id))
+                return
+            self._log_action(decision, pilot_state, at, "done", None, _done_msg(action, task_id))
         finally:
             with self._active_lock:
                 self._active_action = None

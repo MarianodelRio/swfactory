@@ -70,7 +70,7 @@ def _make_engine(repo: Any, monkeypatch: pytest.MonkeyPatch | None = None) -> tu
 
     def compute() -> dict[str, Any]:
         ctx = task_context.Context(repo.root, TaskStore(state_dir, {"via": "board_sync"}))
-        return board_collect.collect(ctx, home, fetch_antigravity=False)
+        return board_collect.collect(ctx, home, fetch_usage=False)
 
     snapshot = board_cache.Snapshot(compute)
     jobs = board_jobs.Jobs(repo.root, state_dir)
@@ -882,7 +882,7 @@ def test_board_pilot_status_and_status_give_same_next(
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     def check_same() -> None:
-        board_nxt = board_collect.collect(ctx, Path.home(), fetch_antigravity=False)["pilot"]["next"]
+        board_nxt = board_collect.collect(ctx, Path.home(), fetch_usage=False)["pilot"]["next"]
         pilot_nxt = app_pilot.status(ctx)[0]["next"]
         status_nxt = task_status.status(ctx)[0]["pilot"]["next"]
         assert (board_nxt["task"], board_nxt["code"], board_nxt["text"]) == (

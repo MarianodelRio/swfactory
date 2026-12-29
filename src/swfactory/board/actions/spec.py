@@ -43,12 +43,6 @@ class Params:
             self._cache[name] = self._fields[name].read(self._body)
         return self._cache[name]
 
-    def has(self, name: str) -> bool:
-        """Return whether a declared field is present and not None in the raw body."""
-        if name not in self._fields:
-            raise KeyError(name)
-        return self._body.get(name) is not None
-
 
 @dataclass(frozen=True, kw_only=True)
 class Action:

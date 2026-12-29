@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Any
 
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_CONFLICT, FactoryError, mask_secrets
-from swfactory.store import config
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
 
@@ -18,7 +18,7 @@ _starts: dict[tuple[str, str], dict[str, Any]] = {}
 _starts_lock = threading.Lock()
 
 
-def prune(state_dir: Path, task_ids: Any, done_ids: Any = ()) -> None:
+def prune(state_dir: Path, task_ids: Collection[str], done_ids: Iterable[str] = ()) -> None:
     """Forget start markers for tasks that left the catalog or are done (unless actively starting)."""
     root = str(state_dir)
     done = set(done_ids)
@@ -31,11 +31,11 @@ def prune(state_dir: Path, task_ids: Any, done_ids: Any = ()) -> None:
 def begin_start(state_dir: Path, task_id: str, agent: str | None, ctx: Context) -> str:
     """Record that a Start of this task is running, or refuse a second one. Returns the task id."""
     key = (str(state_dir), task_id)
+    lead = agent or store_pilot.read(state_dir)["lead"] or ctx.config()["agents"]["lead"] or None
     with _starts_lock:
         if (_starts.get(key) or {}).get("since"):
             raise FactoryError("start_running", f"{task_id} is already starting", EXIT_CONFLICT)
-        _starts[key] = {"since": now(), "agent": agent or store_pilot.read(state_dir)["lead"] or config.load_config(
-            ctx.main_checkout / ".factory" / "config.toml")["agents"]["lead"] or None}
+        _starts[key] = {"since": now(), "agent": lead}
     return task_id
 
 

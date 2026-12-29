@@ -275,7 +275,7 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
 
     home = tmp_path / "home"
     home.mkdir()
-    snapshot = board_cache.Snapshot(lambda: collect.collect(make_ctx(), home, fetch_antigravity=False))
+    snapshot = board_cache.Snapshot(lambda: collect.collect(make_ctx(), home, fetch_usage=False))
     engine = board_pilot.PilotEngine(finished["repo"].root, ctx.store.root, snapshot,
                                      threading.Lock(), threading.Event(),
                                      board_jobs.Jobs(finished["repo"].root, ctx.store.root))

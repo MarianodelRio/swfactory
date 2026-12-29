@@ -214,7 +214,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             "designers": {CHANGE: {"run": "r-des"}},
             "ideas": [{"id": "I-1", "designing": {"run": "r-idea"}}],
         }
-        run_record = {"id": "r1", "terminal": {"opener": "orca"}}
+        run_record = {"id": "r1", "terminal": {"opener": "orca", "ref": "term-1"}}
 
         patch.setattr(TaskStore, "read_task", make_recorder("store.read_task", task_record))
         patch.setattr(TaskStore, "update_task", make_recorder("store.update_task", task_record))
@@ -235,7 +235,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (task_claim, "task_claim", {"claim": ({}, [])}),
             (task_launch, "task_launch", {"launch": ({"run": "r-lead"}, [])}),
             (run_control, "run_control", {"stop": True}),
-            (runs, "runs", {"read": run_record, "terminal_ref": "term-1"}),
+            (runs, "runs", {"read": run_record}),
             (spawn, "spawn", {"focus": (True, "focused")}),
             (store_config, "config", {"set_git_cleanup": ({"git": {"cleanup": False}}, [])}),
             (store_pilot, "store_pilot", {"set_agents": {"lead": "codex", "reviewer": None}}),
