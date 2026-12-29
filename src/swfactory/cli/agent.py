@@ -56,6 +56,7 @@ def agent_event_command(args: argparse.Namespace) -> Result:
 AGENT = Group(
     name="agent",
     help="(internal) run and control the agents swfactory supervises",
+    hidden=True,
     commands=(
         Command(
             name="agent run",
@@ -119,6 +120,7 @@ AGENT = Group(
 AGENT_EVENT = Command(
     name="agent-event",
     help="(internal) record an agent hook event; reads JSON on stdin",
+    hidden=True,
     args=(arg("event", help="the hook's event name, e.g. Stop"),),
     handler=agent_event_command,
     output="silent",
