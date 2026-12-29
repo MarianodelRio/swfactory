@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from swfactory.adapters import git
@@ -37,6 +39,15 @@ from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 _review_status = review_status
+REMOTE_WORKERS = 3  # `gh` calls at once
+
+
+def _remote_checks(
+    record: State, ctx: Context, ask_ci: bool,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    ci = task_remote_checks.ci_status(record, ctx) if ask_ci else None
+    scanning = task_remote_checks.code_scanning_status(record, ctx)
+    return ci, scanning
 
 
 def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
@@ -65,6 +76,8 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
     now_at = clock_now()
     pilot_state = store_pilot.read(ctx.store.root)
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"
+    prepared: list[tuple[dict[str, Any], State | None, str | None, bool | None, dict[str, Any]]] = []
+    remote_due: list[tuple[str, State, bool]] = []
     for task in all_tasks.values():
         liveness, record = task_views.liveness_and_interrupt(task, ctx)
         if observe:
@@ -72,16 +85,30 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
         records[task["id"]] = record
         broken = task_views.broken_link(record)
         row = task_row(task, record, liveness, broken, cfg, ctx)
-        ci = None
-        scanning = None
         if record and row["state"] == "to_merge" and record.get("published_at"):
             pr = record.get("pull_request")
-            if observe and pr and not pr.get("closed"):
-                ci = task_remote_checks.ci_status(record, ctx)
-                if ci is not None:
-                    row["ci"] = ci
-            if scanning := task_remote_checks.code_scanning_status(record, ctx):
-                row["code_scanning"] = scanning
+            ask_ci = bool(observe and pr and not pr.get("closed"))
+            remote_due.append((task["id"], record, ask_ci))
+        prepared.append((task, record, liveness, broken, row))
+
+    remote_results: dict[str, tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
+    if len(remote_due) == 1:
+        tid, record, ask_ci = remote_due[0]
+        remote_results[tid] = _remote_checks(record, ctx, ask_ci)
+    elif remote_due:
+        with ThreadPoolExecutor(max_workers=REMOTE_WORKERS) as pool:
+            futures = [
+                pool.submit(contextvars.copy_context().run, _remote_checks, record, ctx, ask_ci)
+                for _, record, ask_ci in remote_due
+            ]
+            remote_results = {item[0]: future.result() for item, future in zip(remote_due, futures, strict=True)}
+
+    for task, record, liveness, broken, row in prepared:
+        ci, scanning = remote_results.get(task["id"], (None, None))
+        if ci is not None:
+            row["ci"] = ci
+        if scanning is not None:
+            row["code_scanning"] = scanning
         if ci is not None and row["state"] == "to_merge" and record is not None:
             row["next_step"] = next_step(row, record, task, cfg, ctx, statuses=row["review_status"], ci=ci)
         if place := places.get(task["id"]):

@@ -238,3 +238,66 @@ def test_a_closed_or_unrecorded_pull_request_is_still_asked(working, monkeypatch
                                        "pull_request": {**s["pull_request"], "closed": False}}, "x")
     task_merges.record_merges(ctx, watched={TASK})
     assert github.asked == ["pr", "pr"]
+
+
+def test_identical_answers_do_not_invalidate_again(working, monkeypatch):  # noqa: F811
+    github = GitHub(monkeypatch)
+    store = to_merge(working.root)
+    changes = []
+    jobs = Jobs(working.root, store.root, lambda: changes.append(1))
+    jobs.run_due()
+    assert changes == [1]
+
+    github.asked.clear()
+    monkeypatch.setattr(watch, "CI_SECONDS", 0.0)
+    monkeypatch.setattr(board_merges, "MERGE_WAIT_SECONDS", 0.0)
+    jobs._merges_at = float("-inf")
+    jobs.run_due()
+    assert sorted(github.asked) == ["ci", "pr", "scan"]
+    assert changes == [1]
+
+
+def test_changed_answer_invalidates_again(working, monkeypatch):  # noqa: F811
+    from swfactory.core.output import FactoryError
+
+    github = GitHub(monkeypatch)
+    store = to_merge(working.root)
+    changes = []
+    jobs = Jobs(working.root, store.root, lambda: changes.append(1))
+    jobs.run_due()
+    assert changes == [1]
+
+    monkeypatch.setattr(watch, "CI_SECONDS", 0.0)
+    monkeypatch.setattr(board_merges, "MERGE_WAIT_SECONDS", 0.0)
+    jobs._merges_at = float("-inf")
+    monkeypatch.setattr(
+        task_remote_checks, "ci_status",
+        lambda record, ctx: github._answer("ci", {"status": "failed", "failed": ["unit"], "pending": []}),
+    )
+    jobs.run_due()
+    assert changes == [1, 1]
+
+    def failing_pr(number, cwd):
+        github._answer("pr", None)
+        raise FactoryError("gh_failed", "boom")
+
+    monkeypatch.setattr(git, "pr_state", failing_pr)
+    jobs._merges_at = float("-inf")
+    jobs.run_due()
+    assert changes == [1, 1, 1]
+
+    jobs._merges_at = float("-inf")
+    jobs.run_due()
+    assert changes == [1, 1, 1]
+
+    monkeypatch.setattr(task_merges, "_merged", lambda *_a: "2026-10-02T09:00:00Z")
+    jobs._merges_at = float("-inf")
+    jobs.run_due()
+    assert store.read_task(TASK)["state"] == "done"
+    assert changes == [1, 1, 1, 1]
+
+    monkeypatch.setattr(task_merges, "_merged", lambda *_a: "2026-10-02T09:00:00Z")
+    jobs._merges_at = float("-inf")
+    jobs.run_due()
+    assert store.read_task(TASK)["state"] == "done"
+    assert changes == [1, 1, 1, 1]

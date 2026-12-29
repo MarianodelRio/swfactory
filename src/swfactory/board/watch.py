@@ -51,6 +51,13 @@ def cached(cache: _Cache, ctx: Context, task_id: str, record: State) -> dict[str
     return found[2] if found and _asks_github(record) and found[0] == _about(record) else None
 
 
+def results(root: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The last CI and code-scanning answers `(about, answer)` per task, without timestamps."""
+    ci_answers = {task_id: (entry[0], entry[2]) for (r, task_id), entry in list(ci_cache.items()) if r == root}
+    scan_answers = {task_id: (entry[0], entry[2]) for (r, task_id), entry in list(scan_cache.items()) if r == root}
+    return ci_answers, scan_answers
+
+
 def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
     for the same commit."""

@@ -6,6 +6,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from swfactory.app import planning, sync, task_catalog, task_merges, task_remote_checks
 from swfactory.app.task_context import Context
@@ -66,31 +67,30 @@ class Jobs:
             self._merges_at = time.monotonic()  # first, so that a failing job does not rerun at once
         elif self._base:
             ctx.use_base(self._base)
-        asked = 0
-
-        def watch_merges() -> list[str]:
-            nonlocal asked
-            found, warnings = board_merges.watch_merges(ctx)
-            asked += found
-            return warnings
+        tasks = task_catalog.catalog(ctx, sync=False)
+        before = self._snapshot(ctx, tasks)
 
         def fetch_ci() -> None:
-            nonlocal asked
-            tasks = task_catalog.catalog(ctx, sync=False)
-            asked += watch.fetch_ci(ctx, {task_id: ctx.store.read_task(task_id) for task_id in tasks})
+            watch.fetch_ci(ctx, {task_id: ctx.store.read_task(task_id) for task_id in tasks})
 
         # Recording a merge is a fact, not a decision: the one change the board makes on its own.
         if merges_due:
             self._run_job("sync.fetch", lambda: sync.fetch(self.main_checkout, self.state_dir, force=False))
         self._run_job("planning.close_approved_designers", lambda: planning.close_approved_designers(ctx))
-        self._run_job("board_merges.watch_merges", watch_merges)
+        self._run_job("board_merges.watch_merges", lambda: board_merges.watch_merges(ctx)[1])
         if merges_due:
             self._run_job("task_merges.record_merges",
                           lambda: task_merges.record_merges(ctx, watched=board_merges.watched(ctx)))
             self._run_job("task_remote_checks.record_deploys", lambda: task_remote_checks.record_deploys(ctx))
         self._run_job("watch.fetch_ci", fetch_ci)
         self._base = ctx.known_base() or self._base
-        return merges_due or asked > 0
+        return self._snapshot(ctx, tasks) != before
+
+    @staticmethod
+    def _snapshot(ctx: Context, tasks: dict[str, Any]) -> tuple[Any, ...]:
+        root = str(ctx.store.root)
+        records = {task_id: ctx.store.read_task(task_id) for task_id in tasks}
+        return watch.results(root), board_merges.results(root), records
 
     def _run_job(self, name: str, fn: Callable[[], list[str] | None]) -> None:
         if self._stopping.is_set():
