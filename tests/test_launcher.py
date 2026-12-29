@@ -260,9 +260,9 @@ def test_the_agent_commands_of_the_cli(tmp_path):
                            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
     data = json.loads(shown.stdout)["data"]
     assert data["run"]["id"] == run["id"] and data["liveness"] == "unknown"
-    gone = subprocess.run([sys.executable, "-m", "swfactory", "agent", "stop", run["id"]], env=env,
-                          capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
-    assert gone.returncode == 5 and "run_unreachable" in gone.stderr
+    with pytest.raises(FactoryError) as gone:
+        run_control.command(state, run["id"], "stop")
+    assert gone.value.code == "run_unreachable"
 
 
 @pytest.mark.integration

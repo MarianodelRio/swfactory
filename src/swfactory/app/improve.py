@@ -334,7 +334,7 @@ def _run_roles(task_runs: Sequence[runs.Run], provider: str) -> dict[str, str]:
 
 def _label_sources(sources: list[dict[str, Any]], provider: str, record: State,
                    task_runs: Sequence[runs.Run] = ()) -> None:
-    """Give each session a `role` and an `attribution`: `registered` (session-attach), `run_record` (the
+    """Give each session a `role` and an `attribution`: `registered` (the task's `sessions` record), `run_record` (the
     run that launched it), `time_window` (it started during a review run or an attempt) or `unknown`.
     A subagent follows its parent."""
     registered = {s["id"]: s.get("role") for s in record.get("sessions") or [] if s.get("provider") == provider}

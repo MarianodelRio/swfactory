@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory.app import improve_run, task_branch, task_execution, task_status
+from swfactory.app import task_branch, task_execution, task_status
 from swfactory.app import why as app_why
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.core.output import EXIT_USAGE, Compact, FactoryError, compact_checks
@@ -171,18 +171,6 @@ IMPROVE = Group(
             handler=improve_audit,
             compact=Compact(payload=("findings", "installed", "rules")),
             examples=((), ("--installed",)),
-        ),
-        Command(
-            name="improve start",
-            help="start /factory-improve in the main checkout",
-            args=(
-                arg("--since", metavar="DATE|COMMIT",
-                    help="analyze from a date or commit on (UTC unless an offset is given)"),
-                arg("--all", action="store_true", help="analyze all recorded sessions"),
-                arg("--agent", choices=config.AGENT_NAMES, help="provider to run the analyst"),
-            ),
-            handler=lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
-            examples=(("--all",),),
         ),
     ),
 )

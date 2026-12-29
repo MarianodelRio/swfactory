@@ -12,7 +12,6 @@ from swfactory.app import pilot as app_pilot
 from swfactory.app import (
     planning,
     reviews,
-    sessions,
     task_approvals,
     task_blocks,
     task_branch,
@@ -29,10 +28,9 @@ from swfactory.app import (
 )
 from swfactory.app import task_show as _task_show
 from swfactory.app import task_verify as _task_verify
-from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, state_dir, task_context, task_id
+from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, task_context, task_id
 from swfactory.core.output import Compact
 from swfactory.store import config, paths
-from swfactory.store.state import TaskStore
 
 TASK_ARG = arg("task", type=task_id)
 
@@ -189,11 +187,6 @@ def task_merge(args: argparse.Namespace) -> Result:
         data = {**data, "board": board,
                 "message": f"{args.task} merges once CI and the review pass; see swfactory status."}
     return data, warnings
-
-
-def session_attach(args: argparse.Namespace) -> Result:
-    return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
-                           TaskStore(state_dir())), []
 
 
 TASK = Group(
@@ -436,19 +429,6 @@ TASK = Group(
             markdown=wait_line,
             markdown_unless_full=True,
             examples=((TASK_ID,),),
-        ),
-        Command(
-            name="task session-attach",
-            help="associate an agent session with a task",
-            args=(
-                TASK_ARG,
-                arg("--provider", choices=config.AGENT_NAMES, required=True),
-                arg("--session", required=True, help="provider session id"),
-                arg("--role", choices=sessions.ROLES, required=True),
-                arg("--parent", help="provider parent session id, if known"),
-            ),
-            handler=session_attach,
-            examples=((TASK_ID, "--provider", config.AGENT_NAMES[0], "--session", "s", "--role", "lead"),),
         ),
         Command(
             name="task finish",

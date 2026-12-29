@@ -72,16 +72,6 @@
   },
   {
     "argv": [
-      "design",
-      "group",
-      "CHG-0012"
-    ],
-    "exit": 2,
-    "message": "swfactory design group: give a name or --clear",
-    "next": "swfactory design group --help"
-  },
-  {
-    "argv": [
       "idea",
       "add",
       "some text",

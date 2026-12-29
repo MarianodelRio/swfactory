@@ -40,12 +40,6 @@ def agent_reply(args: argparse.Namespace) -> Result:
                         args.expect_event_at), []
 
 
-def _launcher_command(run_id: str, action: str, prompt: str | None = None) -> Result:
-    from swfactory.app import run_control
-
-    return run_control.command(agent_root(), run_id, action, prompt), []
-
-
 def agent_event_command(args: argparse.Namespace) -> Result:
     from swfactory.app import agent_events
 
@@ -77,27 +71,10 @@ AGENT = Group(
             examples=(("r",),),
         ),
         Command(
-            name="agent stop",
-            help="(internal) stop the agent of a run",
-            args=(RUN_ID,),
-            handler=lambda a: _launcher_command(a.run_id, "stop"),
-            examples=(("r",),),
-        ),
-        Command(
             name="agent open",
             help="(internal) open a terminal again for a run nobody has started",
             args=(RUN_ID,),
             handler=lambda a: task_launch.open_run(a.run_id, task_context()),
-            examples=(("r",),),
-        ),
-        Command(
-            name="agent restart",
-            help="(internal) resume the agent of a run in its terminal",
-            args=(
-                RUN_ID,
-                arg("--prompt", help="what to tell the agent when it resumes"),
-            ),
-            handler=lambda a: _launcher_command(a.run_id, "restart", a.prompt),
             examples=(("r",),),
         ),
         Command(

@@ -12,7 +12,8 @@ from test_review_runs import ctx as review_ctx  # noqa: F401
 from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory.app import init_skills, planning, task_context
+from swfactory.app import improve_run, init_skills, planning, task_context
+from swfactory.cli.spec import task_context as cli_context
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import config, runs
 from swfactory.store import pilot as store_pilot
@@ -110,11 +111,10 @@ def test_reviewer_launch_tells_the_agent_the_person_language(review_ctx):
     _assert_person_instruction(stored["prompt"], "Spanish")
 
 
-def test_analyst_launch_tells_the_agent_the_person_language(project, store, fake_orca, capsys):
+def test_analyst_launch_tells_the_agent_the_person_language(project, store, fake_orca):
     _set_language(project.root, artifacts="en", person="es")
-    code, out = cli(capsys, "improve", "start", "--all", "--agent", "claude")
-    assert code == 0, out
-    run = runs.read(store.root, out["data"]["run"])
+    data, _ = improve_run.start(None, True, "claude", cli_context())
+    run = runs.read(store.root, data["run"])
     assert run is not None
     _assert_person_instruction(run["prompt"], "Spanish")
     assert run["prompt"].startswith("/factory-improve --all")
@@ -174,10 +174,10 @@ def test_all_roles_share_the_exact_same_sentence(project, store, fake_orca, caps
     lead_out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")[1]
     assert cli(capsys, "idea", "add", "Sync calendar events")[0] == 0
     idea_out = cli(capsys, "idea", "design", "1", "--agent", "claude")[1]
-    analyst_out = cli(capsys, "improve", "start", "--all", "--agent", "claude")[1]
+    analyst, _ = improve_run.start(None, True, "claude", cli_context())
     lead_line = _assert_person_instruction(runs.read(store.root, lead_out["data"]["run"])["prompt"], "Spanish")
     idea_line = _assert_person_instruction(runs.read(store.root, idea_out["data"]["run"])["prompt"], "Spanish")
-    analyst_line = _assert_person_instruction(runs.read(store.root, analyst_out["data"]["run"])["prompt"], "Spanish")
+    analyst_line = _assert_person_instruction(runs.read(store.root, analyst["run"])["prompt"], "Spanish")
     assert lead_line == idea_line == analyst_line
 
 
