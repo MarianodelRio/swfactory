@@ -26,7 +26,8 @@ evidence, not a verdict. Name what stayed unknown.
 From `stack`, `projects`, `commands`, `checks`: the packages of a monorepo, what each Make target,
 script or recipe really runs, which of them are the test, lint, typecheck and build of each
 package, and from which folder each runs. Which need an install step first, and which the check
-runner cannot run (it uses no shell: no `cd …`, `&&`, pipes or redirections).
+runner cannot run (it uses no shell: no `cd …`, `&&`, pipes or redirections). Compare `checks` with
+what `ci_jobs` run; prefer CI's invocation (runner, flags, folder) and say where they differ.
 
 ## 2. Tests, services and isolation
 

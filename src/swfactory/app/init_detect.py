@@ -17,6 +17,15 @@ from swfactory.store import config
 
 NOT_TRUSTED = "does not trust"
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
+PYTHON_RUNNERS = (("uv.lock", "uv run "), ("poetry.lock", "poetry run "), ("pdm.lock", "pdm run "))
+NODE_RUNNERS = ("bun", "pnpm", "yarn", "npm")
+NODE_LOCKFILES = (("bun.lock", "bun"), ("bun.lockb", "bun"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
+NODE_SCRIPT_NAMES: dict[str, tuple[str, ...]] = {
+    "test": ("test",),
+    "lint": ("lint",),
+    "typecheck": ("typecheck", "type-check", "type:check"),
+    "build": ("build",),
+}
 OTHER_INSTRUCTIONS = (".cursorrules", ".cursor/rules", ".windsurfrules", "GEMINI.md", ".github/copilot-instructions.md")
 # Tool as it appears in a check command -> the arguments that make its output shorter. Suggestions only.
 QUIET_FLAGS: dict[str, tuple[str, ...]] = {
@@ -119,11 +128,11 @@ def stack(root: Path, projects: list[dict[str, Any]]) -> list[str]:
 
 
 def checks(root: Path, configured: dict[str, Any] | None) -> dict[str, str]:
-    """Check commands from the config, package.json, pyproject.toml or the Makefile; "ask" if
-    there is no evidence."""
+    """Check commands from the config, Makefile, justfile, package.json, Python, Go or Rust;
+    "ask" if there is no evidence."""
     team = {name: check["command"] for name, check in (configured or {}).get("checks", {}).items()}
-    sources = [team, _node_checks(root), _python_checks(root),
-               _make_checks(root)]
+    sources = [team, _make_checks(root), _just_checks(root), _node_checks(root),
+               _python_checks(root), _go_checks(root), _rust_checks(root)]
     return {kind: next((s[kind] for s in sources if kind in s), "ask") for kind in CHECK_KINDS}
 
 
@@ -132,28 +141,87 @@ def _node_checks(root: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     try:
-        scripts = json.loads(path.read_text(encoding="utf-8")).get("scripts", {})
-    except (json.JSONDecodeError, AttributeError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
         return {}
-    runner = "pnpm" if (root / "pnpm-lock.yaml").exists() else "yarn" if (root / "yarn.lock").exists() else "npm"
-    return {kind: f"{runner} run {kind}" for kind in CHECK_KINDS if kind in scripts}
+    if not isinstance(data, dict):
+        return {}
+    scripts = data.get("scripts")
+    if not isinstance(scripts, dict):
+        return {}
+    pm = data.get("packageManager")
+    pm_name = pm.split("@", 1)[0].strip() if isinstance(pm, str) else ""
+    runner = (pm_name if pm_name in NODE_RUNNERS else
+              next((name for lock, name in NODE_LOCKFILES if (root / lock).exists()), "npm"))
+    found: dict[str, str] = {}
+    for kind, candidates in NODE_SCRIPT_NAMES.items():
+        for name in candidates:
+            script = scripts.get(name)
+            if not isinstance(script, str):
+                continue
+            if kind == "test" and "no test specified" in script:
+                continue
+            found[kind] = f"{runner} run {name}"
+            break
+    return found
+
+
+def _python_deps(items: Any) -> set[str]:
+    if not isinstance(items, list):
+        return set()
+    names: set[str] = set()
+    for item in items:
+        if isinstance(item, str) and (match := re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)", item.strip())):
+            names.add(match.group(1).lower().replace("_", "-"))
+    return names
 
 
 def _python_checks(root: Path) -> dict[str, str]:
-    path = root / "pyproject.toml"
-    if not path.exists():
-        return {}
-    try:
-        tools = tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {})
-    except tomllib.TOMLDecodeError:
-        return {}
-    found = {}
-    if "pytest" in tools:
-        found["test"] = "pytest"
-    if "ruff" in tools:
-        found["lint"] = "ruff check ."
-    if "mypy" in tools:
-        found["typecheck"] = "mypy src" if (root / "src").is_dir() else "mypy ."
+    data: dict[str, Any] = {}
+    pyproject = root / "pyproject.toml"
+    if pyproject.exists():
+        try:
+            loaded = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, tomllib.TOMLDecodeError):
+            pass
+    raw_tools = data.get("tool")
+    tools_table: dict[str, Any] = raw_tools if isinstance(raw_tools, dict) else {}
+    evidence: set[str] = {k for k in ("pytest", "ruff", "mypy") if k in tools_table}
+    if isinstance(dep_groups := data.get("dependency-groups"), dict):
+        for group in dep_groups.values():
+            evidence.update(_python_deps(group))
+    if isinstance(project := data.get("project"), dict):
+        if isinstance(opt := project.get("optional-dependencies"), dict):
+            for group in opt.values():
+                evidence.update(_python_deps(group))
+    if isinstance(poetry := tools_table.get("poetry"), dict):
+        if isinstance(dev_deps := poetry.get("dev-dependencies"), dict):
+            evidence.update(str(k).lower().replace("_", "-") for k in dev_deps)
+        if isinstance(groups := poetry.get("group"), dict):
+            for group in groups.values():
+                if isinstance(group, dict) and isinstance(deps := group.get("dependencies"), dict):
+                    evidence.update(str(k).lower().replace("_", "-") for k in deps)
+    for req_file in sorted(root.glob("requirements*.txt")):
+        if req_file.is_file():
+            lines = [line.split("#", 1)[0].strip()
+                     for line in req_file.read_text(encoding="utf-8", errors="replace").splitlines()]
+            evidence.update(_python_deps([line for line in lines if line and not line.startswith("-")]))
+    if (root / "pytest.ini").exists():
+        evidence.add("pytest")
+    if (root / "ruff.toml").exists() or (root / ".ruff.toml").exists():
+        evidence.add("ruff")
+    if (root / "mypy.ini").exists():
+        evidence.add("mypy")
+    runner = next((cmd for lock, cmd in PYTHON_RUNNERS if (root / lock).exists()), "")
+    found: dict[str, str] = {}
+    if "pytest" in evidence:
+        found["test"] = f"{runner}pytest"
+    if "ruff" in evidence:
+        found["lint"] = f"{runner}ruff check ."
+    if "mypy" in evidence:
+        found["typecheck"] = f"{runner}mypy src" if (root / "src").is_dir() else f"{runner}mypy ."
     return found
 
 
@@ -161,8 +229,30 @@ def _make_checks(root: Path) -> dict[str, str]:
     path = root / "Makefile"
     if not path.exists():
         return {}
-    targets = set(re.findall(r"^([A-Za-z][\w-]*):", path.read_text(encoding="utf-8"), re.MULTILINE))
+    targets = {name for line in facts.MAKE_RULE.findall(path.read_text(encoding="utf-8", errors="replace"))
+               for name in line.split()}
     return {kind: f"make {kind}" for kind in CHECK_KINDS if kind in targets}
+
+
+def _just_checks(root: Path) -> dict[str, str]:
+    path = next((root / name for name in facts.JUSTFILES if (root / name).is_file()), None)
+    if path is None:
+        return {}
+    text = facts.QUOTED.sub('""', path.read_text(encoding="utf-8", errors="replace"))
+    recipes = set(facts.JUST_RECIPE.findall(text))
+    return {kind: f"just {kind}" for kind in CHECK_KINDS if kind in recipes}
+
+
+def _go_checks(root: Path) -> dict[str, str]:
+    if not (root / "go.mod").exists():
+        return {}
+    return {"test": "go test ./...", "lint": "go vet ./...", "build": "go build ./..."}
+
+
+def _rust_checks(root: Path) -> dict[str, str]:
+    if not (root / "Cargo.toml").exists():
+        return {}
+    return {"test": "cargo test", "build": "cargo build"}
 
 
 def quiet_command(command: str) -> str | None:
