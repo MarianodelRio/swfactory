@@ -16,8 +16,7 @@ _EMPTY_MEMORY = ("", "none", "ninguna")
 
 def _goal_first_paragraph(design_md: str) -> str:
     """First non-empty paragraph of `## Goal and scope`, stripped of HTML comments."""
-    body = design_model.section(design_model.normalize(design_md), "Goal and scope") or ""
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    body = design_model.prose(design_model.normalize(design_md), "Goal and scope")
     for paragraph in re.split(r"\n\s*\n", body):
         plain = " ".join(line.strip() for line in paragraph.splitlines() if line.strip())
         if plain:

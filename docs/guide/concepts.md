@@ -134,9 +134,10 @@ checking it really was merged). A pull request
 closed without merging puts the task in *Needs you*. Tasks finished with an older version (`done`
 before it was merged) are checked once: merged ones stay `done`, the others go back to `to_merge`.
 
-A change is **awaiting approval** while its design has no valid approval (also after editing an
-approved design), **approved** once you approve it, **rejected** if you reject it, and **done** when
-all its tasks are done.
+A change is **in design** while its design is missing or has problems that would stop its approval,
+**awaiting approval** while a complete design has no valid approval (also after editing an approved
+design), **approved** once you approve it, **rejected** if you reject it, and **done** when all its
+tasks are done.
 
 ---
 

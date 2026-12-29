@@ -39,7 +39,8 @@ Shared primitives; imports only the standard library (and sideways within `core/
 Pure business rules and state models; may import `core/` and sideways within `domain/`.
 
 - `domain/card.py` — one table from a `why` code and the mode to a card's state word, cause, button and notice.
-- `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and approval state.
+- `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and a change's phase.
+- `domain/design_parse.py` — pure parsing and validation of `design.md`: acceptance criteria, the task block and a task's parts of the design.
 - `domain/language.py` — texts swfactory writes in `[language] artifacts` (commits, PR body): English and Spanish.
 - `domain/limit_text.py` — usage-limit reset times parsed, shown, and described.
 - `domain/pilot.py` — pure deterministic Pilot rules (ordered rule table: guard, resume, merge, CI fix, start, backoff/hold, and `next` line).
@@ -71,6 +72,7 @@ External tools, OS terminals, agent CLIs, and session files; may import `core/` 
 Persistent config, paths, locks, and state files under `.factory/`; may import `core/` through `adapters/`.
 
 - `store/config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
+- `store/designs.py` — the only reader of a change's files under `.factory/changes/` (`read_change_meta`: design text and digest, approval, rejection).
 - `store/critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only writer).
 - `store/locks.py` — exclusive TTL-based per-environment locks in `.factory/state/locks/`, `task verify` OS locks, and landing turn locks.
 - `store/paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.

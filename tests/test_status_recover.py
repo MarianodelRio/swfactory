@@ -111,12 +111,25 @@ def test_awaiting_approval_and_blocked_have_their_cards(working, capsys):
     cli(capsys, "task", "block", TASK, "--reason", "needs a decision")
     folder = working.root / ".factory/changes/CHG-0013"
     folder.mkdir()
-    (folder / "design.md").write_text("# CHG-0013 — Next\n")
+    approved = (working.root / ".factory/changes/CHG-0012/design.md").read_text()
+    (folder / "design.md").write_text(approved.replace("CHG-0012", "CHG-0013"))
     data = status(capsys)
     assert data["summary"]["awaiting_approval"] == ["CHG-0013"]
     assert next(c for c in data["changes"] if c["id"] == "CHG-0013")["card"]["state"] == "Design ready"
     assert task_in(data)["card"]["state"] == "Stopped"
     assert "needs a decision" in task_in(data)["card"]["cause"]
+
+
+def test_a_design_with_problems_is_still_in_design(working, capsys):
+    """It cannot be approved, so `status` does not ask for approval: the same rule as the board."""
+    folder = working.root / ".factory/changes/CHG-0013"
+    folder.mkdir()
+    (folder / "design.md").write_text("# CHG-0013 — Next\n")
+    data = status(capsys)
+    assert data["summary"]["awaiting_approval"] == []
+    change = next(c for c in data["changes"] if c["id"] == "CHG-0013")
+    assert change["why"]["code"] == "designer_closed"
+    assert change["card"]["button"] != "approve"
 
 
 def test_recover_inspects_without_changing_anything(working, store, fake_orca, capsys):

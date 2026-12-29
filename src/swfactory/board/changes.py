@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 from collections.abc import Mapping
@@ -13,8 +12,8 @@ from swfactory.app import activity, design
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets
-from swfactory.domain import design_model
-from swfactory.store import runs
+from swfactory.domain import design_model, design_parse
+from swfactory.store import designs, runs
 
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -29,7 +28,7 @@ def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
     source = "brief" if text else None
     if not text:
         path = ctx.main_checkout / task["design"]
-        text = _summary(design_model.normalize(design_model.read_design(path))) if path.is_file() else None
+        text = _summary(design_model.normalize(designs.read_design(path))) if path.is_file() else None
         source = "goal" if text else None
     return {"intro": mask_secrets(text) if text else None, "intro_source": source,
             "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
@@ -37,28 +36,26 @@ def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
 
 
 def _read_change_meta(folder: Path) -> dict[str, Any]:
-    path = folder / "design.md"
-    raw = design_model.read_design(path) if path.exists() else None
-    text = design_model.normalize(raw) if raw is not None else None
-    approval = design_model.approval_of(folder)
-    rejected = (folder / "rejection.json").exists()
-    awaiting = (text is not None and not rejected
-                and not (approval is not None and approval.get("design_digest") == design_model.digest(raw or "")))
-    title = design.TITLE.search(text) if text else None
+    meta = designs.read_change_meta(folder)
+    text = meta.text
+    awaiting = text is not None and not meta.rejected and not meta.is_current
+    title = design_parse.TITLE.search(text) if text else None
     criteria = 0
     if text is not None and not awaiting:
         criteria = sum(1 for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
-                       if design.AC_LINE.match(line))
+                       if design_parse.AC_LINE.match(line))
     return {
         "text": text if awaiting else None,
-        "digest": design_model.digest(raw) if raw is not None else None,
+        "digest": meta.digest,
         "title": mask_secrets(title.group(1).strip()) if title else None,
         "summary": _summary(text) if text else None,
-        "approval": approval,
-        "rejected": rejected,
+        "approval": meta.approval,
+        "has_design": text is not None,
+        "rejected": meta.rejected,
+        "current": meta.is_current,
         "awaiting": awaiting,
         "criteria": criteria,
-        "rejection": _rejection(folder) if rejected else None,
+        "rejection": _rejection(meta.rejection or {}) if meta.rejected else None,
     }
 
 
@@ -70,7 +67,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
     rows_by_change: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         rows_by_change.setdefault(str(row["change"]), []).append(row)
-    folders = design_model.change_folders(ctx.changes_dir)
+    folders = designs.change_folders(ctx.changes_dir)
     dir_key = str(ctx.changes_dir)
     with _changes_lock:
         dir_cache = dict(_changes_cache.get(dir_key, {}))
@@ -104,7 +101,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
         for stale in [cid for cid in cached if cid not in present]:
             cached.pop(stale, None)
 
-    approved = ({cid: design_model.approved_task_ids(folder) for cid, folder in folders}
+    approved = ({cid: designs.approved_task_ids(folder) for cid, folder in folders}
                 if any_awaiting else {})
     found = []
     for change_id, folder, meta in metas:
@@ -115,29 +112,16 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
         criteria, proposed, problems = meta["criteria"], [], 0
         if text is not None and meta["awaiting"]:
             others = {task_id for other, ids in approved.items() if other != change_id for task_id in ids}
-            try:
-                parsed = design.parse_design(text, change_id, others, cfg["checks"])
+            parsed, problems = design_parse.draft(text, change_id, others, cfg["checks"])
+            if parsed is not None:  # else a design being written: show it, with how many problems remain
                 criteria = len(parsed["acceptance_criteria"])
                 proposed = [{"id": str(t["id"]),
                              "title": mask_secrets(str(t["title"])) if t.get("title") is not None else None,
                              "depends_on": t.get("depends_on", []),
                              "complexity": t.get("complexity")} for t in parsed["tasks"] if str(t["id"]) not in known]
-            except FactoryError as exc:  # a design being written: show it, with how many problems remain
-                problems = len(exc.details) or 1
-        if meta["rejected"]:
-            phase = "rejected"
-        elif meta["summary"] is None and text is None and not (folder / "design.md").exists():
-            phase = "in_design"
-        elif meta["awaiting"] and problems:  # approving it would fail
-            phase = "in_design"
-        elif meta["awaiting"]:
-            phase = "awaiting_approval"
-        elif own and all(r["state"] == "done" for r in own):
-            phase = "done"
-        elif any(r["state"] not in ("pending", "ready") for r in own):
-            phase = "in_development"
-        else:
-            phase = "approved"
+        phase = design_model.change_phase(
+            rejected=meta["rejected"], has_design=meta["has_design"], approved=meta["current"],
+            problems=problems, task_states=[r["state"] for r in own])
         critique = design.critique_status(change_id, ctx.store.root, text) if text and phase == "awaiting_approval" \
             else None
         found.append({"id": change_id,
@@ -154,13 +138,8 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
     return found
 
 
-def _rejection(folder: Path) -> dict[str, Any]:
+def _rejection(data: dict[str, Any]) -> dict[str, Any]:
     """When, how and why a change was rejected, masked, for the page's Rejected section."""
-    try:
-        data = json.loads((folder / "rejection.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    data = data if isinstance(data, dict) else {}
     return {"at": data.get("rejected_at"), "method": data.get("method"),
             "reason": mask_secrets(str(data.get("reason") or ""))}
 
@@ -186,8 +165,8 @@ def _folder_title(name: str) -> str:
 
 def _summary(text: str) -> str | None:
     """The first paragraph of the design's goal, as plain text."""
-    body = design_model.section(text, "Goal and scope") or design_model.section(text, "Context") or ""
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    title = "Goal and scope" if design_model.section(text, "Goal and scope") else "Context"
+    body = design_model.prose(text, title)
     for paragraph in re.split(r"\n\s*\n", body):
         plain = " ".join(line.strip().lstrip("-* ").strip() for line in paragraph.splitlines() if line.strip())
         plain = re.sub(r"[`*_]", "", plain).strip()

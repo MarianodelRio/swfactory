@@ -11,7 +11,7 @@ from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, task_states
 from swfactory.domain.records import LeadTold
-from swfactory.store import runs
+from swfactory.store import designs, runs
 from swfactory.store.state import State, TaskStore, now
 
 
@@ -80,7 +80,7 @@ def catalog(ctx: Context, sync: bool = True, *, errors: list[str] | None = None)
     unless `sync` is False (read-only views)."""
     tasks: dict[str, dict[str, Any]] = {}
     dir_key = str(ctx.changes_dir)
-    folders = design_model.change_folders(ctx.changes_dir)
+    folders = designs.change_folders(ctx.changes_dir)
     with _catalog_lock:
         dir_cache = dict(_catalog_cache.get(dir_key, {}))
     present: set[str] = set()
@@ -98,9 +98,9 @@ def catalog(ctx: Context, sync: bool = True, *, errors: list[str] | None = None)
             approved, digest, folder_tasks = hit[1], hit[2], hit[3]
             approval_present = stamp[2] is not None
         else:
-            approval = design_model.approval_of(folder)
+            approval = designs.approval_of(folder)
             try:
-                current = design_model.digest(design_model.read_design(design_file))
+                current = design_model.digest(designs.read_design(design_file))
             except FactoryError as exc:
                 if errors is None:
                     raise

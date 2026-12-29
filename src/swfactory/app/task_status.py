@@ -32,9 +32,9 @@ from swfactory.app.task_context import Context
 from swfactory.core import file_policy
 from swfactory.core.clock import now as clock_now
 from swfactory.domain import card as domain_card
-from swfactory.domain import design_model, review_policy, task_states
+from swfactory.domain import design_parse, review_policy, task_states
 from swfactory.domain import pilot as domain_pilot
-from swfactory.store import locks, runs
+from swfactory.store import designs, locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
@@ -68,7 +68,7 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
     run_index = runs.by_subject(ctx.store.root)
     planning_doc = planning.read(ctx.store.root)
     landing = locks.landing_holder(ctx.store.root)
-    awaiting = awaiting_approval(ctx)
+    awaiting = awaiting_approval(ctx, cfg)
 
     places = locks.verify_places(ctx.store.root)
     records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
@@ -131,7 +131,7 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     summary = {"awaiting_approval": awaiting, "tasks": counts}
     lingering = _lingering_agents(rows, run_index)
-    changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc)
+    changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc, cfg=cfg)
     changes = [{**change, "card": domain_card.card(change["why"], mode, "change")} for change in changes]
     pilot_summary = app_pilot.status_summary(
         ctx, rows, cfg, planning_doc,
@@ -191,12 +191,17 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
     return row
 
 
-def awaiting_approval(ctx: Context) -> list[str]:
+def awaiting_approval(ctx: Context, cfg: dict[str, Any]) -> list[str]:
+    """Changes whose design can be approved now."""
     waiting = []
-    for change_id, folder in design_model.change_folders(ctx.changes_dir):
-        if not (folder / "design.md").exists() or (folder / "rejection.json").exists():
+    for change_id, folder in designs.change_folders(ctx.changes_dir):
+        if (folder / "rejection.json").exists():
             continue
-        if not design_model.is_current(folder):
+        meta = designs.read_change_meta(folder)
+        if meta.text is None or meta.is_current:
+            continue
+        others = designs.known_tasks(ctx.changes_dir, exclude=change_id)
+        if not design_parse.draft(meta.text, change_id, others, cfg["checks"])[1]:
             waiting.append(change_id)
     return waiting
 

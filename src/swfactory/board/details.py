@@ -9,22 +9,24 @@ from typing import Any
 from swfactory.app import design, tokens
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.domain import design_model
+from swfactory.domain import design_model, design_parse
+from swfactory.store import designs
 from swfactory.store.state import TaskStore
 
 
 def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
     """A change's `design.md`, masked, for the page's design reader."""
     change_id = design.full_id(change_id)
-    folder = design_model.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
+    folder = designs.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
     path = folder / "design.md" if folder else None
-    if path is None or not path.exists():
+    if folder is None or path is None or not path.exists():
         raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
-    text = design_model.read_design(path)
-    title = design.TITLE.search(design_model.normalize(text))
+    meta = designs.read_change_meta(folder)
+    text = meta.text or ""
+    title = design_parse.TITLE.search(text)
     return {"id": change_id, "title": mask_secrets(title.group(1).strip()) if title else change_id,
             "markdown": mask_secrets(text),
-            "digest": design_model.digest(text),  # what `approve` compares with
+            "digest": meta.digest,  # what `approve` compares with
             "summary": design_summary(text)}
 
 
@@ -38,12 +40,12 @@ def design_summary(text: str) -> dict[str, Any] | None:
     first lines of its goal, its tasks as short lines and its acceptance criteria. A part that is missing or
     does not parse is left empty; None when nothing could be built. Masked."""
     text = design_model.normalize(text)
-    body = re.sub(r"<!--.*?-->", "", design_model.section(text, "Goal and scope") or "", flags=re.DOTALL)
+    body = design_model.prose(text, "Goal and scope")
     lines = [_line(line.strip().lstrip("-* ").strip(), 200) for line in body.splitlines() if line.strip()]
     goal = "\n".join(line for line in lines[:3] if line) or None
     found: list[dict[str, Any]] = []
     try:
-        block = design.task_block(text, [])
+        block = design_parse.task_block(text, [])
     except Exception:  # noqa: BLE001 - a design being written may have anything in its task block
         block = None
     for task in block or []:
@@ -59,7 +61,7 @@ def design_summary(text: str) -> dict[str, Any] | None:
                       "depends_on": [_line(d, 40) for d in needs] if isinstance(needs, list) else []})
     criteria = [{"id": m.group(1), "text": _line(m.group(2), 240)}
                 for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
-                if (m := design.AC_LINE.match(line))]
+                if (m := design_parse.AC_LINE.match(line))]
     if not (goal or found or criteria):
         return None
     return {"goal": goal, "tasks": found, "criteria": criteria}

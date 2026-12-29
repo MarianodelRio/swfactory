@@ -17,8 +17,9 @@ from typing import Any, cast
 from swfactory.app import planning, run_control, task_cards, task_catalog
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.domain import design_model, task_states
+from swfactory.domain import task_states
 from swfactory.domain.records import TaskBlockedSuggestion
+from swfactory.store import designs
 from swfactory.store.state import State, now
 
 BLOCK_SUGGESTIONS = task_states.BLOCK_SUGGESTIONS
@@ -70,11 +71,11 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     if record["state"] == "blocked" and record.get("blocked_reason") == task_states.REASON:
         task_states.reject(record, "redesign", "it is blocked by a usage limit")
     change = str(task["change"])
-    folder = design_model.change_folder(ctx.changes_dir, change)
+    folder = designs.change_folder(ctx.changes_dir, change)
     if folder is None:
         raise FactoryError("change_not_found", f"there is no change {change}", EXIT_PRECONDITION)
 
-    approval = design_model.approval_of(folder)
+    approval = designs.approval_of(folder)
     designer, warnings = planning.request_redesign(change, task_id, reason, ctx)
 
     def apply(state: State) -> State:

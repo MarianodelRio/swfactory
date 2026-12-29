@@ -42,7 +42,7 @@ from swfactory.cli.spec import task_context as cli_context
 from swfactory.core import system
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import design_model, task_states
-from swfactory.store import critiques, runs
+from swfactory.store import critiques, designs, runs
 from swfactory.store.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
@@ -1080,7 +1080,7 @@ def test_a_change_from_an_idea_is_titled_with_the_idea_until_its_design_has_a_ti
     change = cli(capsys, "design", "register", "--slug", "multi-room-bookings", "--idea", "I-1")[1]["data"]["change"]
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
     assert found["title"] == "Let guests book several rooms at once"
-    folder = design_model.change_folder(working.root / ".factory" / "changes", change)
+    folder = designs.change_folder(working.root / ".factory" / "changes", change)
     (folder / "design.md").write_text(f"# {change} — Multi room bookings\n\n## Goal and scope\n\nBook more rooms.\n")
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
     assert found["title"] == "Multi room bookings"
