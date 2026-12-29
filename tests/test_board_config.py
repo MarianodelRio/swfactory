@@ -133,6 +133,7 @@ def test_activity_log_filters_to_facts_newest_first(tmp_path: Path) -> None:
     assert payload["activity"] == facts
 
 
+@pytest.mark.integration
 def test_header_config_activity_quick_and_column_mode_ui(tmp_path: Path) -> None:
     html = board_page.page()
     header = html.split("<header>")[1].split("</header>")[0]

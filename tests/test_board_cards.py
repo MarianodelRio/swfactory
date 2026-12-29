@@ -88,6 +88,7 @@ const task = (over) => Object.assign({ id: "CHG-7.1", change: "CHG-7", title: "T
 """
 
 
+@pytest.mark.integration
 def test_a_card_shows_id_title_state_cause_and_at_most_one_button(tmp_path):
     run_page(tmp_path, PRELUDE + """
 const busy = card(task());
@@ -108,6 +109,7 @@ check(buttons(done).length === 0 && !done.textContent.includes("left behind"), "
 """, token="tok")
 
 
+@pytest.mark.integration
 def test_the_panel_has_no_recovery_buttons_except_merge_after_a_failed_merge(tmp_path):
     run_page(tmp_path, PRELUDE + """
 const why = (code) => ({ code, who: "person", text: code, next: "", command: null });
@@ -130,6 +132,7 @@ for (const [code, state, column] of cases) {
 """, token="tok")
 
 
+@pytest.mark.integration
 def test_a_design_is_approved_but_not_rejected_or_changed_from_the_board(tmp_path):
     run_page(tmp_path, PRELUDE + """
 const change = { id: "CHG-7", title: "T", phase: "awaiting_approval", tasks: [],
@@ -158,6 +161,7 @@ data.ideas = [idea];
 """
 
 
+@pytest.mark.integration
 def test_an_idea_card_shows_title_text_source_and_only_design(tmp_path):
     run_page(tmp_path, IDEAS + """
 const block = ideasBlock([idea]);
@@ -173,6 +177,7 @@ check(ui.drawer && ui.drawer.kind === "idea" && ui.drawer.id === "I-3", "the car
 """, token="tok")
 
 
+@pytest.mark.integration
 def test_the_idea_panel_shows_the_full_idea_and_edits_it_in_place(tmp_path):
     run_page(tmp_path, IDEAS + """
 const panel = ideaDrawer(idea);
@@ -187,6 +192,7 @@ check(buttons(form).includes("Save") && buttons(form).includes("Cancel"), "form 
 """, token="tok")
 
 
+@pytest.mark.integration
 def test_the_idea_form_takes_a_title_and_a_text(tmp_path):
     run_page(tmp_path, IDEAS + """
 ui.ideaOpen = true;

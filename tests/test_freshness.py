@@ -93,6 +93,7 @@ ROWS = [
 ]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("incoming,task_files,cfg,kind,matrix,reason", ROWS)
 def test_the_matrix_on_a_real_branch(tmp_path, incoming, task_files, cfg, kind, matrix, reason):
     root, since = _moved_base(tmp_path, incoming)
@@ -105,6 +106,7 @@ def test_the_matrix_on_a_real_branch(tmp_path, incoming, task_files, cfg, kind, 
     assert set(shown) >= {"since", "incoming", "kind", "verify", "review", "reasons"} and "head" not in shown
 
 
+@pytest.mark.integration
 def test_nothing_incoming_and_a_base_that_was_not_merged_keep_everything(tmp_path):
     root, since = _moved_base(tmp_path, {"src/other.py": "o = 1\n"}, merge=False)
     decision = _decide(root, since)  # the branch does not have it yet: it is not incoming
@@ -112,6 +114,7 @@ def test_nothing_incoming_and_a_base_that_was_not_merged_keep_everything(tmp_pat
     assert _decide(root, git("rev-parse", "HEAD", cwd=root)).kind == "none"
 
 
+@pytest.mark.integration
 def test_what_the_evidence_already_contained_is_not_incoming(tmp_path):
     root, _ = _moved_base(tmp_path, {"pyproject.toml": "[project]\n"})
     after_merge = git("rev-parse", "HEAD", cwd=root)
@@ -119,18 +122,21 @@ def test_what_the_evidence_already_contained_is_not_incoming(tmp_path):
     assert _decide(root, after_merge).kind == "none"
 
 
+@pytest.mark.integration
 def test_a_commit_that_cannot_be_found_repeats_everything(tmp_path):
     root, _ = _moved_base(tmp_path, {"docs/guide.md": "d\n"})
     decision = _decide(root, "0" * 40)
     assert (decision.verify, decision.review) == OVERLAP and "cannot be found" in decision.reasons[0]
 
 
+@pytest.mark.integration
 def test_incoming_files_are_what_the_base_brought_after_since(tmp_path):
     root, since = _moved_base(tmp_path, {"a/b.txt": "b\n", "c.txt": "c\n"})
     assert gitmod.incoming_files(since, "main", root) == ["a/b.txt", "c.txt"]
     assert gitmod.incoming_files(git("rev-parse", "HEAD", cwd=root), "main", root) == []
 
 
+@pytest.mark.integration
 def test_the_branchs_own_change_after_a_merge_still_counts_as_its_own(tmp_path):
     root, since = _moved_base(tmp_path, {"src/other.py": "o = 1\n"})
     cfg = config.load_config(root / ".factory/config.toml")
@@ -305,6 +311,7 @@ def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_pat
     assert refused["error"]["code"] == "invalid_transition"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("incoming,task_files,extra_cfg,after_update,ci,expected_verify", [
     ({"docs/guide.md": "d\n"}, [], {}, "local", False, "keep"),
     ({"docs/guide.md": "d\n"}, [], {}, "ci", True, "keep"),

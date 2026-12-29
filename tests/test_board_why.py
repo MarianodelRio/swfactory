@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from test_board import collect, home, run_page, working  # noqa: F401
 
 from swfactory.app import planning
@@ -21,6 +22,7 @@ def test_collect_attaches_why_and_card_to_tasks_changes_and_ideas(working, home)
     assert (idea["card"]["state"], idea["card"]["button"], idea["card"]["notify"]) == ("Idea", "design", False)
 
 
+@pytest.mark.integration
 def test_a_card_says_its_cause_and_the_panel_the_next_step(tmp_path) -> None:
     run_page(tmp_path, """(() => {
 Element.prototype.cloneNode = function () { return new Element(this.tag); };

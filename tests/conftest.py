@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing.process
 import os
 import shutil
+import socketserver
 import stat
 import subprocess
 import sys
@@ -58,7 +60,7 @@ OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES 
 PLATFORM_MODULES = {
     "test_agent_event", "test_agent_models", "test_agents", "test_antigravity", "test_approve", "test_board",
     "test_board_port", "test_checks",
-    "test_claim_launch", "test_config", "test_conversation", "test_design_cli", "test_design_parse", "test_doctor",
+    "test_claim_launch", "test_config", "test_design_cli", "test_design_parse", "test_doctor",
     "test_e2e", "test_evidence_status", "test_harness", "test_improve_extract", "test_init", "test_init_trust",
     "test_landing", "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_models",
     "test_orca", "test_orca_workspace", "test_output", "test_paths", "test_publish", "test_quick", "test_report",
@@ -66,6 +68,11 @@ PLATFORM_MODULES = {
     "test_sync", "test_system", "test_telemetry", "test_terminal_choice", "test_terminals", "test_trial",
     "test_trust", "test_verify", "test_verify_locks", "test_verify_queue", "test_verify_runs", "test_workspaces",
 }
+
+# A test that uses one of these, directly or through another fixture, is `integration`; the rest are
+# `unit`. Add here any new heavy fixture (Git repository, worktree, live HTTP server, real process or
+# harness). A test that starts one in its own body says `@pytest.mark.integration` itself.
+HEAVY_FIXTURES = frozenset({"repo", "terminal"})
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -103,6 +110,35 @@ def cheap_io() -> Iterator[None]:
         patch.setattr(os, "fsync", lambda fd: None)
         patch.setattr(argparse, "_", lambda message: message)
         yield
+
+
+@pytest.fixture(autouse=True)
+def unit_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Fails a `unit` test that uses a heavy fixture or starts a process or a server (so also `git`),
+    even when the code under test swallows the error. Yields what it refused."""
+    refused: list[str] = []
+    if not request.node.get_closest_marker("unit"):
+        yield refused
+        return
+
+    def refuse(what: str) -> None:
+        refused.append(what)
+        raise AssertionError(f"a unit test {what}: mark it integration (see HEAVY_FIXTURES in conftest)")
+
+    real_popen = subprocess.Popen.__init__
+
+    def popen(self: Any, args: Any, *rest: Any, **kwargs: Any) -> None:
+        if not (isinstance(args, list) and args[0] == "ps"):  # how macOS asks whether a process is alive
+            refuse(f"started a process: {args}")
+        real_popen(self, args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", popen)
+    monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", lambda self: refuse("started a process"))
+    monkeypatch.setattr(socketserver.BaseServer, "__init__", lambda self, *args: refuse("opened a server"))
+    heavy = HEAVY_FIXTURES.intersection(request.fixturenames)
+    assert not heavy, f"a unit test uses {sorted(heavy)}: remove its `unit` mark"
+    yield refused
+    assert not refused, f"a unit test {refused[0]}: mark it integration"
 
 
 @pytest.fixture(autouse=True)
@@ -265,8 +301,12 @@ def in_process_fakes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        if item.path.stem in PLATFORM_MODULES or item.get_closest_marker("real_fakes"):
+        real_fakes = item.get_closest_marker("real_fakes")
+        if item.path.stem in PLATFORM_MODULES or real_fakes:
             item.add_marker(pytest.mark.platform)
+        heavy = HEAVY_FIXTURES.intersection(getattr(item, "fixturenames", ()))
+        integration = heavy or real_fakes or item.get_closest_marker("integration")
+        item.add_marker(pytest.mark.integration if integration else pytest.mark.unit)
 
 
 def worktree_paths(root: Path) -> set[Path]:

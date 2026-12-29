@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+import pytest
 from launcher_support import fake_environment, make_run
 
 from swfactory.app import agent_events
@@ -21,6 +22,7 @@ def hook(state, event, payload, run_id=None, stdin=None, **env):
                           capture_output=True, text=True, encoding="utf-8")
 
 
+@pytest.mark.integration
 def test_an_event_updates_the_run_and_prints_nothing(tmp_path):
     run = make_run(tmp_path, tmp_path)
     done = hook(tmp_path, "UserPromptSubmit", {"session_id": "s-1", "transcript_path": "/t.jsonl"}, run["id"])
@@ -32,6 +34,7 @@ def test_an_event_updates_the_run_and_prints_nothing(tmp_path):
     assert runs.read(tmp_path, run["id"])["last_message"] == "all done"
 
 
+@pytest.mark.integration
 def test_it_never_fails_and_never_speaks(tmp_path):
     run = make_run(tmp_path, tmp_path)
     for done in (
@@ -46,6 +49,7 @@ def test_it_never_fails_and_never_speaks(tmp_path):
     assert runs.read(tmp_path, run["id"])["last_event"] == "Stop"
 
 
+@pytest.mark.integration
 def test_the_payload_is_read_up_to_one_mebibyte(tmp_path):
     run = make_run(tmp_path, tmp_path)
     big = json.dumps({"session_id": "s", "pad": "x" * (2 << 20)})
@@ -55,6 +59,7 @@ def test_the_payload_is_read_up_to_one_mebibyte(tmp_path):
     assert agent_events.MAX_PAYLOAD == 1 << 20
 
 
+@pytest.mark.integration
 def test_it_starts_fast(tmp_path):
     """The hook runs on every tool call: it must not pay for importing the whole CLI."""
     run = make_run(tmp_path, tmp_path)
