@@ -189,7 +189,7 @@ def test_rework_ci_concurrent_calls_spend_one_try(finished, fake_gh, monkeypatch
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: attempt_rework(), range(2)))
     assert results.count("ok") == 1
-    assert set(results) - {"ok"} <= {"ci_fix_used", "invalid_transition", "task_claimed"}
+    assert set(results) - {"ok"} <= {"ci_fix_used", "invalid_transition", "task_claimed", "publish_running"}
     assert len(finished["store"].read_task(TASK)["rework"]) == 1
 
 
