@@ -57,7 +57,7 @@ OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES 
 # encodings, the Git and Orca/gh boundaries): `uv run pytest -m platform` runs them locally.
 PLATFORM_MODULES = {
     "test_agent_event", "test_agent_models", "test_agents", "test_antigravity", "test_approve", "test_board",
-    "test_checks",
+    "test_board_port", "test_checks",
     "test_claim_launch", "test_config", "test_conversation", "test_design_cli", "test_design_parse", "test_doctor",
     "test_e2e", "test_evidence_status", "test_harness", "test_improve_extract", "test_init", "test_init_trust",
     "test_landing", "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_models",
