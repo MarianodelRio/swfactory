@@ -39,15 +39,15 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 - **When a designer needs you.** When a designer asks you something, waits for a permission or ended its
   turn without finishing (and has no open subagent), the idea or feature lights up and says in one line what it
   wants: answer it in its terminal (the board has no conversation with agents). Once a design is approved, only
-  a designer waiting for permission raises an alert (unless it is revising).
+  a designer waiting for permission raises an alert.
 - **Changing or rejecting a design** is told to its designer, in its terminal (or run `/factory-design revise
-  CHG-N` if it is gone); `swfactory design reject` rejects it from a terminal. While it revises, the viewer
-  shows "The designer is revising the design…" and there is no **Approve** (`swfactory design approve` refuses
-  too: `design_revising`).
+  CHG-N` if it is gone); `swfactory design reject` rejects it from a terminal. While the designer works, the
+  feature says **Designing** and the viewer still offers **Approve**: it approves the version on screen, and
+  refuses with `design_changed` if the design has changed since (read it again, then approve).
 - **The design's summary.** The design viewer opens with a summary built from the design itself (no agent): the
   **Goal** (the first lines of "Goal and scope"), **What will be done** (each task: id, title, first line of its
   brief, complexity, review yes/no, what it depends on), **How it will be checked** (the acceptance criteria)
-  and the status (awaiting approval, critical review running, open blockers, revising). **Read the full design**
+  and the status (awaiting approval, critical review running, open blockers, designing). **Read the full design**
   is folded below it, and open by default only when the summary cannot be built; a design that lacks a section
   shows the rest. The API's `GET /api/design` carries the summary as `summary`.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;

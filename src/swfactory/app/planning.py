@@ -13,7 +13,6 @@ Raises FactoryError with these codes:
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
 - the codes of `replies.send`: from asking a designer for changes.
-- design_revising (EXIT_PRECONDITION): the designer is still revising a design the person asked changes to.
 - agent_missing (EXIT_USAGE) and the `orca_*` codes: from launching the agent.
 """
 
@@ -41,7 +40,6 @@ from swfactory.core.output import (
 from swfactory.domain import design_model
 from swfactory.domain.records import (
     DesignerRecord,
-    DesignerRevising,
     IdeaOrigin,
     IdeaRecord,
     PlanningDocument,
@@ -55,7 +53,6 @@ SCHEMA_VERSION = 1
 IDEA_MAX = 1000
 IDEA_TITLE_MAX = 80
 GROUP_MAX = 60
-REVISING_GRACE = 600  # seconds a resumed designer may take to show its first sign of life
 APPROVAL_CLOSE_GRACE = 300  # seconds after approval/last activity before an idle designer closes
 
 
@@ -298,17 +295,10 @@ def _close_designer(root: Path, run: runs.Run) -> bool:
 
 
 def finish_approval(root: Path, change_id: str) -> list[str]:
-    """After an approval: drop the `revising` mark and close the change's idle designer, unless the
-    approval ran inside it (`close_approved_designers` closes that one later)."""
+    """After an approval: close the change's idle designer, unless the approval ran inside it
+    (`close_approved_designers` closes that one later)."""
     change = design.full_id(change_id)
-
-    def unmark(data: PlanningDocument) -> None:
-        data["designers"][change].pop("revising", None)
-
     try:
-        holder = (read(root).get("designers") or {}).get(change)
-        if holder and "revising" in holder:
-            _update(root, unmark)
         run = _designer_run(root, change)
     except FactoryError:  # the approval is done: a corrupted planning file must not fail it
         return []
@@ -341,57 +331,9 @@ def close_approved_designers(ctx: Context, *, at: str | None = None) -> None:
             continue
 
 
-def revising(root: Path, change_id: str, designers: object = None) -> DesignerRevising | None:
-    """`{run, at}` while the designer is revising the design after the person asked for changes, else None. Worked
-    out on every read, never cleared on write: it ends when that run's agent ended its turn after the request
-    (idle or asking), stopped at a limit or error, or its launcher is gone (ended or crashed), so a designer that
-    dies cannot leave the design unapprovable. A run that shows no sign of life for `REVISING_GRACE` does not count.
-    `designers` is the planning file's, when the caller has read it already."""
-    try:
-        holder = designers if designers is not None else read(root).get("designers")
-    except FactoryError:
-        return None
-    mark = holder.get(change_id) if isinstance(holder, dict) else None
-    mark = mark.get("revising") if isinstance(mark, dict) else None
-    if not isinstance(mark, dict) or not isinstance(mark.get("run"), str) or not isinstance(mark.get("at"), str):
-        return None
-    run = runs.read(root, mark["run"])
-    if run is None or runs.liveness(run) == "finished":
-        return None
-    state, event_at = run.get("agent_state"), run.get("last_event_at")
-    if state in ("starting", "working", "waiting") or (state == "idle" and runs.has_open_subagent(run)):
-        return {"run": mark["run"], "at": mark["at"]}
-    turn_ended = isinstance(event_at, str) and event_at > mark["at"] and run.get("last_event") != "sessionend"
-    if state == "idle" and not turn_ended:  # a session ending (the restart) is not the end of the turn
-        try:  # not started yet: the resumed agent has not said a word
-            waited = (datetime.now(UTC) - datetime.strptime(mark["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC))
-        except ValueError:
-            return None
-        if waited.total_seconds() <= REVISING_GRACE:
-            return {"run": mark["run"], "at": mark["at"]}
-    return None
-
-
-def refuse_if_revising(root: Path, change_id: str, *, allow_own_run: bool = True) -> None:
-    """Approving a design its designer is still editing would bind a half-written one.
-    The revising designer itself may approve from its own chat once no subagent is open."""
-    mark = revising(root, change_id)
-    if not mark:
-        return
-    if allow_own_run:
-        own_run = os.environ.get(runs.RUN_VARIABLE, "").strip()
-        if own_run == mark["run"]:
-            run = runs.read(root, mark["run"])
-            if run is not None and not runs.has_open_subagent(run):
-                return
-    raise FactoryError("design_revising", f"the designer is still revising {change_id}: approve it when it is "
-                       "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
-
-
 def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[str, Any]:
     """Send `text` to the change's designer as a `changes` reply (as `agent reply --kind changes`), or start a new
-    designer on the change when it left no session to resume, and mark the change as being revised until that agent
-    ends its turn (`revising`). The text is never in an error or an answer."""
+    designer on the change when it left no session to resume. The text is never in an error or an answer."""
     root = ctx.store.root
     if not run.get("session_id"):
         brief = spawn.launch_prompt(
@@ -413,21 +355,7 @@ def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[s
     else:
         sent = replies.send(root, lambda: ctx, run["id"], text, "changes", "board", None)
 
-    _mark_revising(root, change, str(sent.get("new_run") or run["id"]))
     return {**sent, "change": change}
-
-
-def _mark_revising(root: Path, change: str, holder_run: str) -> None:
-    def mark(data: PlanningDocument) -> None:
-        designers = data.get("designers")
-        designers = designers if isinstance(designers, dict) else {}
-        found = designers.get(change)
-        entry: DesignerRecord = {**(found if isinstance(found, dict) else {}),
-                                 "revising": {"run": holder_run, "at": now()}}
-        designers[change] = entry
-        data["designers"] = designers
-
-    _update(root, mark)
 
 
 def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -461,7 +389,6 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
         current["prompt"] = excerpt
 
     runs.update(root, started["id"], set_prompt)
-    _mark_revising(root, change, started["id"])
     return {"mode": "new_run", "new_run": started["id"], **spawn.receipt(started), "change": change}, warnings
 
 

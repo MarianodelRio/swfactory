@@ -22,7 +22,6 @@ class ChangeFacts:
     phase: str  # "in_design" | "awaiting_approval" | "approved" | "in_development" | "done" | "rejected"
     rejected_reason: str | None = None
     reapproval: bool = False
-    revising: bool = False
     critique_running: bool = False
     blockers_count: int = 0
     designer: RunFact | None = None
@@ -47,7 +46,7 @@ class IdeaFacts:
 CHANGE_CODES: frozenset[str] = frozenset({
     "change_rejected", "change_done",
     "designer_asks", "designer_permission", "designer_unstarted", "designer_error", "designer_limit",
-    "design_revising", "design_changed", "critique_running", "awaiting_approval",
+    "design_changed", "critique_running", "awaiting_approval",
     "designer_idle", "designing", "designer_closed",
     "tasks_need_you", "tasks_moving", "tasks_waiting", "unknown",
 })
@@ -63,7 +62,7 @@ IDEA_CODES: frozenset[str] = frozenset({
 _PASSIVE = frozenset({"ready_to_start", "not_queued", "merged_cleanup", "waiting_dependency"})
 
 
-def _designer_busy(designer: RunFact | None) -> bool:
+def designer_busy(designer: RunFact | None) -> bool:
     return (
         designer is not None
         and designer.liveness == "alive"
@@ -138,7 +137,7 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
         return make_why("change_rejected", "nobody", text_msg, say("Nothing."))
     if f.phase == "done" or (f.tasks and all(w["code"] in ("done", "merged_cleanup") for _, w in f.tasks)):
         return make_why("change_done", "nobody", say("All tasks merged."), say("Nothing."))
-    post_approval = f.phase in ("approved", "in_development") and not f.revising
+    post_approval = f.phase in ("approved", "in_development")
     # After approval only a permission prompt of its own is still the person's business.
     waiting = f.designer is not None and f.designer.liveness == "alive" and f.designer.state == "waiting"
     if d_why := _designer_why(
@@ -150,36 +149,20 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
         at=at,
     ):
         return d_why
-    if f.revising:
-        return make_why(
-            "design_revising", "agent",
-            say("The designer is revising the design."),
-            say("Approve when it is done."),
-            since=f.designer.last_event_at if f.designer else None,
-        )
     if f.critique_running:
         return make_why(
             "critique_running", "agent",
             say("The design is being reviewed."),
             say("You can approve after it."),
         )
-    if f.phase == "awaiting_approval" and _designer_busy(f.designer):
+    if f.phase == "awaiting_approval" and designer_busy(f.designer):
         assert f.designer is not None
-        refs: list[WhyRef] = [{"type": "run", "id": f.designer.id}]
-        if f.reapproval:
-            return make_why(
-                "design_revising", "agent",
-                say("The designer is revising the design."),
-                say("Approve when it is done."),
-                since=f.designer.last_event_at,
-                refs=refs,
-            )
         return make_why(
             "designing", "agent",
-            say("The design is being written."),
+            say("The designer is working."),
             say("Then you approve it."),
-            since=f.designer.created_at,
-            refs=refs,
+            since=f.designer.last_event_at,
+            refs=[{"type": "run", "id": f.designer.id}],
         )
     if f.phase == "awaiting_approval" and f.reapproval:
         return make_why(

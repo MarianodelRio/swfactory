@@ -254,6 +254,7 @@ def test_design_skill_and_roles_record_the_critique():
     assert "--confirm-critique" in approval
     assert "approve CHG-12" in approval and "apruebo CHG-12" in approval
     assert "swfactory design show" in approval
+    assert "--digest" in approval and "design_changed" in approval
     roles = resources.files("swfactory").joinpath("templates/roles")
     assert "BLOCKERS:" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
     assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")

@@ -68,7 +68,6 @@ def test_spanish_has_the_error_codes_and_agrees_in_gender() -> None:
                  "ci_cancelled", "ci_log_unavailable", "no_pull_request"):
         assert f"error:{code}" in es
     assert es["Approved; no task started."].startswith("Aprobado;")
-    assert "modificando" in es["The designer is revising the design."]
 
 
 def test_a_held_task_is_counted_and_alerted(working, home) -> None:  # noqa: F811

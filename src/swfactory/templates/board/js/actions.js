@@ -91,9 +91,15 @@ function openDialog(build) {
   if (first) first.focus();
 }
 // Approving: a critical review that is running, has blockers or saw another version asks first (a warning, never a block).
-const approveRequest = (change, confirm) => act("approve:" + change.id, "api/changes/approve",
-  confirm ? { change: change.id, confirm: true } : { change: change.id }, () => toast(tr("{id} approved", { id: change.id })),
-  (error) => { if (error.code !== "critique_unconfirmed") return false; critiqueDialog(change, error.details); return true; });
+// The digest of the design the person saw: the open viewer's, else the card's.
+function seenDigest(change) {
+  const loaded = ui.drawer && ui.drawer.id === change.id ? ui.design[change.id] : null;
+  return (loaded && loaded.digest) || change.digest;
+}
+const approveRequest = (change, confirm, digest = seenDigest(change)) => act("approve:" + change.id, "api/changes/approve",
+  confirm ? { change: change.id, digest, confirm: true } : { change: change.id, digest },
+  () => toast(tr("{id} approved", { id: change.id })),
+  (error) => { if (error.code !== "critique_unconfirmed") return false; critiqueDialog(change, error.details, digest); return true; });
 const lineText = (line) => (line && typeof line === "object" ? msgText(line) : String(line || ""));
 const critiqueLines = (change, fallback) => (change.critique_warnings_msg && change.critique_warnings_msg.length
   ? change.critique_warnings_msg : (fallback && fallback.length ? fallback : change.critique_warnings || []));
@@ -102,22 +108,20 @@ function critiqueWarning(lines) {
   return h("div", { class: "critique-warn", role: "status" }, h("b", {}, lineText(head)),
     blockers.length ? h("ul", {}, blockers.map((b) => h("li", {}, lineText(b).replace(/^blocker: /, "")))) : null);
 }
-function critiqueDialog(change, lines) {
+function critiqueDialog(change, lines, digest = seenDigest(change)) {
   const otherVersion = change.critique && change.critique.status === "other_version";
   const note = otherVersion
     ? tr("The design changed after its last critique. This is a warning, not a block. You can still approve now, or request changes first.")
     : tr("This is a warning, not a block. You can still approve now, or request changes first.");
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
-      approveRequest(change, true); } },
+      approveRequest(change, true, digest); } },
     h("h2", {}, tr("Approve {id} anyway?", { id: change.id })),
     critiqueWarning(critiqueLines(change, lines)),
     h("div", { class: "dim", style: "font-size:13px" }, note),
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn primary", type: "submit" }, tr("Approve anyway")))));
 }
 function approveControl(change, label, confirmLabel, cls) {
-  if (change.revising) return button(tr("Designer is revising…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   if (reviewing(change)) return button(tr("Critical review running"), { key: "approve:" + change.id, cls, disabled: true, title: tr("You can approve after it.") });
-  if (designerBusy(change)) return button(tr("Designing…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   const lines = critiqueLines(change);
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
     : armedButton("approve:" + change.id, label, confirmLabel, () => approveRequest(change, false), cls);

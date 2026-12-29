@@ -74,9 +74,13 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
 - From a terminal you can also run `swfactory design approve CHG-1` and type the id.
 - **Ask for changes before approving.** Tell the designer in its terminal (or your chat) what to change. It
   revises the same `design.md`, validates it,
-  runs the critical review again and tells you when it is ready. While it revises, approving from
-  the board or another session is refused with `design_revising` (the revising designer's own chat
-  can approve once its subagents finish); it ends when the designer ends its turn or stops.
+  runs the critical review again and tells you when it is ready.
+- **You approve the version you saw.** A working designer never blocks approval. The board sends the
+  digest of the design you were looking at (the open viewer's, else the card's), and `design approve
+  --digest` does the same with the digest `design show` gives; if the design has changed since, it
+  refuses with `design_changed`: read it again, then approve. Typing the id in a terminal checks the
+  version that was there when it asked. `design approve --message` without `--digest` approves the
+  current design.
 - **Critical review warning.** The review is recorded for the exact version of the design it read
   (local state, `.factory/state/critiques/`). **While it is running nothing approves** (CLI, chat or
   board; `critique_running`, `--confirm-critique` does not skip it). If you approve with open

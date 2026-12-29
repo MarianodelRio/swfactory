@@ -221,7 +221,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []),
                               "request_merge": ({}, [])}),
             (planning, "planning", {
-                "refuse_if_revising": None, "finish_approval": [], "set_group": ({}, []), "set_todo": ({}, []),
+                "finish_approval": [], "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),
                 "design_idea": ({}, []), "read": planning_data,
             }),

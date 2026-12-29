@@ -306,7 +306,7 @@ and renaming or removing one is a major change. Consumers must accept unknown `c
 | `unknown` | `nobody` | Fallback when no rule matched |
 
 Change codes in `status --json` (`changes[]`): `change_rejected`, `change_done`, `designer_asks`,
-`designer_permission`, `designer_unstarted`, `designer_error`, `designer_limit`, `design_revising`,
+`designer_permission`, `designer_unstarted`, `designer_error`, `designer_limit`,
 `design_changed`, `critique_running`, `awaiting_approval`, `designer_idle`, `designing`,
 `designer_closed`, `tasks_need_you`, `tasks_moving`, `tasks_waiting`, and `unknown`.
 
