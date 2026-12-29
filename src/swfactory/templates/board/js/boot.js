@@ -234,7 +234,7 @@ function notifyNeeded(prevNotices) {
 }
 function use(next) {
   const hadData = Boolean(data);
-  const before = changesById;
+  const before = changesById, tasksBefore = tasksById;
   const prevNotices = new Map(hadData ? alertItems(data).map((a) => [a.key, noticed(a)]) : []);
   data = next;
   loadUiState(data.repo);
@@ -248,6 +248,9 @@ function use(next) {
     if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
     // The open design stays on screen until its new text arrives.
     if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
+  }
+  if (ui.drawer && ui.drawer.kind === "task" && semantic(tasksBefore.get(openId)) !== semantic(tasksById.get(openId))) {
+    fetchTimeline(openId);  // the old History stays on screen until the new one arrives
   }
   for (const id of Object.keys(ui.tokens)) {
     if (!tasksById.has(id) && id !== openId) delete ui.tokens[id];
@@ -280,8 +283,9 @@ async function fetchBoard() {
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
     failing = false; fetchedAt = Date.now(); etag = reply.headers.get("ETag") || "";
     banner(parsed);
-    const key = semantic(parsed);
+    const key = semantic(parsed), first = !data;
     use(parsed);
+    if (first) route();  // the link's #id, even when the polls before this one failed
     if (key !== lastKey) { lastKey = key; render(); } else tick();
   } catch (error) {
     failing = true; etag = ""; tick();
@@ -393,7 +397,7 @@ applyStaticI18n();
 setTheme(theme);
 if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
 else {
-  poll(true).then(() => { route(); render(); });
+  poll(true);
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
