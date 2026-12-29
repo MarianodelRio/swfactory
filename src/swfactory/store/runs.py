@@ -403,7 +403,9 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
         if run["status"] == "finished":  # a hook that arrives after the end must not change the run
             return
         run["last_event"], run["last_event_at"] = event, now()
-        if not run.get("session_id") and isinstance(payload.get("session_id"), str):
+        # The first id stays, except after `/clear`, which starts a new session (Claude's SessionStart `source`).
+        cleared = name == "sessionstart" and payload.get("source") == "clear"
+        if (not run.get("session_id") or cleared) and isinstance(payload.get("session_id"), str):
             run["session_id"] = payload["session_id"]
         if isinstance(payload.get("transcript_path"), str):
             run["transcript_path"] = payload["transcript_path"]
