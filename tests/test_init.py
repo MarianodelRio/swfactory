@@ -893,3 +893,16 @@ def test_templates_table_with_a_comment_is_removed_whole():
             '"AGENTS.md#software-factory" = "sha256:old"\n\n[git]\nbase = "main"\n')
     kept = tomllib.loads(init_config.without_templates(text))
     assert kept == {"schema_version": 1, "checks": {"test": "pytest"}, "git": {"base": "main"}}
+
+
+def test_init_plan_warns_about_codex_rules_only_when_codex_is_installed(project, monkeypatch, capsys):
+    from swfactory.app import trust
+
+    monkeypatch.setattr(trust, "which", lambda name: "/usr/bin/agy" if name == "agy" else None)
+    without_codex = plan(capsys)
+    assert not any("Codex asks before" in w for w in without_codex["warnings"])
+
+    monkeypatch.setattr(trust, "which", lambda name: f"/usr/bin/{name}" if name in ("agy", "codex") else None)
+    with_codex = plan(capsys)
+    assert any("Codex asks before" in w for w in with_codex["warnings"])
+

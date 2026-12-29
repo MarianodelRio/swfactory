@@ -37,6 +37,7 @@ from swfactory.adapters.agents.base import TrustError
 from swfactory.adapters.agents.claude import set_claude_trust
 from swfactory.adapters.agents.codex import set_codex_trust
 from swfactory.core import system
+from swfactory.store import config
 from swfactory.store.config import AGENT_PROGRAMS
 
 __all__ = [
@@ -77,6 +78,28 @@ def installed(agent: str) -> bool:
     provider = agent_providers.find(agent)
     program = provider.program if provider and provider.program else AGENT_PROGRAMS.get(agent, agent)
     return which(program) is not None
+
+
+def configured_agents(configured: dict[str, Any] | None) -> tuple[str, ...] | None:
+    """The agents configured in `[agents]`, or None when none is pinned (so any installed agent can
+    be used by default)."""
+    if configured is None:
+        return None
+    agents_cfg = configured.get("agents")
+    if not isinstance(agents_cfg, dict):
+        return None
+    if not str(agents_cfg.get("lead") or "").strip():
+        return None
+    names = agent_providers.names()
+    found = [value for value in agents_cfg.values() if isinstance(value, str) and value in names]
+    return tuple(dict.fromkeys(found)) if found else None
+
+
+def repo_agents(root: Path | None) -> tuple[str, ...] | None:
+    """`configured_agents` for `root`'s `.factory/config.toml`, or None when absent or unpinned."""
+    if root is None or not (root / ".factory" / "config.toml").is_file():
+        return None
+    return configured_agents(config.load_config(root / ".factory" / "config.toml"))
 
 
 def targets(main: Path, accounts: dict[str, Any] | None = None,

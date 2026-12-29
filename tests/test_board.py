@@ -412,6 +412,7 @@ def test_start_status_open_and_stop_a_background_board(working, home, fake_orca,
         code, stopped = cli(capsys, "board", "stop")
     assert code == 0, (stopped, board_log(working))
     assert stopped["data"]["stopped"] is True
+    assert "stopped: True" not in board_log(working)
     assert cli(capsys, "board", "status")[1]["data"] == {"running": False}
     with pytest.raises(OSError):
         get(started["url"] + "health")

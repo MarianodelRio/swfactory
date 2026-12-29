@@ -102,8 +102,10 @@ def build(cwd: Path) -> dict[str, Any]:
             "agents": _guard(lambda: {name: _guard(job.result) for name, job in agent_jobs.items()}),
             "repo": _guard(repo_job.result) if repo_job else None,
         }
-        data["trust"] = _guard(lambda: _trust(root)) if root else None
-        data["permissions"] = _guard(_permissions) if root else None
+        agents = _guard(lambda: trust.repo_agents(root)) if root else None
+        selected = agents if isinstance(agents, tuple) else None
+        data["trust"] = _guard(lambda: _trust(root, selected)) if root else None
+        data["permissions"] = _guard(lambda: _permissions(selected)) if root else None
     data["doctor"] = _guard(lambda: _doctor(root, problems)) if root else None
     return _redact(data, root)
 
@@ -170,12 +172,12 @@ def _terminal(setting: str, snapshot: Any) -> dict[str, Any]:
     return {"setting": setting, "opener": opener}
 
 
-def _trust(root: Path | None) -> dict[str, Any]:
+def _trust(root: Path | None, agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Per installed agent: whether it trusts the main checkout in its own settings (not Orca's accounts'
     files, which would need Orca's answer). Only a state, never a path or the files' content."""
     main = paths.main_checkout(root)
     found: dict[str, Any] = {}
-    for agent in config.AGENT_NAMES:
+    for agent in (config.AGENT_NAMES if agents is None else agents):
         states = [trust.check(t)[0] for t in trust.targets(main, None, (agent,))]
         if states:
             found[agent] = (trust.UNREADABLE if trust.UNREADABLE in states else
@@ -183,10 +185,10 @@ def _trust(root: Path | None) -> dict[str, Any]:
     return found
 
 
-def _permissions() -> dict[str, Any]:
+def _permissions(agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Per installed agent that needs saved allow rules: a state and the missing rules, never a path."""
     found: dict[str, Any] = {}
-    for target in trust.rule_targets():
+    for target in trust.rule_targets(agents):
         state, missing, _ = trust.check_rules(target)
         found[target.agent] = {"state": state, "missing": missing}
     return found

@@ -172,6 +172,8 @@ def reviewer_condition(root: Path, run: ReviewRun) -> tuple[str, str] | None:
         name = NAMES.get(str(agent.get("provider")), "The reviewer")
         return "stalled", f"{name} cannot use your account: {reason}"
     if runs.liveness(agent) == "finished":
+        if agent.get("end_reason") == "launch_failed":
+            return "stalled", "the reviewer's window never opened"
         since, how = agent.get("ended_at") or agent.get("last_event_at"), "ended"
     elif agent.get("agent_state") == "waiting":
         return "waiting", "the reviewer waits for the person: answer its agent in its terminal"

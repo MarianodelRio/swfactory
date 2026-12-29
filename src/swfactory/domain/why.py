@@ -523,13 +523,8 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
     if f.review_status == "reviewer_ended":
         cmd = (f"swfactory task review-cancel {f.id} --review {f.review_id}"
                if f.review_id else f"swfactory task publish {f.id}")
-        return _make(
-            "reviewer_ended", "person",
-            say("The reviewer ended without a result."),
-            say("Request another review."),
-            command=cmd,
-            since=f.reviewer_ended_at,
-        )
+        return _make("reviewer_ended", "person", _reviewer_ended_text(f), say("Request another review."),
+                     command=cmd, since=f.reviewer_ended_at)
     if chk := _checks_rule(f):
         return chk
     if f.landing_since is not None:
@@ -668,6 +663,12 @@ def _rule_approvals_and_checks(f: TaskFacts, at: str, visited: frozenset[str]) -
     return None
 
 
+def _reviewer_ended_text(f: TaskFacts) -> dict[str, Any]:
+    if f.reviewer_run is not None and f.reviewer_run.end_reason == "launch_failed":
+        return say("The reviewer's window never opened.")
+    return say("The reviewer ended without a result.")
+
+
 def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     if f.review_status in task_states.UNFINISHED_RUNS:
         return _make(
@@ -681,13 +682,8 @@ def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why
         who: Who = "agent" if lead_working else "person"
         cmd = (f"swfactory task review-cancel {f.id} --review {f.review_id}"
                if f.review_id and who == "person" else None)
-        return _make(
-            "reviewer_ended", who,
-            say("The reviewer ended without a result."),
-            say("Request another review."),
-            command=cmd,
-            since=f.reviewer_ended_at,
-        )
+        return _make("reviewer_ended", who, _reviewer_ended_text(f), say("Request another review."),
+                     command=cmd, since=f.reviewer_ended_at)
     if f.review_status == "failed":
         if lead_working:
             return _make(

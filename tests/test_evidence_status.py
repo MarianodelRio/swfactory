@@ -74,3 +74,10 @@ def test_a_quick_change_is_marked_only_when_its_checks_hold(project, fake_gh, ca
     sha = quick_change("2", "b", checked=True)
     [mark] = statuses(fake_gh)
     assert (mark["sha"], mark["description"]) == (sha, "checks passed, reviewed")
+
+
+def test_publishing_twice_marks_the_same_commit_once(finished, fake_gh, capsys):  # noqa: F811
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    assert len(statuses(fake_gh)) == 1
+

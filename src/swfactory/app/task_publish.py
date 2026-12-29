@@ -192,8 +192,12 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
         warnings += hosts.link_pull_request(task_context.workspace_path(record), pull_request["number"])
         commits = record.get("commits") or []
         finished_at = commits[-1] if commits else None
-        if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
-            warnings += mark_proven(finished_at, _proven_words(record), ctx)
+        if (finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+                and record.get("evidence_commit") != finished_at):
+            mark_warnings = mark_proven(finished_at, _proven_words(record), ctx)
+            warnings += mark_warnings
+            if not mark_warnings:
+                ctx.store.update_task(task_id, lambda s: {**s, "evidence_commit": finished_at}, "evidence_status")
         uncovered = (_uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx)
                      if merge else None)
         if uncovered and uncovered[0] == "verify_needed":
