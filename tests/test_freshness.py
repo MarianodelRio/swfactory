@@ -170,7 +170,7 @@ def _proof(ctx, cwd):
     """(the checks are current, every AC evidence is current, the review gate): what is still proven."""
     task, record, cfg = task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx)
     code = gitmod.last_code_commit("main", cwd, cfg)
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(record, cfg, ctx)
     checks = not task_evidence.check_problems(task, record, code, cwd, cfg, ctx)
     covers = all(task_evidence.covers_behavior(e, code, cwd, judge) for e in record["acceptance"].values())
     return checks, covers, status(ctx)["review"], task_show.brief_checks(task, record, cfg, ctx, True)

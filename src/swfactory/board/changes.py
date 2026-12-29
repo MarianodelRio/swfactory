@@ -11,6 +11,7 @@ from typing import Any
 
 from swfactory.app import activity, design
 from swfactory.app.task_context import Context
+from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import design_model
 from swfactory.store import runs
@@ -19,14 +20,6 @@ SUMMARY_CHARS = 280
 TITLE_CHARS = 120
 _changes_lock = threading.Lock()
 _changes_cache: dict[str, dict[str, tuple[tuple[Any, ...], dict[str, Any]]]] = {}
-
-
-def _file_stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    return st.st_mtime_ns, st.st_size
 
 
 def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
@@ -87,8 +80,8 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
     any_awaiting = False
     for change_id, folder in folders:
         present.add(change_id)
-        stamp = (_file_stamp(folder / "design.md"), _file_stamp(folder / "approval.json"),
-                 _file_stamp(folder / "rejection.json"))
+        stamp = (system.file_stamp(folder / "design.md"), system.file_stamp(folder / "approval.json"),
+                 system.file_stamp(folder / "rejection.json"))
         hit = dir_cache.get(change_id)
         if hit is not None and hit[0] == stamp:
             meta = hit[1]

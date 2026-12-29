@@ -117,7 +117,7 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     run = runs[-1]
     report = review_report(record, run["id"])
     last_behavior = last_behavior or git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(record, cfg, ctx)
     if (run["design_digest"] != digest(task, ctx)
             or (last_behavior != run["commit"] and not git.is_ancestor(last_behavior, run["commit"], cwd))
             or (judge is not None and judge(run["commit"]).review != "keep")

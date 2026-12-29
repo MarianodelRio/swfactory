@@ -310,7 +310,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     if record["state"] == "to_merge":
         cwd_check = task_context.workspace_path(record)
-        judge_check = task_context.freshness_judge(task, record, cfg, ctx)
+        judge_check = task_context.freshness_judge(record, cfg, ctx)
         active_runs = [r for r in review_status.review_runs_of(record)
                        if r["status"] in task_states.UNFINISHED_RUNS]
         if not active_runs:
@@ -332,7 +332,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            next=f"commit them, then swfactory task review {task_id}")
     base = ctx.base_or_raise()
     last_behavior = git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(record, cfg, ctx)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])

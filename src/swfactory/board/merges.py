@@ -5,11 +5,11 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 from swfactory.app import task_catalog, task_merges
 from swfactory.app.task_context import Context
+from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.store.state import State, iso
 
@@ -39,14 +39,6 @@ def watched(ctx: Context) -> set[str]:
     return {task_id for found, task_id in list(_merge_checks) if found == root}
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    return st.st_mtime_ns, st.st_size
-
-
 def _waits_for_merge(record: State | None) -> bool:
     """A task ready to merge, with an open pull request: only these are asked to GitHub at the fast pace."""
     pull_request = record.get("pull_request") if record else None
@@ -72,8 +64,8 @@ def _needs_watch(ctx: Context, task_id: str, records: Mapping[str, State | None]
     if records is not None and task_id in records:
         return _waits_for_merge(records[task_id])
     key = (str(ctx.store.root), task_id)
-    json_stamp = _stamp(ctx.store.root / f"{task_id}.json")
-    if json_stamp is None and _stamp(ctx.store.root / f"{task_id}.events.jsonl") is None:
+    json_stamp = system.file_stamp(ctx.store.root / f"{task_id}.json")
+    if json_stamp is None and system.file_stamp(ctx.store.root / f"{task_id}.events.jsonl") is None:
         _watch_states[key] = (None, False)
         return False
     cached = _watch_states.get(key)

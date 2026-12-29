@@ -515,3 +515,12 @@ def listing(folder: Path) -> tuple[list[Path], list[Path]]:
         _listings.clear()
     _listings[folder] = (changed, time.monotonic(), folders, files)
     return folders, files
+
+
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    """`(mtime_ns, size)` of `path`, or None when it cannot be stat'd."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size

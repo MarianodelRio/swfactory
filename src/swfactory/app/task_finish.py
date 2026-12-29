@@ -49,7 +49,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     problems: list[str] = []
     cfg = task_context.task_config(ctx)
     code_commit = git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(record, cfg, ctx)
     mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
     left_checks, _ = task_evidence.deferred_to_ci(record)
     if mode == "local" and left_checks:

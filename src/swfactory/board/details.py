@@ -43,7 +43,7 @@ def design_summary(text: str) -> dict[str, Any] | None:
     goal = "\n".join(line for line in lines[:3] if line) or None
     found: list[dict[str, Any]] = []
     try:
-        block = design._task_block(text, [])
+        block = design.task_block(text, [])
     except Exception:  # noqa: BLE001 - a design being written may have anything in its task block
         block = None
     for task in block or []:

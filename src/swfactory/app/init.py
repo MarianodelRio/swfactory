@@ -175,7 +175,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     plan.obsolete = init_warnings.obsolete(root, config.load_config(root / init_config.CONFIG_PATH))
     text = init_config.config_text(root, report, plan.tracked, adr)
     plan.write(root, init_config.CONFIG_PATH, text, "add missing keys, record the version and template hashes")
-    plan.orca = init_plan.orca_actions(root, main_checkout, report, plan)
+    plan.orca = init_plan.orca_actions(main_checkout, report, plan)
     customized = {c["path"] for c in plan.customized}
     init_plan.task_workspaces(main_checkout, {p: c for p, c in installed.items() if p not in customized}, plan)
     return plan

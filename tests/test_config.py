@@ -522,3 +522,37 @@ def test_pilot_max_running_is_read_and_validated(tmp_path):
     assert load_config(write(tmp_path, "[pilot]\nmax_running = 4\n"))["pilot"]["max_running"] == 4
     for bad in ("0", "-1", "11", '"2"', "true", "2.5"):
         assert "pilot.max_running" in invalid(write(tmp_path, f"[pilot]\nmax_running = {bad}\n"))
+
+
+def test_task_config_reads_file_once_per_context(tmp_path, monkeypatch):
+    from swfactory.app import task_context
+    from swfactory.store import config
+    from swfactory.store.state import TaskStore
+
+    cfg_path = tmp_path / ".factory" / "config.toml"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("[pilot]\nmax_running = 2\n", encoding="utf-8")
+    calls = 0
+    real_load = config.load_config
+
+    def counted_load(path):
+        nonlocal calls
+        calls += 1
+        return real_load(path)
+
+    monkeypatch.setattr(config, "load_config", counted_load)
+
+    ctx = task_context.Context(tmp_path, TaskStore(tmp_path / ".factory" / "state"))
+    first = task_context.task_config(ctx)
+    second = task_context.task_config(ctx)
+    assert first is second
+    assert first["pilot"]["max_running"] == 2
+    assert calls == 1
+
+    cfg_path.write_text("[pilot]\nmax_running = 5\n", encoding="utf-8")
+    assert task_context.task_config(ctx)["pilot"]["max_running"] == 2
+    assert calls == 1
+
+    fresh = task_context.Context(tmp_path, TaskStore(tmp_path / ".factory" / "state"))
+    assert task_context.task_config(fresh)["pilot"]["max_running"] == 5
+    assert calls == 2

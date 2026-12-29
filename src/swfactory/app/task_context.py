@@ -26,6 +26,13 @@ class Context:
         self._base: str | None = None
         self._base_error: str | None = None
         self._accounts: dict[str, Any] | None = None
+        self._config: dict[str, Any] | None = None
+
+    def config(self) -> dict[str, Any]:
+        """The repository's `.factory/config.toml`, read once per Context."""
+        if self._config is None:
+            self._config = config.load_config(self.main_checkout / ".factory" / "config.toml")
+        return self._config
 
     def accounts(self) -> dict[str, Any]:
         """Host-managed accounts and their usage, read once; {} when no usable host can say."""
@@ -42,7 +49,7 @@ class Context:
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
             try:
-                cfg = config.load_config(self.main_checkout / ".factory" / "config.toml")
+                cfg = self.config()
                 self._base = workspaces.base_branch(self.main_checkout, cfg["git"].get("base"))
             except FactoryError as exc:
                 self._base_error = exc.message
@@ -63,7 +70,7 @@ class Context:
 
 
 def task_config(ctx: Context) -> dict[str, Any]:
-    return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
+    return ctx.config()
 
 
 def min_version(ctx: Context) -> str:
@@ -90,8 +97,8 @@ def workspace_path(record: State) -> Path:
     return workspaces.path_of(ws)
 
 
-def freshness_judge(task: dict[str, Any], record: State, cfg: dict[str, Any],
-           ctx: Context) -> Callable[..., freshness.Decision] | None:
+def freshness_judge(record: State, cfg: dict[str, Any],
+                    ctx: Context) -> Callable[..., freshness.Decision] | None:
     """`freshness.decide` for this task's branch as it is now; None without a workspace or base to ask."""
     base = ctx.base()
     if base is None or not record.get("workspace"):
