@@ -102,6 +102,15 @@ def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None =
         return len(due), [w for found in pool.map(ask, due) for w in found]
 
 
+def results(root: str) -> dict[str, tuple[str | None, str | None]]:
+    """The last merge-check outcome `(error, error_code)` per task, without timestamps."""
+    return {
+        task_id: (entry[2], _merge_error_codes.get((r, task_id)))
+        for (r, task_id), entry in list(_merge_checks.items())
+        if r == root
+    }
+
+
 def merge_wait(ctx: Context, task_id: str, record: State | None) -> dict[str, Any] | None:
     """What the card says of a task waiting for its merge: when GitHub was last asked and, if it could
     not be, why."""
