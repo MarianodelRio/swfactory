@@ -224,7 +224,9 @@ agent fixes them, verifies again and reviews again. Each finding has a `kind`: `
 
 The lead never reads the reviewer's terminal: it waits with `swfactory task wait <task> [--review ID]
 [--timeout SECONDS]` (up to 3600, default 300), which answers `pending` (run it again) or the verdict
-with the finding counts and the blocker and major ones still open. The first `task review` can come
+with the finding counts and the blocker and major ones still open. A lead that ended its turn instead
+and is idle is sent one note with the result and the next step; if no lead is running, the task's card
+asks for you. The first `task review` can come
 straight from `in_progress`. Whether a task is reviewed at all follows `[review] mode =
 "auto" | "always" | "never"`, and `[review] instructions` lists repository files (a checklist,
 security rules) that every review reads and applies; see [Configuration](configuration.md).
