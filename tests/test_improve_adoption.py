@@ -18,6 +18,7 @@ from test_improve_extract import (
     write,
 )
 
+from swfactory.adapters.agents import sessions
 from swfactory.app import improve
 from swfactory.cli.dispatch import main
 from swfactory.cli.registry import COMMANDS
@@ -330,13 +331,13 @@ def test_a_transcript_older_than_since_is_not_read(tmp_path, monkeypatch):
     session(home, main_checkout, "new", user("hi", at(3)))
     os.utime(old, (1.0, 1.0))  # last written long before the window
     read = []
-    original = improve._claude_facts
+    original = sessions.claude_facts
 
     def spy(path, root=None):
         read.append(path.stem)
         return original(path, root)
 
-    monkeypatch.setattr(improve, "_claude_facts", spy)
+    monkeypatch.setattr(sessions, "claude_facts", spy)
 
     repo = improve.extract([], store, home, since=SINCE, main=main_checkout)["repo"]
 

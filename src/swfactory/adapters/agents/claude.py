@@ -253,6 +253,9 @@ class Claude(AgentProvider):
     def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
         return any(root.is_dir() for root in roots(home, accounts))
 
+    def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+        return roots(home, accounts)
+
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
                  cwd: str | Path | None = None, mcp_file: str | Path | None = None) -> list[str]:
         options = ["--model", model] if model else []
