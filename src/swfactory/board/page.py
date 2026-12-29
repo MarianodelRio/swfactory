@@ -25,8 +25,8 @@ def page(data: dict[str, Any] | None = None, token: str = "", lang: str = "en") 
             .replace("__BOARD_LANG__", code)
             .replace("__BOARD_LANG_JSON__", _script_json(code))
             .replace("__BOARD_I18N__", _script_json(board_page.catalog(code)))
-            .replace("__BOARD_DATA__", embedded)
-            .replace("__BOARD_TOKEN__", _script_json(token)))
+            .replace("__BOARD_TOKEN__", _script_json(token))
+            .replace("__BOARD_DATA__", embedded))
 
 
 def _script_json(value: Any) -> str:

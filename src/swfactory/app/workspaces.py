@@ -112,6 +112,9 @@ def remove(path: Path, main: Path, force: bool = False) -> None:
     """Remove the worktree at `path`; Git refuses one with uncommitted files unless `force`. A folder
     that is already gone is only forgotten."""
     if path.is_dir():
+        with contextlib.suppress(OSError):  # Windows cannot remove the folder a process is in
+            if Path.cwd().resolve().is_relative_to(path.resolve()):
+                os.chdir(main)
         git.worktree_remove(path, main, force)
     else:
         git.run(["worktree", "prune"], main)

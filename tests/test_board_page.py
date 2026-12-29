@@ -633,3 +633,12 @@ renderDrawer = () => {};
   if (ui.drawer) { console.error("a later poll opens the link again"); process.exit(1); }
 })();
 """, token="tok")
+
+
+def test_a_snapshot_with_a_placeholder_in_a_text_is_still_valid_json() -> None:
+    import json
+
+    html = board_page_mod.page({"note": "see __BOARD_TOKEN__ in core.js"})
+    line = next(line for line in html.splitlines() if line.startswith("const EMBEDDED = "))
+    parsed = json.loads(line.removeprefix("const EMBEDDED = ").rstrip(";"))
+    assert parsed == {"note": "see __BOARD_TOKEN__ in core.js"}

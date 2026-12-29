@@ -20,9 +20,10 @@ def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
     path = folder / "design.md" if folder else None
     if path is None or not path.exists():
         raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
-    text = path.read_text(encoding="utf-8")
+    text = design_model.read_design(path)
     title = design.TITLE.search(design_model.normalize(text))
-    return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text),
+    return {"id": change_id, "title": mask_secrets(title.group(1).strip()) if title else change_id,
+            "markdown": mask_secrets(text),
             "digest": design_model.digest(text),  # what `approve` compares with
             "summary": design_summary(text)}
 

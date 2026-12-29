@@ -287,3 +287,16 @@ def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys)
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code != 0 and out["error"]["code"] == "launch_failed"
     assert store.read_task(TASK)["attempts"][0]["agent"] is None  # nothing stuck as already_launched
+
+
+def test_status_reports_non_utf8_design_as_design_invalid(project, capsys):
+    folder = project.root / ".factory" / "changes" / "CHG-0012-broken"
+    design_file = project.root / ".factory" / "changes" / "CHG-0012" / "design.md"
+    if not design_file.exists():
+        folder.mkdir(exist_ok=True)
+        design_file = folder / "design.md"
+    design_file.write_bytes("# CHG-0012 — Reservas de ma\u00f1ana\n".encode("cp1252"))
+    code, out = cli(capsys, "status")
+    assert code != 0
+    assert out["error"]["code"] == "design_invalid"
+    assert "design.md" in out["error"]["message"]

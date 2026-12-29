@@ -36,7 +36,7 @@ def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
     source = "brief" if text else None
     if not text:
         path = ctx.main_checkout / task["design"]
-        text = _summary(design_model.normalize(path.read_text(encoding="utf-8"))) if path.is_file() else None
+        text = _summary(design_model.normalize(design_model.read_design(path))) if path.is_file() else None
         source = "goal" if text else None
     return {"intro": mask_secrets(text) if text else None, "intro_source": source,
             "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
@@ -45,7 +45,7 @@ def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
 
 def _read_change_meta(folder: Path) -> dict[str, Any]:
     path = folder / "design.md"
-    raw = path.read_text(encoding="utf-8") if path.exists() else None
+    raw = design_model.read_design(path) if path.exists() else None
     text = design_model.normalize(raw) if raw is not None else None
     approval = design_model.approval_of(folder)
     rejected = (folder / "rejection.json").exists()
@@ -59,7 +59,7 @@ def _read_change_meta(folder: Path) -> dict[str, Any]:
     return {
         "text": text if awaiting else None,
         "digest": design_model.digest(raw) if raw is not None else None,
-        "title": title.group(1).strip() if title else None,
+        "title": mask_secrets(title.group(1).strip()) if title else None,
         "summary": _summary(text) if text else None,
         "approval": approval,
         "rejected": rejected,
@@ -70,7 +70,8 @@ def _read_change_meta(folder: Path) -> dict[str, Any]:
 
 
 def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
-             cfg: dict[str, Any], designers: dict[str, Any]) -> list[dict[str, Any]]:
+             cfg: dict[str, Any], designers: dict[str, Any],
+             *, errors: list[str] | None = None) -> list[dict[str, Any]]:
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
     rows_by_change: dict[str, list[dict[str, Any]]] = {}
@@ -92,7 +93,13 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
         if hit is not None and hit[0] == stamp:
             meta = hit[1]
         else:
-            meta = _read_change_meta(folder)
+            try:
+                meta = _read_change_meta(folder)
+            except FactoryError as exc:
+                if errors is None:
+                    raise
+                errors.append(mask_secrets(exc.message))
+                continue
             updates[change_id] = (stamp, meta)
         if meta["awaiting"]:
             any_awaiting = True
@@ -118,7 +125,9 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
             try:
                 parsed = design.parse_design(text, change_id, others, cfg["checks"])
                 criteria = len(parsed["acceptance_criteria"])
-                proposed = [{"id": str(t["id"]), "title": t.get("title"), "depends_on": t.get("depends_on", []),
+                proposed = [{"id": str(t["id"]),
+                             "title": mask_secrets(str(t["title"])) if t.get("title") is not None else None,
+                             "depends_on": t.get("depends_on", []),
                              "complexity": t.get("complexity")} for t in parsed["tasks"] if str(t["id"]) not in known]
             except FactoryError as exc:  # a design being written: show it, with how many problems remain
                 problems = len(exc.details) or 1

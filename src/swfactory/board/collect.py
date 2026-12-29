@@ -92,7 +92,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                 local_usage[provider.name] = got
     transcripts = claude_adapter.roots(home, accounts)
     rows = []
-    catalog = task_catalog.catalog(ctx, sync=False)
+    design_errors: list[str] = []
+    catalog = task_catalog.catalog(ctx, sync=False, errors=design_errors)
     run_index = runs.by_subject(ctx.store.root)
     stamps, records = {}, {}
     with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
@@ -200,7 +201,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
     designers = plan.get("designers")
     designers = designers if isinstance(designers, dict) else {}
-    changes = board_changes.changes(ctx, rows, groups, cfg, designers)
+    changes = board_changes.changes(ctx, rows, groups, cfg, designers, errors=design_errors)
     for change in changes:  # a change that came from an idea: who designs it, while in design
         found = designers.get(change["id"])
         if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
@@ -233,7 +234,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                    "development": sum(1 for r in rows if r["card"]["notify"])},
         "ideas": ideas,
         "quick": _quick_items(ctx.store.root),
-        "planning_error": plan_error,
+        "planning_error": "; ".join(dict.fromkeys(e for e in (plan_error, *design_errors) if e)) or None,
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
         "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
@@ -409,8 +410,9 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
         now_mono = time.monotonic()
         if cached is not None and cached[0] == key and now_mono - cached[2] < SENSITIVE_SECONDS:
             return cached[3]
-        pending = tuple(git.pending_paths(cwd))
-        if cached is not None and cached[0][:-1] == (*stamps, head) and cached[1] == pending:
+        has_content = any(cat.get("content_patterns") for cat in cfg["approvals"]["categories"].values())
+        pending = () if has_content else tuple(git.pending_paths(cwd))
+        if not has_content and cached is not None and cached[0][:-1] == (*stamps, head) and cached[1] == pending:
             _sensitive_cache[cache_key] = (key, pending, now_mono, cached[3])
             return cached[3]
         found = task_approvals.sensitive_state(record, base, cwd, cfg)

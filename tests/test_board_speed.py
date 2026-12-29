@@ -411,9 +411,9 @@ def test_collect_reads_runs_landing_and_catalog_once(twenty, home, monkeypatch):
         counts["landing"] += 1
         return real_landing(root)
 
-    def counted_catalog(ctx, sync=True):
+    def counted_catalog(ctx, sync=True, **options):
         counts["catalog"] += 1
-        return real_catalog(ctx, sync=sync)
+        return real_catalog(ctx, sync=sync, **options)
 
     monkeypatch.setattr(runs, "list_runs", counted_list_runs)
     monkeypatch.setattr(locks, "landing_holder", counted_landing)
