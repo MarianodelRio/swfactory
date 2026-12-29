@@ -52,6 +52,17 @@ def assert_nothing_left(repo, fake_orca=None):
     assert not folder.exists() or not list(folder.glob("*"))
 
 
+def record(repo):
+    return repo.root / ".factory/state/init-trial.json"
+
+
+def trial_warnings(capsys):
+    code = main(["doctor", "--json", "--full"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == EXIT_OK, out
+    return [w for w in out["data"]["warnings"] if "swfactory init --trial" in w]
+
+
 def calls(fake_orca, *words):
     return [c for c in fake_orca.calls() if c[:len(words)] == list(words)]
 
@@ -101,7 +112,7 @@ def test_copies_pending_changes_and_runs_every_check(project, fake_orca, capsys)
     assert data["checks"]["test"]["seconds"] >= 0 and data["checks"]["test"]["output"] == ""
     assert fake_orca.calls() == []  # Orca is not asked for anything
     assert_nothing_left(project, fake_orca)
-    assert not (root / ".factory/state/tasks").exists()  # nothing is recorded
+    assert not (root / ".factory/state/tasks").exists()  # no task state
     assert (root / "app.txt").read_text() == "after\n"
 
 
@@ -418,3 +429,100 @@ def test_resource_measurements_are_none_when_unreadable(project, fake_orca, caps
     check = out["data"]["checks"]["test"]
     assert check["busy_cores"] is None
     assert check["peak_memory_mb"] is None
+
+
+@pytest.mark.parametrize(("command", "result"), [(PASS, "passed"), ('python -c "raise SystemExit(1)"', "failed")])
+def test_the_result_is_recorded_without_output(project, fake_orca, capsys, command, result):
+    noisy = 'python -c "print(\'noise-from-check\'); raise SystemExit(1)"'
+    configure(project, {"test": command, "token": PASS, "noisy": noisy})
+    code, out = run_trial(capsys)
+    assert code == EXIT_OK, out
+    text = record(project).read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert data["schema_version"] == 1 and data["at"] and data["digest"]
+    assert data["setup"] == "none" and data["ready"] is None
+    assert [(c["name"], c["status"]) for c in data["checks"]] == [("test", result), ("token", "passed"),
+                                                                 ("noisy", "failed")]
+    assert "noise-from-check" not in text
+
+
+def test_an_interrupted_trial_records_nothing(project, fake_orca, capsys, monkeypatch):
+    configure(project, {"test": PASS})
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "run", interrupted)
+    assert main(["init", "--trial", "--json"]) == 130
+    assert not record(project).exists()
+
+
+def test_a_trial_from_a_linked_worktree_is_recorded_in_the_main_checkout(project, fake_orca, capsys, monkeypatch):
+    wt = project.add_worktree("feat-record")
+    (wt / ".factory").mkdir()
+    (wt / ".factory/config.toml").write_text(f"schema_version = 1\n[checks]\ntest = {json.dumps(PASS)}\n")
+    monkeypatch.chdir(wt)
+    code, out = run_trial(capsys)
+    assert code == EXIT_OK, out
+    assert record(project).exists()
+    assert not (wt / ".factory/state/init-trial.json").exists()
+
+
+def test_doctor_warns_until_the_checks_pass_in_a_trial(project, fake_orca, fake_gh, capsys):
+    configure(project, {"test": PASS})
+    [warning] = trial_warnings(capsys)
+    assert "never tried" in warning
+    assert run_trial(capsys)[0] == EXIT_OK
+    assert trial_warnings(capsys) == []
+
+
+def test_doctor_names_what_failed_in_the_last_trial(project, fake_orca, fake_gh, capsys):
+    configure(project, {"test": 'python -c "raise SystemExit(1)"', "lint": PASS})
+    run_trial(capsys)
+    [warning] = trial_warnings(capsys)
+    assert "failed in the last trial (test)" in warning
+
+
+@pytest.mark.parametrize(("kind", "named"), [("setup", "the setup hook"), ("ready", "`[verify] ready`")])
+def test_doctor_names_a_failed_setup_or_ready(project, fake_orca, fake_gh, capsys, tmp_path, kind, named):
+    fail = 'python -c "raise SystemExit(1)"'
+    configure(project, {"test": PASS}, f"ready = {json.dumps(fail)}" if kind == "ready" else "")
+    if kind == "setup":
+        hook(tmp_path, project, "setup", "import sys\nsys.exit(1)\n")
+    run_trial(capsys)
+    [warning] = trial_warnings(capsys)
+    assert f"failed in the last trial ({named})" in warning
+
+
+@pytest.mark.parametrize("change", [
+    {"checks": {"test": 'python -c "print(2)"'}},
+    {"checks": {"test": f"{{command = {json.dumps(PASS)}, cwd = 'sub'}}"}},
+    {"checks": {"test": PASS, "lint": PASS}},
+    {"checks": {"test": PASS}, "verify": f"ready = {json.dumps(PASS)}"},
+    {"checks": {"test": PASS}, "extra": f"[workspace]\nsetup = {json.dumps(PASS)}\n"},
+])
+def test_doctor_warns_when_what_was_tried_changed(project, fake_orca, fake_gh, capsys, change):
+    configure(project, {"test": PASS})
+    run_trial(capsys)
+    configure(project, change["checks"], change.get("verify", ""))
+    with (project.root / ".factory/config.toml").open("a") as file:
+        file.write(change.get("extra", ""))
+    [warning] = trial_warnings(capsys)
+    assert "changed since the last trial" in warning
+
+
+def test_ci_and_time_limits_do_not_ask_for_a_new_trial(project, fake_orca, fake_gh, capsys):
+    configure(project, {"test": PASS})
+    run_trial(capsys)
+    configure(project, {"test": f"{{command = {json.dumps(PASS)}, ci = true, timeout_minutes = 5}}"},
+              "timeout_minutes = 9")
+    assert trial_warnings(capsys) == []
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"schema_version": 1}', '{"schema_version": 99}'])
+def test_a_corrupt_record_counts_as_never_tried(project, fake_orca, fake_gh, capsys, content):
+    configure(project, {"test": PASS})
+    record(project).parent.mkdir(parents=True)
+    record(project).write_text(content, encoding="utf-8")
+    [warning] = trial_warnings(capsys)
+    assert "never tried" in warning

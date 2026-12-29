@@ -193,6 +193,17 @@ def test_init_skill_investigates_through_swarm_and_tries_after_applying():
     assert headings("factory-init", "references/areas.md") == AREAS
 
 
+def test_init_skill_always_proposes_announces_and_runs_the_checks():
+    text = flat_file("factory-init")
+    for needle in ("test, lint, typecheck and build", "say why", "never leave `[checks]` empty",
+                   "commands that will be tried", "**Try (always)**", "except analysis-only",
+                   "Now I test the checks in a throwaway copy", "Your checkout is not touched",
+                   "result and seconds", "trial warning", "Never remove or weaken a failing check"):
+        assert needle in text, needle
+    decisions = flat_file("factory-init", "references/decisions.md")
+    assert "never leave `[checks]` empty" in decisions
+
+
 def test_init_skill_asks_every_decision_with_evidence_and_a_recommendation():
     assert headings("factory-init", "references/decisions.md") == DECISIONS
     catalog = skill_dir("factory-init").joinpath("references/decisions.md").read_text()

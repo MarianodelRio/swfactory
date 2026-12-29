@@ -28,8 +28,9 @@ Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktr
 One answer per check (test, lint, typecheck, build, and per package in a monorepo).
 
 - Evidence: the command, what it really runs, its folder, how long it takes.
-- Recommend: an existing target or script that passes in a fresh worktree; at least one check, or
-  no task can be finished. When `doctor`'s `ci_parallel_tests` is `true` (CI runs `pytest -n` or
+- Recommend: an existing target or script that passes in a fresh worktree. Always propose test,
+  lint, typecheck and build, or say why one is missing; never leave `[checks]` empty (without a check
+  no task can be finished). When `doctor`'s `ci_parallel_tests` is `true` (CI runs `pytest -n` or
   `pytest --shard` while the local test command does not), recommend adopting the parallel test
   runner locally first — speeding up each run helps more than running multiple verifies at once.
 - Alternatives: another command, a new Makefile target or script, none for that kind.
