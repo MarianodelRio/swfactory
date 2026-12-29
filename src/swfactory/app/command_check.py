@@ -154,7 +154,8 @@ def _make(args: list[str], root: Path, here: Path, missing: Missing) -> Problem 
                 return None  # it may read another file or folder
         elif not ("=" in arg or (arg.isdigit() and index and args[index - 1] in ("-j", "-l"))):
             targets.append(arg)
-    makefile = next((here / name for name in MAKEFILES if (here / name).is_file()), None)
+    present = _files(here)
+    makefile = next((here / name for name in MAKEFILES if name in present), None)
     if not targets:
         return None
     if makefile is None:
@@ -170,11 +171,21 @@ def _make(args: list[str], root: Path, here: Path, missing: Missing) -> Problem 
     return None
 
 
+def _files(folder: Path) -> set[str]:
+    """The names of the files in `folder` as they are on disk: on macOS and Windows `makefile` also opens
+    `Makefile`, so asking `is_file()` of each spelling would report the wrong one."""
+    try:
+        return {entry.name for entry in folder.iterdir() if entry.is_file()}
+    except OSError:
+        return set()
+
+
 def _upwards(root: Path, here: Path, names: tuple[str, ...]) -> Path | None:
     """The nearest file of `names` in `here` or above it, up to the repository root."""
     for folder in (here, *here.parents):
+        present = _files(folder)
         for name in names:
-            if (folder / name).is_file():
+            if name in present or ("/" in name and (folder / name).is_file()):
                 return folder / name
         if folder == root:
             break
