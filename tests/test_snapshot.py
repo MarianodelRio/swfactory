@@ -18,6 +18,7 @@ def git(*args: str, cwd: Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
+@pytest.mark.integration
 def test_a_snapshot_with_a_worktree_restores_twice(tmp_path_factory):
     first = tmp_path_factory.mktemp("first")
     project = first / "project"

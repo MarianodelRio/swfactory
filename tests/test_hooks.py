@@ -31,6 +31,7 @@ def play(state, run_id, folder, steps, wrapper=None):
         yield runs.read(state, run_id)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, provider):
     state = tmp_path / "state"
@@ -62,6 +63,7 @@ def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, prov
         wrapper.wait(timeout=30)
 
 
+@pytest.mark.integration
 def test_claude_notifications_subagents_and_a_usage_limit_reach_the_record(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, "claude")
@@ -83,6 +85,7 @@ def test_claude_notifications_subagents_and_a_usage_limit_reach_the_record(tmp_p
         wrapper.wait(timeout=30)
 
 
+@pytest.mark.integration
 def test_a_hook_that_cannot_record_stays_silent_and_succeeds(tmp_path):
     import os
     import subprocess

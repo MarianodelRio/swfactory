@@ -250,7 +250,10 @@ def test_only_skill_files_carry_a_template_mark():
 def test_design_skill_and_roles_record_the_critique():
     skill = skill_dir("factory-design").joinpath("SKILL.md").read_text()
     assert "design critique start" in skill and "design critique result" in skill
-    assert "--confirm-critique" in skill_dir("factory-design").joinpath("references/approval.md").read_text()
+    approval = skill_dir("factory-design").joinpath("references/approval.md").read_text()
+    assert "--confirm-critique" in approval
+    assert "approve CHG-12" in approval and "apruebo CHG-12" in approval
+    assert "swfactory design show" in approval
     roles = resources.files("swfactory").joinpath("templates/roles")
     assert "BLOCKERS:" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
     assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")

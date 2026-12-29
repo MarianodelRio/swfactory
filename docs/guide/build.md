@@ -75,7 +75,8 @@ and saves the output as evidence, in a new folder for each run (`evidence/<task>
 output of an earlier run is never overwritten. Commit before verifying: `task verify` refuses to run
 when behavioral files have uncommitted changes unless `--only` or `--dirty` is passed (documentation
 and Factory-only edits do not refuse, and checks run with uncommitted changes still do not count for
-finishing).
+finishing). If the workspace changed `.factory/config.toml`, `task verify` also validates it first
+and fails with `config_invalid` if the installed swfactory refuses it.
 
 It answers with one line, and the end of a failing command's output (20 lines) goes to stderr:
 

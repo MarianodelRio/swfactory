@@ -19,7 +19,7 @@ from swfactory.board.actions.spec import (
 def _approve(p: Params, ctx: Context) -> Result:
     change = p["change"]
     confirm = p["confirm"]
-    planning.refuse_if_revising(ctx.store.root, change)  # its designer is still editing it
+    planning.refuse_if_revising(ctx.store.root, change, allow_own_run=False)  # its designer is still editing it
     data, warnings = design.approve(
         change, ctx.changes_dir, f"approve {change} (board)", "board", ctx.main_checkout, ctx.store, confirm,
     )

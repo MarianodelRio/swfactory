@@ -3,6 +3,8 @@
 Raises FactoryError with these codes:
 - workspace_not_clean (EXIT_PRECONDITION): `verify` of a workspace with uncommitted changes in
   behavioral files.
+- config_invalid (EXIT_PRECONDITION): `verify` of a workspace whose changed `.factory/config.toml`
+  is refused by `load_config`.
 - verification_unknown_id (EXIT_USAGE): `verify --only` names no execution; `details` lists the ids.
 - ac_not_in_task / ac_not_manual / evidence_not_found / secret_file_refused (EXIT_PRECONDITION):
   invalid `verify --manual` or `--refresh`.
@@ -57,8 +59,10 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
+    cwd = task_context.workspace_path(record)
     if only is None and not dirty:
-        _require_clean_code(task_id, task_context.workspace_path(record), cfg)
+        _require_clean_code(task_id, cwd, cfg)
+    _require_valid_workspace_config(cwd, ctx.main_checkout)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
         slots = config.verify_slots(cfg)
@@ -213,6 +217,31 @@ def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
             details=uncommitted_code,
             next=f"commit first, then: swfactory task verify {task_id} (or pass --dirty or --only <id>)",
         )
+
+
+def _require_valid_workspace_config(cwd: Path, main_checkout: Path) -> None:
+    """Refuse `verify` when the workspace's `.factory/config.toml` differs from the main checkout's
+    and `load_config` rejects it."""
+    ws_config = cwd / ".factory" / "config.toml"
+    if not ws_config.is_file():
+        return
+    main_config = main_checkout / ".factory" / "config.toml"
+    try:
+        different = not main_config.is_file() or ws_config.read_bytes() != main_config.read_bytes()
+    except OSError:
+        different = True
+    if not different:
+        return
+    try:
+        loaded = config.load_config(ws_config)
+        config.validate_deploy_commands(loaded["environments"])
+    except FactoryError as exc:
+        raise FactoryError(
+            "config_invalid",
+            f".factory/config.toml in {cwd} is invalid: {exc.message}",
+            EXIT_PRECONDITION,
+            next=f"fix .factory/config.toml in {cwd}, then verify again",
+        ) from exc
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:

@@ -48,6 +48,8 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 addopts = "-n auto"
 markers = [
+    "unit: no heavy fixture, process or server; set by conftest",
+    "integration: uses a Git repository, a real process or a server; set by conftest or by hand",
     "platform: depends on the operating system (useful for running OS-dependent tests locally with -m platform)",
     "real_fakes: runs the fake `orca` and `gh` as real processes",
     "allow_unknown_record_keys: skips the conftest record schema check for tests that seed unknown keys",

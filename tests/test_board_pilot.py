@@ -119,6 +119,7 @@ def test_pilot_mode_refuses_when_lead_missing(live, monkeypatch: pytest.MonkeyPa
     assert "agent" in body["error"]["message"].lower()
 
 
+@pytest.mark.integration
 def test_page_pilot_button_states_and_busy_polling(tmp_path: Path) -> None:
     html = board_page.page()
     assert 'id="pilot-btn"' in html
@@ -204,6 +205,7 @@ if (!btn.textContent.includes("Engine stopped")) {
 """)
 
 
+@pytest.mark.integration
 def test_page_pilot_panel_controls_and_requests(tmp_path: Path) -> None:
     run_page(tmp_path, """
 Element.prototype.addEventListener = function(ev, fn) { (this._on = this._on || {})[ev] = fn; };

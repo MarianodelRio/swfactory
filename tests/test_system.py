@@ -86,6 +86,7 @@ def test_an_npm_shim_is_replaced_by_what_it_runs(monkeypatch, npm_tool):
     assert system.npm_program(str(shim)) == [str(shim)]
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32" or not shutil.which("node"), reason="runs a real .cmd with node")
 def test_a_program_installed_with_npm_gets_its_arguments_whole(monkeypatch, npm_tool):
     monkeypatch.setenv("PATH", str(npm_tool[0].parent) + os.pathsep + os.environ["PATH"])
@@ -214,6 +215,7 @@ def test_process_start_is_stable_and_none_for_nothing():
     assert system.process_start(2**22 + 12345) is None
 
 
+@pytest.mark.integration
 def test_a_finished_process_is_not_alive():
     import subprocess
     import sys
@@ -226,6 +228,7 @@ def test_a_finished_process_is_not_alive():
     assert not system.process_alive(child.pid, start)
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(os.name == "nt", reason="a zombie is a POSIX thing")
 def test_a_zombie_is_dead():
     import subprocess
