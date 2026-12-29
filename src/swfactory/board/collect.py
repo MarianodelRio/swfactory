@@ -11,7 +11,6 @@ from typing import Any
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git
-from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.app import (
     activity,
     improve_run,
@@ -108,7 +107,7 @@ def _collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | No
                 usage.fetch_provider_usage(provider) if fetch_antigravity else None)
             if got is not None:
                 local_usage[provider.name] = got
-    transcripts = claude_adapter.roots(home, accounts)
+    transcripts = {p.name: p.session_roots(home, accounts) for p in agent_providers.PROVIDERS}
     design_errors: list[str] = []
     catalog = task_catalog.catalog(ctx, sync=False, errors=design_errors)
     run_index = runs.by_subject(ctx.store.root)
@@ -130,7 +129,7 @@ def _collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | No
 def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dict[str, Any], base: str | None,
                   plan: PlanningDocument, plan_error: str | None, todo: set[str], accounts: dict[str, Any],
                   orca_stamp: str, local_usage: dict[str, dict[str, Any]],
-                  active_action: tuple[str, str] | None, fetch_remote: bool, transcripts: Any,
+                  active_action: tuple[str, str] | None, fetch_remote: bool, transcripts: dict[str, list[Path]],
                   design_errors: list[str], catalog: dict[str, Any], run_index: Any,
                   stamps: dict[str, Any], records: dict[str, Any]) -> dict[str, Any]:
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,

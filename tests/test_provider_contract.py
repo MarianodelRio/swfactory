@@ -314,3 +314,9 @@ def test_fake_provider_limits_tokens_and_sessions_do_not_crash(
     assert task_tokens["roles"]["lead"]["unknown"] == ["session not found or without token counts"]
 
     assert fake_provider.session_files(home, repo.root, [], []) == ([], [])
+
+
+@pytest.mark.unit
+def test_session_roots_are_part_of_the_port(tmp_path: Path) -> None:
+    assert FakeAgent().session_roots(tmp_path) == []
+    assert tmp_path / ".claude" / "projects" in agent_providers.get("claude").session_roots(tmp_path, {})

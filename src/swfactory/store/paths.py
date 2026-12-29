@@ -40,6 +40,13 @@ def changes_dir(cwd: Path | None = None) -> Path:
     return repo_root(cwd) / ".factory" / "changes"
 
 
+def reports_dir(state: Path) -> Path:
+    """Where reviewers save their reports: a folder every agent's sandbox can write, the same for all providers."""
+    from swfactory.adapters.agents.base import SHARED_DIR  # here: the providers are not needed to find the state
+
+    return state / SHARED_DIR / "reports"
+
+
 def require_state(cwd: Path | None = None) -> None:
     """Fail clearly, with `state_unreachable`, when the command runs in a sandbox that only sees its workspace:
     this worktree uses swfactory, while the main checkout shows no configuration and cannot be written. A

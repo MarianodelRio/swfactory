@@ -14,6 +14,7 @@ from typing import Any
 
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
+    SHARED_DIR,
     AgentProvider,
     EventOutcome,
     Mcp,
@@ -114,7 +115,7 @@ def usage(row: dict[str, Any], into: dict[str, float]) -> bool:
 
 
 def hooks_dir(state: Path) -> Path:
-    return state / "antigravity"
+    return state / SHARED_DIR
 
 
 def hooks_file(state: Path) -> Path:
