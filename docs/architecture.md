@@ -104,6 +104,7 @@ Local HTTP board server and snapshot assembly; may import `core/` through `super
 - `board/server.py` — standard-library HTTP server (`127.0.0.1`, polls `/api/board`, `/api/design`, `/api/tokens`, `/api/timeline`, action routes).
 - `board/daemon.py` — detached board server lifecycle (`start`, `stop`, `status`, `running`, `open_board`, `TOKEN_HEADER`).
 - `board/collect.py`, `board/cache.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag and gzip caching, token/timeline views, usage and CI polling, and the Pilot engine thread.
+- `board/jobs.py` — the one thread that asks GitHub and fetches origin (merges, CI, code scanning, deploy checks), so no poll waits for the network. It has no timer: each computed board and each Pilot decision asks it to run what is due (CI after 60 s or a new commit; a merge after 15 s; fetch and records after 60 s). The board shows the last answer meanwhile, so CI can appear a poll or two after the first load.
 - `board/actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`, `task.py`, `run.py`, `idea.py`, `improve.py`, `pilot.py`), and registry/dispatcher (`registry.py`).
 - `board/page.py` and `board/template.py` — renders the HTML page and offline snapshot from `templates/board/` (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, `js/*.js` ordered by `PARTS` in `board/template.py`, and `i18n/*.json`).
 

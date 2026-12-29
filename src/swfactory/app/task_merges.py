@@ -6,6 +6,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+from collections.abc import Container
 from pathlib import Path
 from typing import Any
 
@@ -46,10 +47,11 @@ def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
     return task_remote_checks.pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
 
 
-def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
+def _merge_status(record: State, base: str | None, ctx: Context,
+                  ask: bool = True) -> tuple[bool, str | None, bool]:
     """(merged, when, pull request closed without merging) for a finished task: merged if its pull
     request is (GitHub knows about squash and rebase merges) or if its commits are in the base."""
-    state = _pull_request_state(record, ctx)
+    state = _pull_request_state(record, ctx) if ask else None
     if state and state.get("state") == "MERGED":
         return True, state.get("mergedAt") or now(), False
     if base and (when := _merged(record, base, ctx.main_checkout)):
@@ -57,10 +59,11 @@ def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, 
     return False, None, bool(state and state.get("state") == "CLOSED")
 
 
-def record_merges(ctx: Context) -> list[str]:
+def record_merges(ctx: Context, watched: Container[str] = ()) -> list[str]:
     """Move each `to_merge` task whose work reached the base branch to `done`. A task finished
     before `to_merge` existed (`done` without `merged_at`) gets its merge date, or goes back to
-    `to_merge` if it is not merged yet. Returns warnings (never raises for one task)."""
+    `to_merge` if it is not merged yet. Returns warnings (never raises for one task). `watched` are
+    tasks whose open pull request the caller has just asked GitHub about: only git is asked here."""
     warnings: list[str] = []
     if ctx.base() is None:
         return [f"cannot check which tasks are merged: {ctx.base_error()}"] + task_cleanup.retry_cleanups(ctx)
@@ -70,8 +73,11 @@ def record_merges(ctx: Context) -> list[str]:
         if record is None or not (record["state"] == "to_merge"
                                   or (record["state"] == "done" and not record.get("merged_at"))):
             continue
+        pull_request = record.get("pull_request")
+        asked = (task_id in watched and record["state"] == "to_merge" and pull_request is not None
+                 and not pull_request.get("closed"))
         try:
-            merged, when, closed = _merge_status(record, ctx.base(), ctx)
+            merged, when, closed = _merge_status(record, ctx.base(), ctx, ask=not asked)
         except FactoryError as exc:
             warnings.append(f"cannot tell whether {task_id} is merged: {exc.message}")
             continue

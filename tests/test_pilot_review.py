@@ -18,6 +18,7 @@ from test_pilot_engine import _ctx, _make_engine, pilot_repo  # noqa: F401
 from swfactory.app import planning, task_claim, task_launch
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
+from swfactory.board import jobs as board_jobs
 from swfactory.board import pilot as board_pilot
 from swfactory.cli.dispatch import main
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
@@ -133,17 +134,19 @@ def test_engine_reads_a_new_board_after_pilot_json_changes(
 ) -> None:
     ctx = _ctx(pilot_repo)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
-    computed: list[bool] = []
-    snapshot = board_cache.Snapshot(lambda jobs: computed.append(jobs) or {"tasks": []})
-    engine = board_pilot.PilotEngine(pilot_repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event())
+    computed: list[int] = []
+    snapshot = board_cache.Snapshot(lambda: computed.append(1) or {"tasks": []})
+    jobs = board_jobs.Jobs(pilot_repo.root, ctx.store.root)
+    engine = board_pilot.PilotEngine(
+        pilot_repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event(), jobs)
     engine.tick()
-    assert computed == [False, True]  # the first board ran no jobs: recomputed with them
+    seen = len(computed)
     engine.tick()
-    assert computed == [False, True]
+    assert len(computed) == seen  # nothing changed: the board kept is decided on
     store_pilot.update(ctx.store.root, lambda s: {**s, "revision": s["revision"] + 1})
     engine.tick()
     snapshot.close()
-    assert computed == [False, True, True]
+    assert len(computed) == seen + 1
 
 
 def test_copilot_recovers_a_broken_pilot_json(pilot_repo: Any, capsys: pytest.CaptureFixture[str]) -> None:

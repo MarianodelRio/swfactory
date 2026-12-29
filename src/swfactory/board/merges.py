@@ -26,11 +26,17 @@ _watch_states: dict[tuple[str, str], tuple[tuple[int, int] | None, bool]] = {}
 def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
     """Forget merge checks for tasks that left the catalog or are done."""
     done = set(done_ids)
-    for key in [k for k in _merge_checks if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
+    for key in [k for k in list(_merge_checks) if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
         _merge_checks.pop(key, None)
         _merge_error_codes.pop(key, None)
-    for key in [k for k in _watch_states if k[0] == root and k[1] not in task_ids]:
+    for key in [k for k in list(_watch_states) if k[0] == root and k[1] not in task_ids]:
         _watch_states.pop(key, None)
+
+
+def watched(ctx: Context) -> set[str]:
+    """The tasks GitHub has been asked about here."""
+    root = str(ctx.store.root)
+    return {task_id for found, task_id in list(_merge_checks) if found == root}
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -79,9 +85,10 @@ def _needs_watch(ctx: Context, task_id: str, records: Mapping[str, State | None]
 
 
 def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None = None,
-                 records: Mapping[str, State | None] | None = None) -> list[str]:
+                 records: Mapping[str, State | None] | None = None) -> tuple[int, list[str]]:
     """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
-    answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
+    answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task.
+    Returns how many were asked, and warnings."""
     root, now_ = str(ctx.store.root), time.monotonic()
     due: list[str] = []
     tasks = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
@@ -98,9 +105,9 @@ def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None =
             return []  # remembered: the card says it cannot check
 
     if not due:
-        return []
+        return 0, []
     with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
-        return [w for found in pool.map(ask, due) for w in found]
+        return len(due), [w for found in pool.map(ask, due) for w in found]
 
 
 def merge_wait(ctx: Context, task_id: str, record: State | None) -> dict[str, Any] | None:
