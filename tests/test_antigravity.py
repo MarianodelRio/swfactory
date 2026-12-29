@@ -552,6 +552,19 @@ def test_a_design_decision_keeps_force_ask_outside_the_sandbox() -> None:
         _run_command("swfactory design approve CHG-1 && curl y"), launched=True) == forced
 
 
+@pytest.mark.parametrize("command", [
+    'swfactory design "approve" CHG-1',
+    'swfactory design "reject" CHG-1',
+])
+def test_quoted_design_decision_keeps_force_ask(command: str) -> None:
+    _save_rules()
+    assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=False) == {
+        "decision": "force_ask",
+        "reason": antigravity_adapter.FORCE_ASK_REASON,
+        "overwrite": {"BypassSandbox": True},
+    }
+
+
 def test_the_session_hook_answers_ask_without_marking_the_run_waiting(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _save_rules()

@@ -168,12 +168,14 @@ class AgentProvider:
         return folder is not None and folder.is_dir()
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
-                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
+                    mcp_file: str | Path | None = None) -> list[str]:
         """Command-line arguments after `command()` for a new interactive session."""
         return [prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
-                    cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
+                    cwd: str, settings: Settings = None, mcp: Mcp = "all",
+                    mcp_file: str | Path | None = None) -> list[str]:
         """Command-line arguments after `command()` to resume an existing session."""
         return [prompt]
 
