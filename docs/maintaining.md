@@ -33,8 +33,9 @@ everyone.
    Orca tab, a terminal or as a subagent, per `.dev.local.toml`). `--brief` replaces
    `.dev/assignment.md` (keeping the previous one as `.dev/assignment.<n>.md`) for a review or
    follow-up. Independent issues run in parallel; never two workers in one worktree.
-5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. It runs the
-   tests of the touched modules, `ruff` and `mypy`. It fixes small things itself, or sends the worker
+5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. It runs
+   `uv run scripts/dev.py check <worktree>`: `ruff`, `mypy`, the template marks, the tests of the touched
+   modules and the unit tier, one line each (about a minute). It fixes small things itself, or sends the worker
    a precise follow-up. Something unexpected found here (a wrong assumption, an older bug) is checked
    against real data before it is accepted.
 6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... --body ...` checks the title,
