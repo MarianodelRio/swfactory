@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory.adapters import git, runner
+from swfactory.adapters import git, github, runner
 from swfactory.app import landing, task_catalog, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import system
@@ -46,7 +46,7 @@ def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     if not pull_request:
         return None
     try:
-        return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
+        return github.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
     except FactoryError as exc:
         if exc.code == "gh_unavailable":  # no `gh` at all: the factory works without CI
             return None
@@ -55,7 +55,7 @@ def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
 
 
 def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: Mapping[str, Any]) -> dict[str, Any]:
-    """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
+    """What `[git] code_scanning = mode` makes of a scan (`github.code_scanning_alerts`) of a PR: `status` is
     `alerts` (new ones), `ok` (none), `pending` (head not analysed yet) or `unavailable` (with `why`);
     `blocked` when `block` stops the merge."""
     if scan["status"] == "pending":
@@ -89,7 +89,7 @@ def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
     commits = record.get("commits") or []
     head = (git.commit_of(f"refs/heads/{branch}", ctx.main_checkout) if branch else None) or (
         commits[-1] if commits else None)
-    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
+    scan = github.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
     return code_scanning_view(mode, scan, pull_request)
 
 

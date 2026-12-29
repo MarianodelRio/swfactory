@@ -20,7 +20,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.adapters import git, orca
+from swfactory.adapters import github, orca
 from swfactory.app import (
     planning,
     review_status,
@@ -556,7 +556,7 @@ def test_a_task_ready_to_merge_shows_that_it_waits_for_github(working, home, mon
 
 def test_only_tasks_ready_to_merge_are_asked_at_the_fast_pace(working, monkeypatch):
     asked = []
-    monkeypatch.setattr(git, "pr_state", lambda number, cwd: asked.append(number) or {"state": "OPEN"})
+    monkeypatch.setattr(github, "pr_state", lambda number, cwd: asked.append(number) or {"state": "OPEN"})
     ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     board_merges._merge_checks.clear()
     board_merges.watch_merges(ctx)  # in progress: GitHub is not asked
@@ -576,7 +576,7 @@ def test_only_tasks_ready_to_merge_are_asked_at_the_fast_pace(working, monkeypat
 
 
 def test_a_merge_on_github_moves_the_task_to_done(working, home, monkeypatch):
-    monkeypatch.setattr(git, "pr_state", lambda number, cwd: MERGED)
+    monkeypatch.setattr(github, "pr_state", lambda number, cwd: MERGED)
     store, ctx = waiting_for_merge(working)
     board_merges.watch_merges(ctx)
     record = store.read_task(TASK)
@@ -585,7 +585,7 @@ def test_a_merge_on_github_moves_the_task_to_done(working, home, monkeypatch):
 
 
 def test_check_now_says_when_the_pull_request_is_not_merged_yet(working, monkeypatch):
-    monkeypatch.setattr(git, "pr_state", lambda number, cwd: {"state": "OPEN", "mergedAt": None})
+    monkeypatch.setattr(github, "pr_state", lambda number, cwd: {"state": "OPEN", "mergedAt": None})
     store, ctx = waiting_for_merge(working)
     data, _ = board_merges.check_merge(ctx, TASK)
     assert (data["merged"], data["state"], data["pull_request"]) == (False, "OPEN", 7)
@@ -593,7 +593,7 @@ def test_check_now_says_when_the_pull_request_is_not_merged_yet(working, monkeyp
 
 
 def test_check_now_records_a_merge(working, monkeypatch):
-    monkeypatch.setattr(git, "pr_state", lambda number, cwd: MERGED)
+    monkeypatch.setattr(github, "pr_state", lambda number, cwd: MERGED)
     store, ctx = waiting_for_merge(working)
     data, _ = board_merges.check_merge(ctx, TASK)
     assert data["merged"] is True and store.read_task(TASK)["state"] == "done"
@@ -603,7 +603,7 @@ def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
     def missing(number, cwd):
         raise FactoryError("gh_unavailable", "gh is not installed", 69)
 
-    monkeypatch.setattr(git, "pr_state", missing)
+    monkeypatch.setattr(github, "pr_state", missing)
     monkeypatch.setattr(task_remote_checks, "ci_status", lambda record, ctx: None)
     store, ctx = waiting_for_merge(working)
     board_merges.watch_merges(ctx)  # the automatic check never raises
@@ -1566,7 +1566,7 @@ def test_an_unreadable_ci_is_said_on_the_card(working, home, monkeypatch):
         raise FactoryError("gh_failed", "gh: not logged in", 1)
 
     monkeypatch.setattr(review_status, "gates", lambda *args, **kwargs: {"review": "passed"})
-    monkeypatch.setattr(task_remote_checks.git, "pr_checks", fail)
+    monkeypatch.setattr(task_remote_checks.github, "pr_checks", fail)
     watch.ci_cache.clear()
     task = task_in(collect(working, home))
     assert (task["why"]["code"], task["card"]["state"]) == ("ci_unreadable", "Waiting for CI")

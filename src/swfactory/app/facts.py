@@ -19,6 +19,7 @@ from urllib.parse import quote
 import yaml
 
 from swfactory.adapters import git
+from swfactory.adapters import github as github_adapter
 from swfactory.core.output import FactoryError, mask_secrets
 
 STACKS = ("python", "node", "go", "rust")
@@ -199,7 +200,7 @@ def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:
     """The GitHub repository's settings and the rules of its default branch, or None and why (no
     `gh`, no login, no GitHub remote, or any other failure)."""
     try:
-        repo = git.repo_settings(root, GH_TIMEOUT)
+        repo = github_adapter.repo_settings(root, GH_TIMEOUT)
         branch = repo["defaultBranchRef"]["name"]
         methods = (("merge", "mergeCommitAllowed"), ("squash", "squashMergeAllowed"),
                    ("rebase", "rebaseMergeAllowed"))
@@ -217,7 +218,7 @@ def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, "gh gave an answer swfactory does not understand"
     # The rules endpoint can be refused (a private repository on some plans): keep the rest.
     try:
-        rules = git.branch_rules(repo["nameWithOwner"], quote(branch, safe=""), root, GH_TIMEOUT)
+        rules = github_adapter.branch_rules(repo["nameWithOwner"], quote(branch, safe=""), root, GH_TIMEOUT)
         found["rules"] = list(dict.fromkeys(rule["type"] for rule in rules))
         found["required_checks"] = list(dict.fromkeys(
             check["context"] for rule in rules if rule["type"] == "required_status_checks"

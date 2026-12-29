@@ -12,7 +12,7 @@ from test_board import get, home, live, post, working  # noqa: F401 (fixtures)
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.adapters import git
+from swfactory.adapters import github
 from swfactory.app import planning, sync, task_context, task_merges, task_remote_checks
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
@@ -40,7 +40,7 @@ class GitHub:
         self.asked: list[str] = []
         self.open = threading.Event()
         self.open.set()
-        monkeypatch.setattr(git, "pr_state", lambda number, cwd: self._answer("pr", {"state": "OPEN"}))
+        monkeypatch.setattr(github, "pr_state", lambda number, cwd: self._answer("pr", {"state": "OPEN"}))
         monkeypatch.setattr(task_remote_checks, "ci_status", lambda record, ctx: self._answer("ci", PASSED))
         monkeypatch.setattr(task_remote_checks, "code_scanning_status",
                             lambda record, ctx: self._answer("scan", None))
@@ -223,7 +223,7 @@ def test_a_commit_already_in_the_base_records_the_merge_without_asking(finished,
     ctx = task_context.Context(repo.root, store)
     store.update_task(TASK, lambda s: {
         **(s or empty_state(TASK)), "state": "to_merge", "pull_request": {"number": 7, "url": "u"}}, "x")
-    monkeypatch.setattr(git, "pr_state", pr_state)
+    monkeypatch.setattr(github, "pr_state", pr_state)
     monkeypatch.setattr(task_merges, "_merged", lambda *_a: "2026-10-02T09:00:00Z" if answer else None)
     task_merges.record_merges(ctx, watched={TASK})
     assert store.read_task(TASK)["state"] == ("done" if answer else "to_merge")
@@ -260,7 +260,7 @@ def test_identical_answers_do_not_invalidate_again(working, monkeypatch):  # noq
 def test_changed_answer_invalidates_again(working, monkeypatch):  # noqa: F811
     from swfactory.core.output import FactoryError
 
-    github = GitHub(monkeypatch)
+    fake = GitHub(monkeypatch)
     store = to_merge(working.root)
     changes = []
     jobs = Jobs(working.root, store.root, lambda: changes.append(1))
@@ -272,16 +272,16 @@ def test_changed_answer_invalidates_again(working, monkeypatch):  # noqa: F811
     jobs._merges_at = float("-inf")
     monkeypatch.setattr(
         task_remote_checks, "ci_status",
-        lambda record, ctx: github._answer("ci", {"status": "failed", "failed": ["unit"], "pending": []}),
+        lambda record, ctx: fake._answer("ci", {"status": "failed", "failed": ["unit"], "pending": []}),
     )
     jobs.run_due()
     assert changes == [1, 1]
 
     def failing_pr(number, cwd):
-        github._answer("pr", None)
+        fake._answer("pr", None)
         raise FactoryError("gh_failed", "boom")
 
-    monkeypatch.setattr(git, "pr_state", failing_pr)
+    monkeypatch.setattr(github, "pr_state", failing_pr)
     jobs._merges_at = float("-inf")
     jobs.run_due()
     assert changes == [1, 1, 1]

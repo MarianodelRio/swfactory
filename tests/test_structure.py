@@ -20,7 +20,8 @@ SRC = ROOT / "src" / "swfactory"
 # Keyed by dotted module id relative to src/swfactory (e.g. "tasks", later "app.tasks.verify").
 PROCESS_ALLOWLIST: dict[str, str] = {
     "board.daemon": "starts the detached board server subprocess",
-    "adapters.git": "runs git and gh",
+    "adapters.git": "runs git",
+    "adapters.github": "runs gh",
     "supervisor.launcher": "runs agent programs (claude, codex, agy)",
     "adapters.orca": "runs the orca CLI",
     "adapters.runner": "runs the repository's check commands",
@@ -36,7 +37,7 @@ FORMAT_ONLY: dict[str, str] = {
 
 FORBIDDEN_PROCESS_IMPORTS = {"subprocess", "pty", "multiprocessing"}
 
-CLI_LITERAL_ALLOWLIST = {"adapters.git", "adapters.orca"}
+CLI_LITERAL_ALLOWLIST = {"adapters.git", "adapters.github", "adapters.orca"}
 CLI_BINARIES = {"git", "gh", "orca"}
 # Module-level TOML config table/key constants whose tuples happen to start with "git"/"orca".
 NON_ARGV_CONSTANTS = {("app.init_config", "RECONCILED_TABLES"), ("app.init_config", "UNWRITTEN_KEYS")}
@@ -78,7 +79,6 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
-    'src/swfactory/adapters/git.py': 810,  # until the GitHub half moves to adapters/github.py (S1 refactor 2)
     'tests/test_board.py': 2500,
 }
 

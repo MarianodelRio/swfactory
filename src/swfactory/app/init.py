@@ -12,6 +12,7 @@ from typing import Any
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git, orca
+from swfactory.adapters import github as github_adapter
 from swfactory.app import (
     facts,
     init_apply,
@@ -56,7 +57,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "orca": orca_facts,
         "terminal": terminal,
         "agents": {agent: trust.installed(agent) for agent in config.AGENT_NAMES},
-        "gh": git.gh_state(root),
+        "gh": github_adapter.gh_state(root),
         "stack": init_detect.stack(root, projects),
         "projects": projects,
         "commands": facts.commands(root, projects),
@@ -73,7 +74,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     }
     # Whether the repository uses GitHub code scanning (true, false, or null when it cannot be known): the
     # `[git] code_scanning` decision is asked only when it does.
-    report["git"]["code_scanning"] = (git.code_scanning_enabled(root, 30)
+    report["git"]["code_scanning"] = (github_adapter.code_scanning_enabled(root, 30)
                                       if report["gh"]["authenticated"] else None)
     if not any(report["agents"].values()):
         warnings.append("no agent was found (claude, codex or agy): install one, or check that it is on PATH")

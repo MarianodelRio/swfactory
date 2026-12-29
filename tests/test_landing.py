@@ -12,6 +12,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as gitmod
 from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.app import landing
 from swfactory.board import daemon as board_daemon
 from swfactory.core.output import FactoryError
@@ -78,7 +79,7 @@ def env(repo, fake_gh, tmp_path, clock):
     work = repo.add_worktree("feature")
     repo.commit("feature.txt", "feature\n", "feature work", cwd=work)
     git("push", "-q", "-u", "origin", "feature", cwd=work)
-    swgit.pr_create("main", "feature", "title", "body", repo.root)
+    swgithub.pr_create("main", "feature", "title", "body", repo.root)
     fake_gh.set_pr(1, checks=GREEN)
     return Env(repo, work, tmp_path / "state", fake_gh)
 
@@ -690,7 +691,7 @@ def test_pending_ci_on_up_to_date_branch_does_not_hold_turn_and_other_task_merge
     work_b = env.repo.add_worktree("feature-b")
     env.repo.commit("b.txt", "b\n", "work b", cwd=work_b)
     git("push", "-q", "-u", "origin", "feature-b", cwd=work_b)
-    swgit.pr_create("main", "feature-b", "B", "body", env.repo.root)
+    swgithub.pr_create("main", "feature-b", "B", "body", env.repo.root)
 
     env.gh.set_pr(1, checks=[RUNNING, GREEN, GREEN])  # A: pending during pre-wait, then green after B merges
     env.gh.set_pr(2, checks=GREEN)

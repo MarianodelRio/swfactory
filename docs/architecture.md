@@ -58,7 +58,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 External tools, OS terminals, agent CLIs, and session files; may import `core/` and `domain/`.
 
 - `adapters/agents/` — `AgentProvider` port (`base.py`), `PROVIDERS` registry (`__init__.py`), thin `commands.py` facade (pure argv/hook settings, no process started), and provider adapters (`claude.py`, `codex.py`, `antigravity.py`).
-- `adapters/git.py` / `adapters/orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always with argument lists (`adapters/git.py`) or `--json` (`adapters/orca.py`), never a shell string.
+- `adapters/git.py` / `adapters/github.py` / `adapters/orca.py` — the only modules that run `git`, `gh`, and `orca`, respectively; always with argument lists (`adapters/git.py`, `adapters/github.py`) or `--json` (`adapters/github.py`, `adapters/orca.py`), never a shell string.
 - `adapters/hosts.py` — registries for `TerminalOpener` (`NAMED`, `AUTO_FIRST`) and `WorkspaceHost` (`HOSTS`).
 - `adapters/names.py` — display names of the agent providers.
 - `adapters/runner.py` — runs one check or AC command: time limit, output saved as it arrives.
@@ -217,6 +217,6 @@ diagram (design → approve → build → verify → review → publish → done
 
 - **Orca** (optional) — shows the Git-made workspaces (`external-worktree-visibility`), can open the agents'
   terminals (when it is the opener), the sidebar cards (by `path:` selector); reached only via `adapters/orca.py`.
-- **GitHub** (`gh`) — PRs, merges, CI status; reached only via `adapters/git.py`.
+- **GitHub** (`gh`) — PRs, merges, CI status; reached only via `adapters/github.py`.
 - **PyPI** — release publishing via GitHub Actions OIDC trusted publishing, no stored token (see
   `docs/releasing.md`).

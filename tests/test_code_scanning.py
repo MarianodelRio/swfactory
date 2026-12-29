@@ -1,4 +1,4 @@
-"""A pull request's new code scanning alerts: reading them (git.py), `[git] code_scanning` in landing,
+"""A pull request's new code scanning alerts: reading them (github.py), `[git] code_scanning` in landing,
 `task publish` and `swfactory status`, with the fake `gh`."""
 
 import pytest
@@ -9,6 +9,7 @@ from test_landing import GREEN, clock, env  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.app import landing
 
 PR_REF, PR_HEAD_REF, BASE_REF = "refs/pull/1/merge", "refs/pull/1/head", "refs/heads/main"
@@ -23,7 +24,7 @@ def alert(number, rule="py/path-injection", path="src/app.py", line=10, severity
 
 
 def scan(fake_gh, cwd):
-    return swgit.code_scanning_alerts(1, "main", cwd)
+    return swgithub.code_scanning_alerts(1, "main", cwd)
 
 
 def test_only_alerts_not_open_on_the_base_are_new(repo, fake_gh):
@@ -55,7 +56,7 @@ def test_alerts_are_capped_but_counted_and_masked(repo, fake_gh):
     many[0]["most_recent_instance"]["message"]["text"] = "token ghp_" + "a" * 36 + " leaked"
     fake_gh.set_scanning({PR_REF: many})
     found = scan(fake_gh, repo.root)
-    assert found["count"] == 30 and len(found["new"]) == swgit.CODE_SCANNING_MAX
+    assert found["count"] == 30 and len(found["new"]) == swgithub.CODE_SCANNING_MAX
     assert "ghp_" + "a" * 36 not in found["new"][0]["message"]
 
 
@@ -83,49 +84,49 @@ def test_an_unreadable_scan_is_unavailable_and_never_raises(repo, fake_gh, error
 
 def test_scanning_never_run_on_the_base_does_not_hide_the_pr_alerts(repo, fake_gh, monkeypatch):
     fake_gh.set_scanning({PR_REF: [alert(1)]})
-    real = swgit._open_alerts
+    real = swgithub._open_alerts
 
     def open_alerts(ref, cwd, timeout):
         if ref == BASE_REF:
-            raise swgit.FactoryError("gh_failed", "gh api failed: no analysis found for the ref", 1)
+            raise swgithub.FactoryError("gh_failed", "gh api failed: no analysis found for the ref", 1)
         return real(ref, cwd, timeout)
 
-    monkeypatch.setattr(swgit, "_open_alerts", open_alerts)
+    monkeypatch.setattr(swgithub, "_open_alerts", open_alerts)
     assert scan(fake_gh, repo.root)["count"] == 1
 
 
 def test_code_scanning_is_enabled_by_default_setup_or_analyses(repo, fake_gh):
     fake_gh.set_scanning(default_setup={"state": "configured"})
-    assert swgit.code_scanning_enabled(repo.root) is True
+    assert swgithub.code_scanning_enabled(repo.root) is True
     fake_gh.set_scanning(default_setup={"state": "not-configured"}, analyses=[{"id": 1}])
-    assert swgit.code_scanning_enabled(repo.root) is True
+    assert swgithub.code_scanning_enabled(repo.root) is True
     fake_gh.set_scanning(default_setup={"state": "not-configured"}, analyses=[])
-    assert swgit.code_scanning_enabled(repo.root) is False
+    assert swgithub.code_scanning_enabled(repo.root) is False
 
 
 def test_code_scanning_enabled_is_none_when_it_cannot_be_known(repo, fake_gh):
     fake_gh.set_scanning(error="gh: HTTP 403: not authorized")
-    assert swgit.code_scanning_enabled(repo.root) is None
+    assert swgithub.code_scanning_enabled(repo.root) is None
     fake_gh.set_scanning(error="gh: HTTP 404: no analysis found")
-    assert swgit.code_scanning_enabled(repo.root) is False
+    assert swgithub.code_scanning_enabled(repo.root) is False
 
 
 def test_pending_when_codeql_check_run_is_in_progress(repo, fake_gh):
     fake_gh.set_scanning({PR_HEAD_REF: [alert(1)]}, check_runs=[{"name": "Analyze (python)", "status": "in_progress"}])
-    assert swgit.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
+    assert swgithub.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
     fake_gh.set_scanning({PR_HEAD_REF: [alert(1)]}, check_runs=[{"name": "CodeQL", "status": "queued"}])
-    assert swgit.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
+    assert swgithub.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
     fake_gh.set_scanning(
         {PR_HEAD_REF: [alert(1)]},
         check_runs=[{"name": "Analyze (python)", "status": "completed"}, {"name": "CodeQL", "status": "completed"}],
     )
-    found = swgit.code_scanning_alerts(1, "main", repo.root, head="abc123")
+    found = swgithub.code_scanning_alerts(1, "main", repo.root, head="abc123")
     assert found["status"] == "ok" and found["count"] == 1
 
 
 def test_no_analyze_check_runs_is_not_pending(repo, fake_gh):
     fake_gh.set_scanning({PR_REF: [alert(1)]}, check_runs=[{"name": "pytest", "status": "in_progress"}])
-    found = swgit.code_scanning_alerts(1, "main", repo.root, head="abc123")
+    found = swgithub.code_scanning_alerts(1, "main", repo.root, head="abc123")
     assert found["status"] == "ok" and found["count"] == 1
 
 
@@ -294,7 +295,7 @@ def test_the_live_check_reads_alerts_at_the_head_of_the_task_branch(monkeypatch,
         seen["head"] = head
         return {"status": "unavailable", "why": "test"}
 
-    monkeypatch.setattr(swgit, "code_scanning_alerts", alerts)
+    monkeypatch.setattr(swgithub, "code_scanning_alerts", alerts)
 
     class Ctx:
         main_checkout = tmp_path
