@@ -27,6 +27,7 @@ from swfactory.app import (
     models,
     review_status,
     reviewers,
+    run_control,
     spawn,
     task_cards,
     task_catalog,
@@ -551,8 +552,10 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
         report["verdict"] = "fail"
     proof.validate_coverage(report, run)
     saved: dict[str, Any] = {}
+    recorded = False
 
     def apply(state: State) -> State:
+        nonlocal recorded
         active = next(r for r in state["review_runs"] if r["id"] == run_id)
         existing = next((r for r in state["reviews"] if r.get("run_id") == run_id), None)
         if existing:
@@ -582,10 +585,51 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
         if active["status"] != "cancelled":
             active["status"] = "completed"
             active["completed_at"] = now()
+        recorded = True
         return review_policy.append(state, cast(ReviewReport, saved), task_context.task_config(ctx))
 
     updated = ctx.store.update_task(task_id, apply, "review")
-    return {"task": task_id, "state": updated["state"], "review": saved}, task_cards.card(task, updated, ctx)
+    lines = task_cards.card(task, updated, ctx)
+    if recorded and not saved["historical"]:
+        lines += _tell_lead(task, updated, cast(ReviewReport, saved), ctx)
+    return {"task": task_id, "state": updated["state"], "review": saved}, lines
+
+
+def _tell_lead(task: dict[str, Any], record: State, saved: ReviewReport, ctx: Context) -> list[str]:
+    """Send the result and the next step to the task's newest lead if it is alive and idle: it may have ended
+    its turn while the review ran, and nothing else wakes it. A busy one reads the result itself. Never
+    raises; returns a warning line when the lead could not be told."""
+    task_id = task["id"]
+    try:
+        leads = [r for r in runs.by_subject(ctx.store.root).get(("task", task_id), []) if r["role"] == "lead"]
+        lead = leads[-1] if leads else None
+        # Only a lead that ended its turn: a note would resume the session over an unanswered question.
+        if (lead is None or lead.get("agent_state") != "idle" or runs.liveness(lead) != "alive"
+                or run_control.reply_refusal(lead, None)):
+            return []
+        run_control.reply(ctx.store.root, lead["id"], _result_note(task_id, record, saved), kind="note",
+                          by="swfactory")
+    except (FactoryError, OSError, ValueError, KeyError) as exc:
+        code = exc.code if isinstance(exc, FactoryError) else type(exc).__name__
+        return [f"The lead agent was not told of this review ({code})."]
+    return []
+
+
+def _result_note(task_id: str, record: State, saved: ReviewReport) -> str:
+    passed = saved["verdict"] == "pass"
+    counts = ", ".join(f"{n} {severity}" for severity in SEVERITIES
+                       if (n := sum(f["severity"] == severity for f in saved["findings"])))
+    result = f"The review of {task_id} {'passed' if passed else 'failed'}" + (f" ({counts})" if counts else "")
+    if record["state"] == "blocked":
+        return f"{result} and the task is blocked ({record.get('blocked_reason')}): tell the person."
+    if record["state"] == "to_merge":  # the review of the code that came in from the base
+        if passed:
+            return f"{result}: publish again with `swfactory task publish {task_id}`."
+        return f"{result}: tell the person, who asks for changes (`swfactory task rework {task_id}`) or merges."
+    if passed:
+        return f"{result}: run `swfactory task finish {task_id}`."
+    return (f"{result}: read the findings (`swfactory task show {task_id} --full`), fix them, verify and run "
+            f"`swfactory task review {task_id}` again.")
 
 
 def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict[str, Any]:

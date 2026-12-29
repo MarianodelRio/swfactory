@@ -331,11 +331,13 @@ class Codex(AgentProvider):
         return options + (settings if isinstance(settings, list) else [])
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
-                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
+                    mcp_file: str | Path | None = None) -> list[str]:
         return [*self._options(model, effort, settings), prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
-                    cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
+                    cwd: str, settings: Settings = None, mcp: Mcp = "all",
+                    mcp_file: str | Path | None = None) -> list[str]:
         return ["resume", session_id, "-C", cwd, *self._options(model, effort, settings), prompt]
 
     def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,

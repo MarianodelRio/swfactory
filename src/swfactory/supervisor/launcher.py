@@ -374,10 +374,11 @@ class Supervisor:
         """Stop the agent and start it again on the same session in the same terminal, with `prompt`."""
         run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
         try:
+            mcp_file = _mcp_file(self.root, self.run_id, self.provider, run.get("mcp", "all"), self.cwd)
             argv = agents.resume_argv(self.provider, run.get("session_id"), prompt,
                                       run.get("model"), run.get("effort"), self.cwd,
                                       _hook_settings(self.provider, self.root, self.cwd),
-                                      mcp=run.get("mcp", "all"))
+                                      mcp=run.get("mcp", "all"), mcp_file=mcp_file)
             if reply:  # before the agent is stopped: a text that cannot be passed leaves it as it is
                 try:
                     system.check_batch_arguments(argv, argv[1:])
@@ -632,11 +633,22 @@ class Supervisor:
             self.finished.set()
             with contextlib.suppress(Exception):
                 self.patch(control=None)
+            with contextlib.suppress(Exception):
+                runs.drop_mcp_config(self.root, self.run_id)
             # A `stop` is answered from a server thread after the loop returns: let it reach the client
             # before this process exits and takes the daemon threads with it.
             with self.replies:
                 self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
         return shell_code(cast(runs.Run, runs.read(self.root, self.run_id) or {}))
+
+
+def _mcp_file(root: Path, run_id: str, provider: str, mcp: agents.Mcp, cwd: str) -> Path | None:
+    if not agent_providers.get(provider).supports_mcp:
+        return None
+    cfg_json, _ = agents.mcp_config(mcp, cwd)
+    if cfg_json is None:
+        return None
+    return runs.put_mcp_config(root, run_id, cfg_json)
 
 
 def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Run, bool], bool]) -> int:
@@ -655,11 +667,13 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
         # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
         prompt = runs.take_prompt(root, run_id) or run["prompt"]
         hooks = _hook_settings(run["provider"], root, run["cwd"])
+        mcp = run.get("mcp", "all")
+        mcp_file = _mcp_file(root, run_id, run["provider"], mcp, run["cwd"])
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                      run["cwd"], hooks, mcp=run.get("mcp", "all"))
+                                      run["cwd"], hooks, mcp=mcp, mcp_file=mcp_file)
         return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks,
-                                  mcp=run.get("mcp", "all"), cwd=run["cwd"])
+                                  mcp=mcp, cwd=run["cwd"], mcp_file=mcp_file)
 
     return supervisor.run(first_argv, run)
 

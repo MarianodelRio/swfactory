@@ -254,25 +254,30 @@ class Claude(AgentProvider):
         return any(root.is_dir() for root in roots(home, accounts))
 
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
-                 cwd: str | Path | None = None) -> list[str]:
+                 cwd: str | Path | None = None, mcp_file: str | Path | None = None) -> list[str]:
         options = ["--model", model] if model else []
         options += ["--effort", effort] if effort else []
         if isinstance(settings, str) and settings:
             options += ["--settings", settings]
-        cfg_json, _ = mcp_config(mcp, cwd)
-        if cfg_json is not None:
-            options += ["--strict-mcp-config", "--mcp-config", cfg_json]  # takes several values: see `--` below
+        if mcp_file is not None:
+            options += ["--strict-mcp-config", "--mcp-config", str(mcp_file)]  # takes several values: see `--` below
+        else:
+            cfg_json, _ = mcp_config(mcp, cwd)
+            if cfg_json is not None:
+                options += ["--strict-mcp-config", "--mcp-config", cfg_json]  # takes several values: see `--` below
         return options
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
-                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
+                    mcp_file: str | Path | None = None) -> list[str]:
         # `--` ends the options, so none of them can take the prompt as its value.
         sid = ["--session-id", session_id] if session_id else []
-        return [*sid, *self._options(model, effort, settings, mcp, cwd), "--", prompt]
+        return [*sid, *self._options(model, effort, settings, mcp, cwd, mcp_file), "--", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
-                    cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
-        return ["--resume", session_id, *self._options(model, effort, settings, mcp, cwd), "--", prompt]
+                    cwd: str, settings: Settings = None, mcp: Mcp = "all",
+                    mcp_file: str | Path | None = None) -> list[str]:
+        return ["--resume", session_id, *self._options(model, effort, settings, mcp, cwd, mcp_file), "--", prompt]
 
     def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,
                       cwd: str | None = None, home: Path | None = None) -> str:

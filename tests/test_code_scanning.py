@@ -59,6 +59,16 @@ def test_alerts_are_capped_but_counted_and_masked(repo, fake_gh):
     assert "ghp_" + "a" * 36 not in found["new"][0]["message"]
 
 
+def test_code_scanning_paginates_both_pr_and_base_beyond_100_alerts(repo, fake_gh):
+    base_alerts = [alert(n, line=n) for n in range(1, 106)]
+    pr_alerts = [*base_alerts, alert(106, rule="py/xss", path="new.py", line=7)]
+    fake_gh.set_scanning({PR_REF: pr_alerts, BASE_REF: base_alerts})
+    found = scan(fake_gh, repo.root)
+    assert found["status"] == "ok"
+    assert found["count"] == 1
+    assert [a["number"] for a in found["new"]] == [106]
+
+
 @pytest.mark.parametrize(("error", "why"), [
     ("gh: HTTP 403: You are not authorized to read code scanning alerts", "no_permission"),
     ("gh: HTTP 403: Resource not accessible by integration", "no_permission"),

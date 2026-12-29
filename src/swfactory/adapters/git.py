@@ -24,13 +24,7 @@ from urllib.parse import quote
 
 from swfactory.core import system
 from swfactory.core.clock import iso
-from swfactory.core.output import (
-    EXIT_ERROR,
-    EXIT_PRECONDITION,
-    EXIT_UNAVAILABLE,
-    FactoryError,
-    mask_secrets,
-)
+from swfactory.core.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
 # Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
 NETWORK_TIMEOUT = 120
@@ -55,8 +49,7 @@ def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) 
     except FileNotFoundError as error:
         if cwd is not None and not cwd.is_dir():
             raise FactoryError("git_failed", f"directory does not exist: {cwd}", EXIT_ERROR) from error
-        message = "git is not installed or not on PATH"
-        raise FactoryError("git_unavailable", message, EXIT_UNAVAILABLE) from error
+        raise FactoryError("git_unavailable", "git is not installed or not on PATH", EXIT_UNAVAILABLE) from error
     if result.returncode != 0:
         stderr = result.stderr.strip()
         where = cwd or Path.cwd()
@@ -171,8 +164,7 @@ def commit_paths(paths: list[str], message: str, cwd: Path) -> str:
                 run(["rm", "-q", "--cached", "--", *untracked], cwd)
             except FactoryError:
                 pass  # the commit failure below is what the person needs to see
-        message = f"the commit was refused: {exc.message}"
-        raise FactoryError("commit_failed", message, EXIT_PRECONDITION) from exc
+        raise FactoryError("commit_failed", f"the commit was refused: {exc.message}", EXIT_PRECONDITION) from exc
     return run(["rev-parse", "HEAD"], cwd)
 
 
@@ -658,10 +650,19 @@ def _scanning_failure(exc: FactoryError) -> str:
 
 
 def _open_alerts(ref: str, cwd: Path, timeout: float | None) -> list[dict[str, Any]]:
-    found = json.loads(_gh(["api", f"{CODE_SCANNING_ALERTS}?ref={ref}&state=open&per_page=100"], cwd, timeout))
-    if not isinstance(found, list):
-        raise ValueError("not a list")
-    return [alert for alert in found if isinstance(alert, dict)]
+    text = _gh(["api", f"{CODE_SCANNING_ALERTS}?ref={ref}&state=open&per_page=100", "--paginate"],
+               cwd, timeout).lstrip()
+    if not text:
+        raise ValueError("empty response")
+    decoder = json.JSONDecoder()
+    alerts: list[dict[str, Any]] = []
+    while text:
+        page, pos = decoder.raw_decode(text)
+        if not isinstance(page, list):
+            raise ValueError("not a list")
+        alerts.extend(alert for alert in page if isinstance(alert, dict))
+        text = text[pos:].lstrip()
+    return alerts
 
 
 def _alert(raw: dict[str, Any]) -> dict[str, Any]:
@@ -686,9 +687,8 @@ def _scanning_pending(head: str, cwd: Path, timeout: float | None) -> bool:
     runs = found.get("check_runs") if isinstance(found, dict) else None
     if not isinstance(runs, list):
         raise ValueError("not a check_runs list")
-    return any(isinstance(r, dict)
+    return any(isinstance(r, dict) and r.get("status") != "completed"
                and (str(r.get("name") or "") == "CodeQL" or str(r.get("name") or "").startswith("Analyze"))
-               and r.get("status") != "completed"
                for r in runs)
 
 

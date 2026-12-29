@@ -439,16 +439,31 @@ def test_claude_mcp_reaches_the_launched_agent(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()
     (work / ".mcp.json").write_text(json.dumps({
-        "mcpServers": {"context7": {"command": "echo"}, "other": {"command": "echo"}}
+        "mcpServers": {"context7": {"command": "echo", "env": {"API_KEY": "secret"}}, "other": {"command": "echo"}}
     }), encoding="utf-8")
     run = runs.create(state, {"kind": "task", "id": "CHG-0012-01"}, "lead", "claude",
                       "do the work", str(work), "t", mcp=["context7"])
     seen = tmp_path / "seen.json"
-    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
-    argv = without_hooks(json.loads(seen.read_text())["argv"])
-    idx = argv.index("--mcp-config")
-    assert argv[idx - 1] == "--strict-mcp-config"
-    assert json.loads(argv[idx + 1]) == {"mcpServers": {"context7": {"command": "echo"}}}
+    wrapper = start_waiting_agent(state, run["id"], FAKE_AGENT_OUT=str(seen))
+    try:
+        wait_for(seen.exists, what="the agent to write argv")
+        argv = without_hooks(json.loads(seen.read_text())["argv"])
+        idx = argv.index("--mcp-config")
+        assert argv[idx - 1] == "--strict-mcp-config"
+        mcp_path = Path(argv[idx + 1])
+        assert mcp_path.is_file() and state in mcp_path.parents
+        if not system.WINDOWS:
+            assert (mcp_path.stat().st_mode & 0o777) == 0o600
+        assert json.loads(mcp_path.read_text(encoding="utf-8")) == {
+            "mcpServers": {"context7": {"command": "echo", "env": {"API_KEY": "secret"}}}
+        }
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["control"] and r, what="control")
+        assert run_control.control(record, "stop")["ok"]
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+        assert not mcp_path.exists()
+    finally:
+        wrapper.kill()
+        wrapper.wait()
 
 
 @pytest.mark.integration
