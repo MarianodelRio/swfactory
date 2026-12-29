@@ -20,18 +20,14 @@ function configButton(btn) {
 function setConfigOpen(open) {
   configOpen = open;
   if (open) {
-    if (pilotOpen) setPilotOpen(false);
-    if (quickOpen) setQuickOpen(false);
-    if (activityOpen) setActivityOpen(false);
+    closePopovers();
     if (ui.drawer) {
-      ui.drawer = null; drawerKey = "";
-      $("drawer").classList.remove("open");
+      resetDrawerState();
       setHash();
     }
   }
   const drawer = $("config-drawer");
   if (!drawer) return;
-  if (drawer.classList) drawer.classList.toggle("open", open);
   document.body.classList.toggle("config-open", open);
   document.body.classList.toggle("drawer-open", open || Boolean(ui.drawer));
   if (open) {
@@ -113,103 +109,103 @@ function machineAgentsSection() {
       providers.reviewer ? fromRepo(providers.reviewer) : tr("Same as implements")));
 }
 
-function configDrawerContent() {
+const pilotBusy = () => Boolean(ui.pending["pilot:mode"] || ui.pending["pilot:max"] || ui.pending["pilot:quota"]);
+// A whole number between `min` and `max`; anything else goes back to the stored `value`.
+function pilotNumberInput(p, { label, key, field, min, max, value }) {
+  const input = h("input", {
+    class: "field num-input", type: "number", min, max, value,
+    disabled: !canAct() || pilotBusy(), "aria-label": label,
+    onchange: () => {
+      const n = parseInt(input.value, 10);
+      // A refused number stays in the focused field: forget what was drawn, so it is drawn again.
+      if (n >= min && n <= max) return act(key, "api/pilot/mode", { mode: p.mode, [field]: n }, null, () => { configKey = ""; });
+      input.value = value;
+    },
+  });
+  return input;
+}
+
+function usageQuotaSection() {
+  const p = data && data.pilot;
+  const usageItems = visibleUsage();
+  if (!usageItems.length && !p) return null;
+  return h("div", { class: "d-sec" },
+    h("h3", {}, tr("Usage & quota")),
+    usageItems.length ? usagePanel() : null,
+    p ? h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" },
+        h("strong", {}, tr("Don't start above")),
+        h("span", {}, tr("Quota limit for starting new tasks"))),
+      h("div", { style: "display:flex;align-items:center;gap:6px" },
+        pilotNumberInput(p, { label: tr("Quota threshold"), key: "pilot:quota", field: "quota_threshold", min: 50, max: 100,
+          value: p.quota_threshold ?? 90 }),
+        h("span", { class: "faint", style: "font-size:12px" }, "%"))) : null);
+}
+
+function executionSection() {
   const p = data && data.pilot;
   const cfg = data && data.config;
   const gitCleanup = cfg && cfg.git ? Boolean(cfg.git.cleanup) : true;
   const cleanupBusy = Boolean(ui.pending["config:cleanup"]);
-  const pilotBusy = Boolean(ui.pending["pilot:mode"] || ui.pending["pilot:max"] || ui.pending["pilot:quota"]);
-  const usageItems = visibleUsage();
+  return h("div", { class: "d-sec" },
+    h("h3", {}, tr("Execution")),
+    p ? h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" },
+        h("strong", {}, tr("Tasks at once")),
+        h("span", {}, p.max_running_source === "override"
+          ? tr("Maximum parallel tasks (changed here)")
+          : tr("Maximum parallel tasks (from config)"))),
+      pilotNumberInput(p, { label: tr("Tasks at once"), key: "pilot:max", field: "max_running", min: 1, max: 10,
+        value: p.max_running })) : null,
+    h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" },
+        h("strong", {}, tr("Cleanup after merge")),
+        h("span", {}, tr("Closes idle agents and removes the workspace and local branch after merge."))),
+      h("button", {
+        type: "button", class: "switch", role: "switch",
+        "aria-checked": String(gitCleanup),
+        "aria-label": tr("Cleanup after merge"),
+        disabled: !canAct() || cleanupBusy,
+        onclick: () => act("config:cleanup", "api/config", { git_cleanup: !gitCleanup }),
+      })));
+}
 
-  // A refused number stays in the focused field: forget what was drawn, so it is drawn again.
-  const redraw = () => { configKey = ""; };
-  const quotaVal = (p && p.quota_threshold) ?? 90;
-  const quotaInput = p ? h("input", {
-    class: "field num-input", type: "number", min: 50, max: 100, value: quotaVal,
-    disabled: !canAct() || pilotBusy, "aria-label": tr("Quota threshold"),
-    onchange: () => {
-      const n = parseInt(quotaInput.value, 10);
-      if (n >= 50 && n <= 100) return act("pilot:quota", "api/pilot/mode", { mode: p.mode, quota_threshold: n }, null, redraw);
-      quotaInput.value = quotaVal;
-    },
-  }) : null;
-
-  const maxInput = p ? h("input", {
-    class: "field num-input", type: "number", min: 1, max: 10, value: p.max_running,
-    disabled: !canAct() || pilotBusy, "aria-label": tr("Tasks at once"),
-    onchange: () => {
-      const n = parseInt(maxInput.value, 10);
-      if (n >= 1 && n <= 10) return act("pilot:max", "api/pilot/mode", { mode: p.mode, max_running: n }, null, redraw);
-      maxInput.value = p.max_running;
-    },
-  }) : null;
-
+function appearanceSection() {
   const notifyDenied = notifySupported() && Notification.permission === "denied";
-  const notifyOnNow = notifyActive();
+  return h("div", { class: "d-sec" },
+    h("h3", {}, tr("Appearance & alerts")),
+    h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" }, h("strong", {}, tr("Theme"))),
+      h("div", { class: "seg", role: "group", "aria-label": tr("Theme") },
+        h("button", { type: "button", "aria-pressed": String(theme !== "dark"),
+          onclick: () => chooseTheme("light") }, tr("Light")),
+        h("button", { type: "button", "aria-pressed": String(theme === "dark"),
+          onclick: () => chooseTheme("dark") }, tr("Dark")))),
+    notifySupported() ? h("div", { class: "cfg-row" },
+      h("div", { class: "cfg-label" },
+        h("strong", {}, tr("Browser alerts")),
+        h("span", {}, notifyDenied
+          ? tr("Notifications are blocked in browser settings")
+          : tr("Notify when a task needs you or stops"))),
+      h("button", {
+        type: "button", class: "switch", role: "switch",
+        "aria-checked": String(notifyActive()),
+        "aria-label": tr("Browser alerts"),
+        disabled: notifyDenied,
+        onclick: () => toggleNotify(),
+      })) : null);
+}
 
+function configDrawerContent() {
   return h("div", { class: "d-in" },
     h("div", { class: "d-head" },
       h("h2", {}, tr("Config")),
       button("", { cls: "icon ghost", aria: tr("Close"), icon: ICON.close(), onclick: () => setConfigOpen(false) })),
-
-    usageItems.length || p ? h("div", { class: "d-sec" },
-      h("h3", {}, tr("Usage & quota")),
-      usageItems.length ? usagePanel() : null,
-      p ? h("div", { class: "cfg-row" },
-        h("div", { class: "cfg-label" },
-          h("strong", {}, tr("Don't start above")),
-          h("span", {}, tr("Quota limit for starting new tasks"))),
-        h("div", { style: "display:flex;align-items:center;gap:6px" },
-          quotaInput, h("span", { class: "faint", style: "font-size:12px" }, "%"))) : null) : null,
-
+    usageQuotaSection(),
     machineAgentsSection(),
-
-    h("div", { class: "d-sec" },
-      h("h3", {}, tr("Execution")),
-      p ? h("div", { class: "cfg-row" },
-        h("div", { class: "cfg-label" },
-          h("strong", {}, tr("Tasks at once")),
-          h("span", {}, p.max_running_source === "override"
-            ? tr("Maximum parallel tasks (changed here)")
-            : tr("Maximum parallel tasks (from config)"))),
-        maxInput) : null,
-      h("div", { class: "cfg-row" },
-        h("div", { class: "cfg-label" },
-          h("strong", {}, tr("Cleanup after merge")),
-          h("span", {}, tr("Closes idle agents and removes the workspace and local branch after merge."))),
-        h("button", {
-          type: "button", class: "switch", role: "switch",
-          "aria-checked": String(gitCleanup),
-          "aria-label": tr("Cleanup after merge"),
-          disabled: !canAct() || cleanupBusy,
-          onclick: () => act("config:cleanup", "api/config", { git_cleanup: !gitCleanup }),
-        }))),
-
-    h("div", { class: "d-sec" },
-      h("h3", {}, tr("Appearance & alerts")),
-      h("div", { class: "cfg-row" },
-        h("div", { class: "cfg-label" }, h("strong", {}, tr("Theme"))),
-        h("div", { class: "seg", role: "group", "aria-label": tr("Theme") },
-          h("button", { type: "button", "aria-pressed": String(theme !== "dark"),
-            onclick: () => chooseTheme("light") }, tr("Light")),
-          h("button", { type: "button", "aria-pressed": String(theme === "dark"),
-            onclick: () => chooseTheme("dark") }, tr("Dark")))),
-      notifySupported() ? h("div", { class: "cfg-row" },
-        h("div", { class: "cfg-label" },
-          h("strong", {}, tr("Browser alerts")),
-          h("span", {}, notifyDenied
-            ? tr("Notifications are blocked in browser settings")
-            : tr("Notify when a task needs you or stops"))),
-        h("button", {
-          type: "button", class: "switch", role: "switch",
-          "aria-checked": String(notifyOnNow),
-          "aria-label": tr("Browser alerts"),
-          disabled: notifyDenied,
-          onclick: () => toggleNotify(),
-        })) : null),
-
+    executionSection(),
+    appearanceSection(),
     analyzeSection(),
-
     EMBEDDED && data ? h("div", { class: "d-sec" },
       h("div", { class: "d-hint" }, tr("Snapshot · {at}", { at: fmtDateTime(data.generated_at) }))) : null);
 }

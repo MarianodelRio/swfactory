@@ -1753,7 +1753,7 @@ def test_page_keys_on_a_button_inside_a_card_are_the_buttons(_board_js_results):
     assert _board_js_results["page_keys_on_button_inside_card"] is None, (
         _board_js_results["page_keys_on_button_inside_card"]
     )
-    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 4
+    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 5
 
 
 @pytest.mark.integration

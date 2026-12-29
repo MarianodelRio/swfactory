@@ -1,10 +1,4 @@
 // --- Planning -----------------------------------------------------------------------------------------
-// Its critical review has not answered: it cannot be approved yet.
-function reviewing(change) { return Boolean(change.critique && change.critique.status === "running"); }
-function designerBusy(change) {
-  const a = change.agent;
-  return Boolean(a && a.active && (a.state === "starting" || a.state === "working" || a.subagent_running));
-}
 // A design's phase: only the order of its row and the ring before it. Its state word comes from its card.
 const PHASES = {
   awaiting_approval: { ring: "waiting", order: 0 },
@@ -16,7 +10,7 @@ const PHASES = {
 };
 function clearSearchButton() {
   return ui.query.trim() ? button(tr("Clear search"), { cls: "sm", onclick: () => {
-    ui.query = ""; if ($("search")) $("search").value = ""; if ($("search-kbd")) $("search-kbd").hidden = false;
+    ui.query = ""; if ($("search")) $("search").value = "";
     if ($("search-clear")) $("search-clear").hidden = true; render();
   } }) : null;
 }
@@ -69,7 +63,7 @@ function rejectedBlock() {
       onclick: () => { toggleSet(ui.open, "rejected"); render(); } },
       ICON.chevron(), h("span", { class: "label" }, tr("Rejected · {count}", { count: list.length })))),
     open ? h("div", { class: "panel" }, list.map((r) => h("div", { class: "row", tabindex: 0, role: "button", "data-key": "rejected:" + r.id,
-      onclick: () => openChange(r.id), onkeydown: (e) => { if (e.key === "Enter") openChange(r.id); } },
+      onclick: () => openChange(r.id), onkeydown: pressed(() => openChange(r.id)) },
       ring("rejected"),
       h("span", { class: "mono" }, r.id),
       h("div", { class: "grow" }, h("div", { class: "clamp-2" }, r.title),
@@ -181,7 +175,7 @@ function featureRow(change) {
   if (canAct() && change.card.button === "approve") {
     actions = approveControl(change, tr("Approve"), tr("Approve {id}?", { id: change.id }), "sm");
   } else if (canAct() && sendable.length) {
-    actions = button(sendable.length === 1 ? tr("Send to To do") : tr("Send {count} to To do", { count: sendable.length }), { cls: "sm", key: "send:" + change.id,
+    actions = button(sendable.length === 1 ? tr("Send to To do") : tr("Send {count} to To do", { count: sendable.length }), { cls: "sm", key: "todo:" + sendable[0].id,
       onclick: () => sendable.length === 1 ? sendToDo(sendable[0]) : runBatch(sendable, (t) => "todo:" + t.id, "api/tasks/todo",
         (t) => ({ task: t.id, remove: false }), (n) => trn("Sent {count} task to To do", n)) });
   }
@@ -238,6 +232,4 @@ function featureBody(change, tasks) {
     rows.length || proposed.length ? h("div", { class: "tasks" }, rows, proposed)
       : h("div", { class: "faint", style: "font-size:13px" }, change.phase === "in_design" ? tr("The tasks appear once the design is written.") : tr("No tasks.")));
 }
-const toneColor = (tone) => ({ blue: "var(--blue-dot)", teal: "var(--teal-dot)", green: "var(--green-dot)", amber: "var(--amber-dot)",
-  red: "var(--red-dot)", grey: "var(--n8)" })[tone];
 

@@ -580,6 +580,69 @@ ui.drawer = null;
 await poll();
 if (ui.drawer) { console.error("a later poll opens the link again"); process.exit(1); }
 """),
+    ("button_forwards_its_style", """
+const node = button("Back", { style: "margin-left:0" });
+if (node.attrs.style !== "margin-left:0") throw new Error("style dropped: " + node.attrs.style);
+"""),
+    ("design_read_is_checked_and_not_repeated", """
+let reads = 0;
+fetch = (url) => { if (String(url).startsWith("api/design")) reads++;
+  return Promise.resolve({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "" },
+  text: async () => "", json: async () => { throw new SyntaxError("Unexpected token <"); } }); };
+renderDrawer = () => {};
+await Promise.all([fetchDesign("CHG-1"), fetchDesign("CHG-1")]);
+if (reads !== 1) throw new Error("read " + reads + " times at once");
+const error = String((ui.design["CHG-1"] || {}).error);
+if (!/502/.test(error) || /Unexpected/.test(error)) throw new Error("the person reads: " + error);
+await fetchDesign("CHG-1");
+if (reads !== 2) throw new Error("a finished read is not read again: " + reads);
+"""),
+    ("board_poll_with_a_page_that_is_not_json_says_the_status", """
+const banner = { hidden: true, textContent: "" };
+document.getElementById = (id) => id === "banner" ? banner : new Element("div");
+fetch = () => Promise.resolve({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "" },
+  text: async () => "<html>bad gateway</html>" });
+await fetchBoard();
+if (!/Bad Gateway/.test(banner.textContent) || /Unexpected|JSON/.test(banner.textContent)) {
+  throw new Error("the person reads: " + banner.textContent);
+}
+"""),
+    ("send_button_of_a_change_waits_while_its_tasks_are_sent", """
+const task = (n) => ({ id: "CHG-1." + n, change: "CHG-1", title: "t" + n, state: "ready",
+  column: "planning", todo: false, agent: "claude", reviewer: "codex", card: mkCard("To do"),
+  acceptance: { verified: 0, total: 0 }, runs: [] });
+const change = { id: "CHG-1", title: "c", phase: "approved", tasks: ["CHG-1.1", "CHG-1.2"], card: mkCard("Approved") };
+use({ repo: "r", tasks: [task(1), task(2)], changes: [change], ideas: [], counts: {}, providers: { installed: [] } });
+const buttons = (n) => !n || typeof n === "string" ? []
+  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(buttons));
+const send = () => buttons(featureRow(change))[0];
+if (send().attrs.disabled !== undefined) throw new Error("disabled before sending");
+ui.pending["todo:CHG-1.1"] = true; ui.pending["todo:CHG-1.2"] = true;  // what runBatch sets
+if (send().attrs.disabled === undefined) throw new Error("the button stays enabled while its tasks are sent");
+"""),
+    ("rejected_row_opens_with_space", """
+Element.prototype.addEventListener = function (type, fn) { (this.on = this.on || {})[type] = fn; };
+data = { repo: "r", tasks: [], changes: [], ideas: [], providers: { installed: [] },
+  rejected: [{ id: "CHG-9", title: "no", reason: "r", rejected_at: null }] };
+ui.open.add("rejected");
+let opened = "";
+openChange = (id) => { opened = id; };
+const find = (n) => !n || typeof n === "string" ? null
+  : (n.attrs["data-key"] === "rejected:CHG-9" ? n : n.children.map(find).find(Boolean));
+const row = find(rejectedBlock());
+for (const key of [" ", "Enter"]) {
+  opened = "";
+  row.on.keydown({ key, target: row, currentTarget: row, preventDefault: () => {} });
+  if (opened !== "CHG-9") throw new Error("key " + JSON.stringify(key) + " does not open the design");
+}
+"""),
+    ("notification_permission_refused_is_caught", """
+let caught = false;
+const promise = { then: () => promise, catch: () => { caught = true; return promise; } };
+global.Notification = { permission: "default", requestPermission: () => promise };
+toggleNotify();
+if (!caught) throw new Error("a refused permission request is left unhandled");
+"""),
 ]
 
 
@@ -651,6 +714,54 @@ def test_a_link_is_opened_when_the_first_poll_fails(
     _page_js_results: dict[str, str | None],
 ) -> None:
     err = _page_js_results["link_is_opened_when_first_poll_fails"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_button_keeps_the_style_it_is_given(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["button_forwards_its_style"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_design_read_checks_the_status_and_is_not_repeated(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["design_read_is_checked_and_not_repeated"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_board_poll_answered_with_a_page_that_is_not_json_says_the_status(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["board_poll_with_a_page_that_is_not_json_says_the_status"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_the_send_button_of_a_change_waits_while_its_tasks_are_sent(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["send_button_of_a_change_waits_while_its_tasks_are_sent"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_rejected_design_row_opens_with_space(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["rejected_row_opens_with_space"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_refused_notification_permission_is_caught(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["notification_permission_refused_is_caught"]
     assert err is None, err
 
 

@@ -4,9 +4,7 @@ const COLUMNS = [["todo", tr("To do"), "var(--n8)"], ["in_progress", tr("In prog
 function developmentView() {
   const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
   if (!groups.includes(ui.group)) ui.group = "";  // a remembered filter whose group is gone would hide every task
-  const visible = data.tasks.filter((t) => t.column !== "planning")
-    .filter((t) => !ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
-    .filter((t) => matches(t.id, t.title, (changeOf(t.change) || {}).title));
+  const visible = visibleDevTasks();
   const working = visible.filter((t) => ["in_progress", "in_review"].includes(t.state)).length;
   const agents = visible.filter((t) => ["in_progress", "in_review"].includes(t.state) && t.liveness === "alive").length;
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
@@ -64,9 +62,16 @@ function cardButton(task) {
     onclick: () => approveCategoryDialog(task, category) }) : null;
 }
 const readyToMerge = (task) => task.card.state === "Ready to merge";
-function copy(text) {
-  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
-    () => toast(tr("Copied: {text}", { text })), () => toast(text));
+function visibleDevTasks() {
+  return ((data && data.tasks) || []).filter((t) => t.column !== "planning"
+    && (!ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
+    && matches(t.id, t.title, (changeOf(t.change) || {}).title));
+}
+function columnTasks(tasks, key) {
+  const list = tasks.filter((t) => t.column === key);
+  if (key === "in_review") return [...list.filter(readyToMerge), ...list.filter((t) => !readyToMerge(t))];
+  if (key === "done" && !ui.showOldDone) return list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
+  return list;
 }
 function column(key, label, color, tasks) {
   let list = tasks.filter((t) => t.column === key);
@@ -80,9 +85,9 @@ function column(key, label, color, tasks) {
       reviewing.length ? [h("div", { class: "sect" + (ready.length ? " sect-line" : "") }, h("i", { class: "dot", style: "background:var(--blue-dot)" }),
         h("span", {}, tr("In review")), h("span", { class: "count" }, reviewing.length)), reviewing.map(card)] : null];
   } else if (key === "done") {
-    const recent = list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
-    const older = list.length - recent.length;
-    body = (ui.showOldDone ? list : recent).map(card);
+    const shown = columnTasks(tasks, key);
+    const older = list.length - shown.length;
+    body = shown.map(card);
     if (older && !ui.showOldDone) extra = h("button", { class: "more desk", "data-key": "more", onclick: () => { ui.showOldDone = true; saveUiState(); render(); } }, trn("Show {count} older", older));
   } else body = list.map(card);
   const startable = key === "todo" ? list.filter((t) => t.card.button === "start") : [];
@@ -118,9 +123,6 @@ function startAll(tasks) {
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, tr("Start all")))));
 }
-// What an agent's run record says it is doing (from swfactory's own hooks).
-const AGENT_STATES = { unstarted: tr("waiting for you to start it"), starting: tr("starting"), working: tr("working"), waiting: tr("waiting for you in its terminal"), asking: tr("asks you"), waiting_review: tr("waiting for the review"), idle: tr("finished"), limited: tr("usage limit"),
-  error: tr("error"), ended: tr("ended"), stopped: tr("stopped"), launch_failed: tr("did not start"), setup_failed: tr("setup failed") };
 // A task's card: id, title, its one state word, a short cause when useful and at most one button.
 function card(task) {
   const change = changeOf(task.change) || {};
