@@ -237,3 +237,45 @@ def test_a_trust_failure_is_a_warning_and_the_rest_goes_on(project, no_orca, age
     out = apply(capsys, plan(capsys)["plan_id"])
     assert [(r["id"], r["ok"]) for r in out["data"]["trust"]] == [("trust-claude", False), ("trust-codex", True)]
     assert any("trust claude failed: it cannot be written" in w for w in out["warnings"])
+
+
+# --- Allow rules ---
+
+
+def agy_settings() -> Path:
+    path = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_doctor_reports_missing_allow_rules(project, no_orca, agents, capsys):
+    agy_settings().write_text(json.dumps({"permissions": {"allow": ["command(swfactory)"]}}))
+    report = doctor(capsys)
+    found = report["permissions"]["antigravity"]
+    assert found["state"] == "not_trusted" and found["file"] == str(agy_settings())
+    assert found["missing"] == ["command(git add)", "command(git commit)", "command(git switch)"]
+    assert any("antigravity has no saved allow rule" in w and "/factory-init" in w for w in report["warnings"])
+
+
+def test_init_adds_allow_rules_only_on_confirmation_and_with_a_backup(project, no_orca, agents, capsys):
+    before = json.dumps({"theme": "dark"})
+    agy_settings().write_text(before)
+    data = plan(capsys)
+    assert [(i["id"], i["file"], len(i["rules"])) for i in data["permissions"]] == [
+        ("rules-antigravity", str(agy_settings()), 4)]
+    assert agy_settings().read_text() == before
+    assert not any("allow rule" in w for w in data["warnings"])  # the plan item says it
+    out = apply(capsys, data["plan_id"])
+    result = out["data"]["permissions"][0]
+    assert result["ok"] and (agy_settings().parent / result["backup"]).read_text() == before
+    saved = json.loads(agy_settings().read_text())
+    assert saved["theme"] == "dark" and saved["permissions"]["allow"] == data["permissions"][0]["rules"]
+    assert plan(capsys)["permissions"] == []
+
+
+def test_excluded_allow_rules_are_not_saved(project, no_orca, agents, capsys):
+    agy_settings()
+    data = plan(capsys)
+    out = apply(capsys, data["plan_id"], "--exclude", "rules-antigravity")
+    assert out["data"]["permissions"] == [] and not agy_settings().exists()
+    assert any("antigravity has no saved allow rule" in w for w in out["warnings"])

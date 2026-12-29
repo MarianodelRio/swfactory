@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@40 -->
+<!-- factory-template: skills/factory-init@41 -->
 
 # /factory-init
 
@@ -20,7 +20,8 @@ the only one that writes. Show every proposal with its reason and change it as t
 
 1. **Analyze, changing nothing**: `swfactory doctor --json --full`. Without Git, stop and
    explain; Orca is optional. Mention every warning, and tell the person where agents will open
-   (`terminal`) and which installed agents do not trust the repository yet (`trust`).
+   (`terminal`) and which installed agents do not trust the repository yet (`trust`) or lack saved
+   allow rules (`permissions`).
 2. **Investigate** with `factory-swarm`, one worker per area of `references/areas.md`. Verify
    yourself every fact a decision or change rests on.
 3. **Decide**: ask every question, always, as `references/decisions.md` lists them, one block each:
@@ -32,8 +33,8 @@ the only one that writes. Show every proposal with its reason and change it as t
    asked. Add what the findings or answers raise. On a re-run start from the current value. Nothing
    is written yet.
 4. **Plan**: `swfactory init --plan --json --full`. Present each item with its reason: create, modify
-   (with diff), delete, respect, the commands that will be tried (step 6), Orca actions (only with Orca), `trust` items, agreed config values and repo changes (and what asks
-   for each). If it has `migrate`, `detected_adr_location`, `agent_settings`, `trust`, `workspaces`,
+   (with diff), delete, respect, the commands that will be tried (step 6), Orca actions (only with Orca), `trust` and `permissions` items, agreed config values and repo changes (and what asks
+   for each). If it has `migrate`, `detected_adr_location`, `agent_settings`, `trust`, `permissions`, `workspaces`,
    `config` or `obsolete`, or the person wants more deleted: read `references/plan.md`.
    Ask for one confirmation of all of it; they may exclude items. Analysis only? Stop here.
 5. **Apply**: `swfactory init --apply <plan-id> --json --full` with the same `--delete`/`--reason`

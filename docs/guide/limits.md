@@ -43,13 +43,23 @@ What swfactory cannot do, and the assumptions it works under.
   is passed as `agy --effort` (it needs `agy` 1.1.10 or later, and a model for that role). A model id
   that already names an effort (`gemini-4-hydrogen-medium`, as `agy models` lists them) is passed as
   given, and refused next to a different effort. swfactory passes no
-  permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
-  is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.
+  permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so the only
+  thing written in `~/.gemini` is the allow rules below, if you confirm them; if you open `agy` by hand it
+  asks about the folder once.
 - Its terminal commands run in a sandbox that sees only the task's workspace, so `swfactory`, `git commit`
   and `gh` must run outside it (`BypassSandbox: true`); inside it `swfactory` answers `state_unreachable`.
   Both the lead and the reviewer are told so when they start; the reviewer is also told to read diffs
   one file at a time because `agy` cuts long command output. A reviewer saves its report in a folder
   the sandbox can write and swfactory delivers it itself.
+- For the agents swfactory launches, a hook also does it when the agent forgets, but only for the
+  commands you saved an allow rule for: a command that is only `swfactory …` or `git add`, `git commit`
+  or `git switch` then runs outside the sandbox without asking (`/factory-init` offers
+  `command(swfactory)`, `command(git add)`, `command(git commit)` and `command(git switch)`;
+  `swfactory doctor` lists the missing ones). Without the rule the hook changes nothing: the agent's
+  call goes to `agy` as it was sent. Saved rules apply to every repository on the machine, and what those commands run
+  (your Git hooks, the checks `swfactory` runs) then runs outside the sandbox too. Anything else, such
+  as `git push`, `gh`, chained commands, redirections or (on Windows) single quotes, is left as the agent
+  sent it. `swfactory design approve|reject` always asks.
 - Its approval guard is the `swfactory-approvals` hook in `.agents/hooks.json`; the file may also hold
   your own hooks, which init leaves as they are.
 - Some users report that Google suspended their accounts when using Antigravity through other tools.

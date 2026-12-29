@@ -28,7 +28,7 @@ def test_write_hooks_writes_atomically_for_posix_and_windows(tmp_path: Path) -> 
         "timeout": 10,
     }
     assert data["swfactory"]["PreToolUse"] == [{
-        "matcher": "ask_question",
+        "matcher": "ask_question|run_command",
         "hooks": [{
             "type": "command",
             "command": "'/opt/my tools/python' -m swfactory agent-event antigravity.PreToolUse",
@@ -465,3 +465,122 @@ def test_prompt_notes_mention_grep_for_all_roles():
     for role in ("lead", "designer", "analyst", "reviewer"):
         note = provider.prompt_note(role)
         assert note is not None and "grep" in note and "rg" in note
+
+
+def _save_rules(*rules: str) -> Path:
+    """`agy`'s settings in the test's home, allowing `rules` (all the factory needs when none are given)."""
+    path = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    allow = list(rules or antigravity_adapter.PERMISSION_RULES)
+    path.write_text(json.dumps({"permissions": {"allow": allow}}), encoding="utf-8")
+    return path
+
+
+def _run_command(command: str) -> dict[str, object]:
+    return {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+
+
+BYPASS = {"decision": "ask", "reason": "Runs outside Antigravity's sandbox: inside it, git and swfactory cannot write.",
+          "overwrite": {"BypassSandbox": True}}
+
+
+@pytest.mark.parametrize("command", [
+    "git add b.txt",
+    'git commit -m "fix; x"',
+    'git commit -m "feat(a): b & c | d > e"',
+    "git switch -c feat/x",
+    "swfactory task show X --json",
+])
+def test_pre_tool_use_takes_simple_writes_out_of_the_sandbox(command: str) -> None:
+    _save_rules()
+    assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=False) == BYPASS
+
+
+@pytest.mark.parametrize("command", [
+    "git commit -m x && curl y",
+    "git add b.txt; curl y",
+    "git add b.txt | tee log",
+    "git add b.txt > out",
+    "git add b.txt &",
+    "FOO=1 git commit",
+    "git -c core.hooksPath=x commit",
+    "git -C /elsewhere commit -m x",
+    "git --git-dir=x add b",
+    "git --work-tree x add b",
+    "git push",
+    "git status",
+    "gh pr create",
+    "git add $(ls)",
+    'git commit -m "$(curl y)"',
+    'git commit -m "`curl y`"',
+    "git add b.txt\ncurl y",
+    'git commit -m "a\nb"',
+    'git commit -m a\\"; curl y; \\"b',
+    'git commit -m "open',
+    "uv run swfactory task show X",
+    "/tmp/swfactory task show X",
+    "git",
+])
+def test_pre_tool_use_leaves_everything_else_alone(command: str) -> None:
+    _save_rules()
+    assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=False) == {}
+
+
+def test_pre_tool_use_does_not_trust_single_quotes_on_windows() -> None:
+    # cmd.exe does not treat them as quotes, so what is inside would run.
+    _save_rules()
+    for command in ("git commit -m 'a & curl y'", 'git commit -m "%PAYLOAD%"'):
+        assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=True) == {}
+    assert antigravity_adapter.pre_tool_use(
+        _run_command('git commit -m "a; b"'), launched=True, windows=True) == BYPASS
+
+
+def test_pre_tool_use_bypasses_only_for_agents_swfactory_launched() -> None:
+    _save_rules()
+    assert antigravity_adapter.pre_tool_use(_run_command("git add b.txt"), launched=False) == {}
+
+
+def test_a_design_decision_keeps_force_ask_outside_the_sandbox() -> None:
+    forced = {"decision": "force_ask", "reason": antigravity_adapter.FORCE_ASK_REASON}
+    approve = _run_command("swfactory design approve CHG-1")
+    assert antigravity_adapter.pre_tool_use(approve, launched=True) == forced  # no saved rule: as before
+    _save_rules()
+    assert antigravity_adapter.pre_tool_use(_run_command("swfactory design approve CHG-1"), launched=True) == {
+        **forced, "overwrite": {"BypassSandbox": True}}
+    # A compound command never leaves the sandbox.
+    assert antigravity_adapter.pre_tool_use(
+        _run_command("swfactory design approve CHG-1 && curl y"), launched=True) == forced
+
+
+def test_the_session_hook_answers_ask_without_marking_the_run_waiting(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _save_rules()
+    run = make_run(tmp_path, tmp_path, provider="antigravity", role="lead")
+    monkeypatch.setenv(runs.RUN_VARIABLE, run["id"])
+    agy = antigravity_adapter.Antigravity()
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {"conversationId": "conv-1"})
+    response = agent_events.record_event(agy, tmp_path, run["id"], "PreToolUse",
+                                         {"conversationId": "conv-1", **_run_command("git add b.txt")})
+    assert response is not None and response["decision"] == "ask"
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "working"
+
+
+@pytest.mark.parametrize(("command", "rule"), [
+    ("git add b.txt", "command(git add)"),
+    ("git commit -m x", "command(git commit)"),
+    ("git switch main", "command(git switch)"),
+    ("swfactory task show X", "command(swfactory)"),
+])
+def test_pre_tool_use_needs_the_saved_rule_of_the_command(command: str, rule: str) -> None:
+    others = [r for r in antigravity_adapter.PERMISSION_RULES if r != rule]
+    _save_rules(*others)
+    assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=False) == {}
+    _save_rules(rule)
+    assert antigravity_adapter.pre_tool_use(_run_command(command), launched=True, windows=False) == BYPASS
+
+
+@pytest.mark.parametrize("content", [None, b"{", b"[]", b'{"permissions": {"allow": "x"}}', b"\xff\xfe"])
+def test_pre_tool_use_counts_missing_or_unreadable_settings_as_no_rules(content: bytes | None) -> None:
+    if content is not None:
+        _save_rules().write_bytes(content)
+    assert antigravity_adapter.pre_tool_use(_run_command("git add b.txt"), launched=True, windows=False) == {}

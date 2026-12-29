@@ -1,4 +1,4 @@
-"""The parts of applying a confirmed plan: task workspaces, trust and the backup folder."""
+"""The parts of applying a confirmed plan: task workspaces, trust, allow rules and the backup folder."""
 
 from __future__ import annotations
 
@@ -58,6 +58,24 @@ def apply_trust(plan: init_plan.Plan, excluded: Callable[[str], bool]) -> tuple[
             except trust.TrustError as exc:
                 results.append({"id": item["id"], "file": file, "ok": False, "error": str(exc)})
                 warnings.append(f"trust {item['agent']} failed: {exc}")
+    return results, warnings
+
+
+def apply_rules(plan: init_plan.Plan, excluded: Callable[[str], bool]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Add the allow rules of the confirmed items (see `trust.apply_rules`), one result per file."""
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    when = trust.stamp()
+    for item in plan.permissions:
+        if excluded(item["id"]):
+            continue
+        done = {"id": item["id"], "file": item["file"]}
+        try:
+            backup = trust.apply_rules(trust.RuleTarget(item["agent"], Path(item["file"])), when)
+            results.append({**done, "ok": True, "backup": backup})
+        except trust.TrustError as exc:
+            results.append({**done, "ok": False, "error": str(exc)})
+            warnings.append(f"allow rules of {item['agent']} failed: {exc}")
     return results, warnings
 
 

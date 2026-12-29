@@ -17,6 +17,10 @@
   Show the files and the `note` (close that agent's open sessions first: Claude rewrites its file
   while it runs). It is applied only on the confirmation, with a backup next to each file; they may
   `--exclude trust-claude`. Nothing is listed for an agent that is not installed or already trusts.
+- **`permissions`** (id `rules-antigravity`): allow rules added to the person's own
+  `~/.gemini/antigravity-cli/settings.json` so Antigravity agents commit and run `swfactory` outside
+  its sandbox without stopping to ask. Show the file, the `rules` and the `note`: they apply to every repository on the
+  machine. Applied only on the confirmation, with a backup; they may `--exclude rules-antigravity`.
 - **`workspaces`** (ids `workspace:<task>`): live tasks with older Factory skills; apply updates and
   commits only those files, and leaves alone one with uncommitted changes to them.
 - **Re-run**: `config` (keys added or moved) and `obsolete` (workarounds no longer needed: propose

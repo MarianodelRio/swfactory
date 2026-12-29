@@ -242,6 +242,20 @@ class AgentProvider:
         """Human-readable instructions for trusting `main` in this provider."""
         return ""
 
+    permission_rules: tuple[str, ...] = ()  # allow rules of the person's own settings that its agents need
+
+    def permissions_file(self) -> Path | None:
+        """The config file that holds the saved allow rules, or None when none are needed."""
+        return None
+
+    def missing_permissions(self, text: str | None, file: Path) -> list[str]:
+        """The `permission_rules` that config text lacks."""
+        return []
+
+    def add_permissions(self, text: str | None, file: Path) -> str | None:
+        """Return updated config text with the missing rules added, or None when none are missing."""
+        return None
+
     def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
                        *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
                        review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:

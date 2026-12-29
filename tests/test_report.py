@@ -67,6 +67,7 @@ def data_of(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def test_json_shape(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     data = data_of(capsys)
     assert list(data) == ["report_version", "swfactory", "tools", "orca", "terminal", "agents", "repo", "trust",
+                          "permissions",
                          "doctor", "redacted"]
     assert data["report_version"] == 1
     assert set(data["swfactory"]) == {"version", "install", "python", "os"}
@@ -121,6 +122,16 @@ def test_the_terminal_is_orca_when_it_runs_and_the_setting_allows_it(project: An
     assert data_of(capsys)["terminal"] == {"setting": "konsole", "opener": None}
     use_terminal(project, "nonsense; rm -rf")
     assert data_of(capsys)["terminal"] == {"setting": "other", "opener": "manual"}
+
+
+def test_permissions_are_the_missing_rules_and_no_path(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    assert data_of(capsys)["permissions"] == {}  # no agent installed (conftest)
+    monkeypatch.setattr(trust, "which", lambda name: name)
+    (Path.home() / ".gemini/antigravity-cli").mkdir(parents=True)
+    assert data_of(capsys)["permissions"]["antigravity"]["state"] == "not_trusted"
+    code, text = run_report(capsys)
+    assert code == 0 and "command(git commit)" in text and str(Path.home()) not in text
 
 
 def test_trust_is_a_state_per_installed_agent(project: Any, monkeypatch: pytest.MonkeyPatch,

@@ -16,6 +16,9 @@ prints or returns their content, keeps their permissions and leaves a backup of 
 to it. A file it cannot parse or edit safely is left alone and reported. Claude rewrites `.claude.json`
 while it runs, so the file is read again right before the write and written at once; a Claude running in
 that config can still overwrite the change, which is why init recommends having none open.
+
+The same care applies to the saved allow rules some agents need so that they do not stop to ask (today
+Antigravity's `permissions.allow`): `/factory-init` adds only the missing ones.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -40,12 +44,16 @@ __all__ = [
     "TRUSTED",
     "UNREADABLE",
     "UNTRUSTED",
+    "RuleTarget",
     "Target",
     "TrustError",
     "apply",
+    "apply_rules",
     "check",
+    "check_rules",
     "fix_hint",
     "installed",
+    "rule_targets",
     "set_claude_trust",
     "set_codex_trust",
     "stamp",
@@ -84,6 +92,23 @@ def targets(main: Path, accounts: dict[str, Any] | None = None,
         homes = [str(a["home"]) for a in ((accounts or {}).get(agent) or {}).get("accounts", []) if a.get("home")]
         key = provider.trust_key(main)
         found += [Target(agent, f, key) for f in provider.trust_files(homes)]
+    return found
+
+
+@dataclass(frozen=True)
+class RuleTarget:
+    agent: str
+    file: Path  # the settings that hold its saved allow rules
+
+
+def rule_targets(agents: tuple[str, ...] | None = None) -> list[RuleTarget]:
+    """The settings to check or change, for each installed agent among `agents` that needs allow rules."""
+    found: list[RuleTarget] = []
+    for agent in agent_providers.names() if agents is None else agents:
+        provider = agent_providers.find(agent)
+        file = provider.permissions_file() if provider and installed(agent) else None
+        if file is not None:
+            found.append(RuleTarget(agent, file))
     return found
 
 
@@ -152,21 +177,47 @@ def fix_hint(agent: str, main: Path) -> str:
     return provider.trust_fix_hint(main) if provider else ""
 
 
+def check_rules(target: RuleTarget) -> tuple[str, list[str], str | None]:
+    """(`trusted`, `not_trusted` or `unreadable`, the missing rules, why it is unreadable). Reads only."""
+    provider = agent_providers.find(target.agent)
+    try:
+        if not target.file.parent.is_dir():
+            raise TrustError(f"{target.file.parent} does not exist: {target.agent} has not been used yet")
+        missing = provider.missing_permissions(_read(target.file), target.file) if provider else []
+    except TrustError as exc:
+        return UNREADABLE, [], str(exc)
+    return (UNTRUSTED if missing else TRUSTED), missing, None
+
+
 def stamp(now: datetime | None = None) -> str:
     return (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
 
 
 def apply(target: Target, when: str) -> str | None:
-    """Trust the repository in `target.file`: read it again, change that one key and replace the file
-    atomically with its permissions, after copying it next to itself once (`<file>.swfactory-bak-<when>`).
-    Returns the backup's name, or None when nothing had to change. Raises TrustError."""
+    """Trust the repository in `target.file` (see `_rewrite`). Raises TrustError."""
     _has_folder(target)
+    return _rewrite(target.file, lambda text: _edit(target, text), when)
+
+
+def apply_rules(target: RuleTarget, when: str) -> str | None:
+    """Add the missing allow rules to `target.file` (see `_rewrite`). Raises TrustError."""
+    provider = agent_providers.find(target.agent)
+    problem = check_rules(target)[2]
+    if provider is None or problem:
+        raise TrustError(problem or f"unknown agent {target.agent}")
+    return _rewrite(target.file, lambda text: provider.add_permissions(text, target.file), when)
+
+
+def _rewrite(path: Path, edit: Callable[[str | None], str | None], when: str) -> str | None:
+    """Read `path` again, `edit` it and replace the file atomically with its permissions, after copying it
+    next to itself once (`<file>.swfactory-bak-<when>`). Returns the backup's name (the file's when it was
+    new), or None when nothing had to change. Raises TrustError."""
     try:
-        file = target.file.resolve() if target.file.is_symlink() else target.file  # a dotfiles link stays a link
+        file = path.resolve() if path.is_symlink() else path  # a dotfiles link stays a link
     except (OSError, RuntimeError) as exc:  # a loop
-        raise TrustError(f"{target.file} cannot be read: {type(exc).__name__}") from exc
+        raise TrustError(f"{path} cannot be read: {type(exc).__name__}") from exc
     text = _read(file)
-    new = _edit(target, text)
+    new = edit(text)
     if new is None:
         return None
     backup = None

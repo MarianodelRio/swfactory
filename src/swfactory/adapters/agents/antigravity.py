@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -18,6 +19,7 @@ from swfactory.adapters.agents.base import (
     Mcp,
     RepoPlan,
     Settings,
+    TrustError,
     is_number,
     jsonl_entries,
     text_limit_window,
@@ -29,6 +31,13 @@ from swfactory.core.output import EXIT_USAGE, FactoryError
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
 TOOL_HOOK_EVENTS = ("PreToolUse", "PostToolUse")
 QUESTION_TOOL_MATCHER = "ask_question"
+PRE_TOOL_MATCHER = f"{QUESTION_TOOL_MATCHER}|run_command"
+# What `agy` must have saved in `permissions.allow` for these commands to leave its sandbox without asking.
+PERMISSION_RULES = ("command(swfactory)", "command(git add)", "command(git commit)", "command(git switch)")
+BYPASS_REASON = "Runs outside Antigravity's sandbox: inside it, git and swfactory cannot write."
+BYPASS_GIT = ("add", "commit", "switch")
+# Refused anywhere: a second line, an escape, or the quotes PowerShell also reads as quotes.
+NEVER_SIMPLE = frozenset("\n\r\\\u2018\u2019\u201a\u201b\u201c\u201d\u201e")
 SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
 IDLE_FROM_STATES = ("starting", "working", "waiting")
 NON_ACTIVE_STATES = ("authenticating", "idle", "error", "ended")
@@ -130,7 +139,8 @@ def hooks_payload(program: list[str], windows: bool) -> dict[str, Any]:
         for event in HOOK_EVENTS
     }
     for event in TOOL_HOOK_EVENTS:
-        hooks[event] = [{"matcher": QUESTION_TOOL_MATCHER, "hooks": [_hook_handler(program, event, windows)]}]
+        matcher = PRE_TOOL_MATCHER if event == "PreToolUse" else QUESTION_TOOL_MATCHER
+        hooks[event] = [{"matcher": matcher, "hooks": [_hook_handler(program, event, windows)]}]
     return {"swfactory": hooks}
 
 
@@ -324,8 +334,57 @@ def translate(event: str, payload: dict[str, Any],
     return None
 
 
-def pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
-    """Answer `antigravity.PreToolUse` on stdout: guard `swfactory design approve|reject`."""
+def _simple_words(command: str, windows: bool) -> list[str]:
+    """The words of `command` when it is surely one simple command, else []. `;`, `|`, `>`... count only
+    outside quotes; `$` and backquotes also inside double quotes, where the shell still runs them."""
+    if NEVER_SIMPLE.intersection(command):
+        return []
+    if windows and ("'" in command or "%" in command):  # `cmd` reads neither as POSIX does
+        return []
+    quote = ""
+    for char in command:
+        if quote:
+            if char == quote:
+                quote = ""
+            elif quote == '"' and char in "$`":
+                return []
+        elif char in "\"'":
+            quote = char
+        elif char in ";&|<>()$`":
+            return []
+    try:
+        return shlex.split(command)
+    except ValueError:  # a quote left open
+        return []
+
+
+def _saved_rules() -> list[Any]:
+    """`permissions.allow` of the person's `agy` settings; empty when it cannot be read."""
+    file = Antigravity().permissions_file()
+    try:
+        return _settings_data(file.read_text(encoding="utf-8"), file)[1]
+    except (OSError, UnicodeDecodeError, TrustError):
+        return []
+
+
+def _leaves_sandbox(command: str, windows: bool) -> bool:
+    """Whether `command` is only a `swfactory` command or a local git write the person saved an allow rule for."""
+    words = _simple_words(command, windows)
+    program = words[0] if words else ""
+    if program == "swfactory":
+        rule = "command(swfactory)"
+    elif program == "git" and len(words) > 1 and words[1] in BYPASS_GIT:
+        rule = f"command(git {words[1]})"
+    else:
+        return False
+    return rule in _saved_rules()
+
+
+def pre_tool_use(payload: dict[str, Any], *, launched: bool = False,
+                 windows: bool | None = None) -> dict[str, Any]:
+    """Answer `antigravity.PreToolUse` on stdout: guard `swfactory design approve|reject` and, for an agent
+    swfactory `launched`, run outside the sandbox its simple `swfactory` and git writes that have a saved
+    allow rule. Without one the answer is as if there were no bypass, so nobody is asked more than before."""
     tool_call = payload.get("toolCall")
     if not isinstance(tool_call, dict) or tool_call.get("name") != "run_command":
         return {}
@@ -333,7 +392,29 @@ def pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
     command = args.get("CommandLine") if isinstance(args, dict) else None
     if not isinstance(command, str) or not command.strip():
         return {}
-    return {"decision": "force_ask", "reason": FORCE_ASK_REASON} if DESIGN_DECISION.search(command) else {}
+    bypass = launched and _leaves_sandbox(command, os.name == "nt" if windows is None else windows)
+    if DESIGN_DECISION.search(command):
+        answer: dict[str, Any] = {"decision": "force_ask", "reason": FORCE_ASK_REASON}
+    elif bypass:
+        answer = {"decision": "ask", "reason": BYPASS_REASON}
+    else:
+        return {}
+    if bypass:
+        answer["overwrite"] = {"BypassSandbox": True}
+    return answer
+
+
+def _settings_data(text: str | None, file: Path) -> tuple[dict[str, Any], list[str]]:
+    """`settings.json` and its `permissions.allow`, or TrustError when they cannot be edited safely."""
+    try:
+        data = json.loads(text) if text and text.strip() else {}
+    except ValueError as exc:
+        raise TrustError(f"{file} is not valid JSON ({exc})") from exc
+    permissions = data.get("permissions", {}) if isinstance(data, dict) else None
+    allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+    if not isinstance(allow, list):
+        raise TrustError(f"{file} has an unexpected shape")
+    return data, allow
 
 
 class Antigravity(AgentProvider):
@@ -343,6 +424,22 @@ class Antigravity(AgentProvider):
     label = "Antigravity"
     program = "agy"
     env_var = "SWFACTORY_ANTIGRAVITY"
+    permission_rules = PERMISSION_RULES
+
+    def permissions_file(self) -> Path:
+        return Path.home() / SETTINGS_SUBPATH
+
+    def missing_permissions(self, text: str | None, file: Path) -> list[str]:
+        allow = _settings_data(text, file)[1]
+        return [rule for rule in PERMISSION_RULES if rule not in allow]
+
+    def add_permissions(self, text: str | None, file: Path) -> str | None:
+        missing = self.missing_permissions(text, file)
+        if not missing:
+            return None
+        data, allow = _settings_data(text, file)
+        data.setdefault("permissions", {})["allow"] = [*allow, *missing]
+        return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
     def home_dir(self, home: Path) -> Path:
         return home / ".gemini" / "antigravity-cli"
@@ -394,7 +491,9 @@ class Antigravity(AgentProvider):
     def handle_event(self, event: str, payload: dict[str, Any],
                      *, current_state: str | None = None,
                      transcript_path: str | None = None) -> EventOutcome:
-        response = pre_tool_use(payload) if event == "PreToolUse" else None
+        # The repository's own hook also runs this in the person's sessions, which have no run.
+        launched = bool(os.environ.get("SWFACTORY_RUN", "").strip())
+        response = pre_tool_use(payload, launched=launched) if event == "PreToolUse" else None
         return EventOutcome(
             response=response,
             record=translate(event, payload, current_state, transcript_path=transcript_path),
