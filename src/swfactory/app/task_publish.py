@@ -28,17 +28,18 @@ from swfactory.app import (
     task_verify,
 )
 from swfactory.app.task_context import Context
-from swfactory.core import clock, system
+from swfactory.core import clock
 from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
+from swfactory.store import locks
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, now
 
 # A merge that stops for one of these has not failed: it is waited for, or `why` already has its own code.
 _NOT_FAILED = frozenset({"turn_busy", "base_moved", "fetch_failed", "incoming_review", "ci_pending", "ci_failed",
-                         "scanning_pending", "scanning_alerts"})
+                         "scanning_pending", "scanning_alerts", "task_changed"})
 
 
 def publish(task_id: str, ctx: Context, wait_ci: int = 0, merge: bool = False) -> tuple[dict[str, Any], list[str]]:
@@ -49,7 +50,7 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0, merge: bool = False) -
     usable `gh` the PR (and the merge) is left to the person."""
     if wait_ci < 0:
         raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
-    with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
+    with locks.publishing(ctx.store.root, task_id) as free:
         if not free:
             raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
                                next=f"once it ends, read the result: swfactory task show {task_id}")
@@ -135,6 +136,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     if record["state"] != "to_merge":
         task_states.reject(record, "publish",
                            f"it is {record['state']}; only a finished task waiting to be merged is published")
+    attempts = len(record["attempts"])
     base = ctx.base_or_raise()
     ws = record["workspace"]
     assert ws is not None
@@ -212,6 +214,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 task_id=task_id, deferred=deferred, proven=finished_at,
                 checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
                 gate=_merge_gate(
+                    lambda: _changed(task_id, attempts, pull_request["number"], ctx),
                     lambda: _uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx),
                     _incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
                     gate_out),
@@ -454,11 +457,22 @@ def _record_base_merge(task_id: str, commit: str, ctx: Context) -> None:
     ctx.store.update_task(task_id, apply, "base_merge")
 
 
-def _merge_gate(uncovered: Callable[[], tuple[str, str] | None], then: Callable[[str], str | None] | None,
-                out: dict[str, Any]) -> Callable[[str], str | None]:
-    """The last look before merging: the branch may have changed while publish waited."""
+def _changed(task_id: str, attempts: int, number: int, ctx: Context) -> tuple[str, str] | None:
+    """Why the task is no longer the one this publish began with, as a code and the next step, or None."""
+    record = ctx.store.read_task(task_id)
+    assert record is not None
+    if record["state"] == "to_merge" and len(record["attempts"]) == attempts:
+        return None
+    return "task_changed", (
+        f"PR #{number} was not merged: {task_id} changed while it was being published (now {record['state']}, "
+        f"attempt {len(record['attempts'])}); check it with swfactory task show {task_id}")
+
+
+def _merge_gate(changed: Callable[[], tuple[str, str] | None], uncovered: Callable[[], tuple[str, str] | None],
+                then: Callable[[str], str | None] | None, out: dict[str, Any]) -> Callable[[str], str | None]:
+    """The last look before merging: the task or the branch may have changed while publish waited."""
     def gate(tip: str) -> str | None:
-        if found := uncovered():
+        if found := changed() or uncovered():
             out["uncovered"], why = found
             return why
         return then(tip) if then else None

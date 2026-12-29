@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import TASK
 from test_board import get, home, live, post, run_page  # noqa: F401
 
 from swfactory.app import pilot as app_pilot
-from swfactory.app import task_context
+from swfactory.app import planning, task_context
 from swfactory.app.task_context import Context
+from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page
+from swfactory.board import pilot as board_pilot
 from swfactory.board import server
 from swfactory.board import template as board_template
 from swfactory.core.output import EXIT_USAGE, FactoryError
@@ -306,3 +311,87 @@ def test_an_unknown_stored_mode_is_invalid(tmp_path: Path, mode: str) -> None:
     (tmp_path / "pilot.json").write_text(json.dumps({"schema_version": 1, "mode": mode}), encoding="utf-8")
     state, error = store_pilot.load(tmp_path)
     assert error and state["mode"] == "copilot"
+
+
+def _start_and_stop_board(repo_root: Path, state_dir: Path, home_dir: Path) -> dict[str, object]:
+    errors: list[str] = []
+
+    def run_server() -> None:
+        try:
+            server.serve(repo_root, state_dir, 0, home_dir)
+        except Exception as exc:
+            errors.append(repr(exc))
+
+    thread = threading.Thread(target=run_server, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        info: dict[str, object] = {}
+        while time.monotonic() < deadline and not info.get("port") and not errors:
+            info = board_daemon.read_info(state_dir)
+            time.sleep(0.02)
+        assert info.get("port"), errors
+        time.sleep(0.2)
+        _, body = get(f"http://127.0.0.1:{info['port']}/api/board")
+        return json.loads(body)
+    finally:
+        if board_daemon.running(repo_root, state_dir):
+            board_daemon.stop(repo_root, state_dir)
+        thread.join(timeout=5)
+
+
+def test_board_start_pauses_autopilot_and_logs_activity(
+    project, home, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    state_dir = project.root / ".factory" / "state"
+    _write_config(project.root, lead="claude")
+    ctx = Context(project.root, TaskStore(state_dir))
+    planning.set_todo(TASK, False, ctx)
+    store_pilot.update(state_dir, lambda s: {**s, "mode": "autopilot", "paused": False})
+    monkeypatch.setattr(board_pilot, "TICK_SECONDS", 0.1)
+    monkeypatch.setattr(board_pilot, "POLL_SECONDS", 0.05)
+
+    payload = _start_and_stop_board(project.root, state_dir, home)
+
+    pilot_data = payload["pilot"]
+    assert isinstance(pilot_data, dict)
+    assert pilot_data["mode"] == "autopilot"
+    assert pilot_data["paused"] is True
+    saved = store_pilot.read(state_dir)
+    assert saved["paused"] is True
+    assert saved["changed_by"] == "board"
+    assert ctx.store.read_task(TASK) is None  # engine started nothing while paused
+
+    entries = app_pilot.activity_log(state_dir)
+    assert len(entries) == 1
+    assert entries[0]["action"] == "pause"
+    assert entries[0]["outcome"] == "mode"
+    assert entries[0]["code"] == "paused"
+    assert entries[0]["changed_by"] == "board"
+    assert entries[0]["text"] == "Paused when the board started."
+    assert entries[0]["msg"] == {"key": "Paused when the board started."}
+
+
+def test_board_start_leaves_copilot_and_already_paused_untouched(
+    project, home, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    state_dir = project.root / ".factory" / "state"
+    _write_config(project.root, lead="claude")
+    monkeypatch.setattr(board_pilot, "TICK_SECONDS", 10.0)
+    monkeypatch.setattr(board_pilot, "POLL_SECONDS", 0.05)
+
+    # Copilot: untouched, no log entry
+    payload = _start_and_stop_board(project.root, state_dir, home)
+    assert isinstance(payload["pilot"], dict)
+    assert payload["pilot"]["mode"] == "copilot"
+    assert payload["pilot"]["paused"] is False
+    assert app_pilot.activity_log(state_dir) == []
+
+    # Already paused Autopilot: untouched, no extra log entry
+    store_pilot.update(state_dir, lambda s: {**s, "mode": "autopilot", "paused": True, "changed_by": "cli"})
+    payload = _start_and_stop_board(project.root, state_dir, home)
+    assert isinstance(payload["pilot"], dict)
+    assert payload["pilot"]["mode"] == "autopilot"
+    assert payload["pilot"]["paused"] is True
+    assert store_pilot.read(state_dir)["changed_by"] == "cli"
+    assert app_pilot.activity_log(state_dir) == []

@@ -8,6 +8,8 @@ from typing import Any
 
 from swfactory.app import task_remote_checks
 from swfactory.app.task_context import Context
+from swfactory.board import audit as board_audit
+from swfactory.core.output import capture_errors
 from swfactory.store.state import State
 
 CI_WORKERS = 3  # `gh` calls at once
@@ -34,7 +36,8 @@ def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     cached = ci_cache.get(key)
     if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
         return cached[2]
-    status = task_remote_checks.ci_status(record, ctx)
+    with capture_errors(lambda msg: board_audit.log_failure(ctx.store.root, msg)):
+        status = task_remote_checks.ci_status(record, ctx)
     ci_cache[key] = (changed, time.monotonic(), status)
     return status
 

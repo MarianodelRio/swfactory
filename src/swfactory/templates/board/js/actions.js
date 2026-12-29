@@ -126,7 +126,8 @@ function approveControl(change, label, confirmLabel, cls) {
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
     : armedButton("approve:" + change.id, label, confirmLabel, () => approveRequest(change, false), cls);
 }
-// The providers of a launch, prefilled from `[agents]`; models come from the repository's config.
+// The providers of a launch, prefilled from `[agents]` (a task's: from ⚙ Config first); models come from the
+// repository's config.
 function providerPick(id, label, values, name, onchange) {
   const icon = h("span", {}, avatar(values[name]));
   const pick = h("select", { class: "field", id, onchange: (e) => { values[name] = e.target.value;
@@ -135,7 +136,9 @@ function providerPick(id, label, values, name, onchange) {
   return [h("label", { for: id }, label), h("div", { class: "pick" }, icon, pick)];
 }
 function providerForm(values, withReviewer) {
-  const { installed, agent, reviewer } = data.providers;
+  const { installed } = data.providers;
+  const machine = (withReviewer && data.providers.machine) || {};
+  const agent = machine.lead || data.providers.agent, reviewer = machine.reviewer || data.providers.reviewer;
   const pickInstalled = (wanted, fallback) => (!installed.length || installed.includes(wanted)) ? wanted : fallback;
   values.agent = pickInstalled(values.agent || agent, installed[0]);
   const warning = h("div", { class: "warn-line", role: "status" });

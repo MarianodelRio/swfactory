@@ -673,8 +673,9 @@ def test_broken_pipe_leaves_no_traceback_in_the_board_log(working, home, monkeyp
             daemon.stop(working.root, state)
         thread.join(timeout=10)
     logged = capsys.readouterr().err
-    # a client that went away is not an error; anything else is still logged as before
-    assert ("Traceback" in logged) is (error is ValueError), logged
+    # a client that went away is not an error; anything else is logged by its type, never its message
+    assert ("unexpected ValueError" in logged) is (error is ValueError), logged
+    assert "Traceback" not in logged and "simulated" not in logged
 
 
 @pytest.fixture
