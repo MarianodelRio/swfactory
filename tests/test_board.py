@@ -1611,6 +1611,15 @@ def run_page(tmp_path, checks, token=""):
 
 
 @pytest.mark.integration
+def test_markdown_hides_nested_comments(tmp_path):
+    run_page(tmp_path, """
+const text = markdown("a <!<!-- x -->-- hidden --> b <!-- note --> c").map((n) => n.textContent).join(" ");
+if (text.includes("<!--") || text.includes("hidden") || text.includes("note")) throw new Error(text);
+if (!(text.includes("a") && text.includes("c"))) throw new Error(text);
+""")
+
+
+@pytest.mark.integration
 def test_page_renders_markdown(tmp_path):
     run_page(tmp_path, """
 const md = markdown(
