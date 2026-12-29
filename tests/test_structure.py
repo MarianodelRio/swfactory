@@ -80,6 +80,7 @@ DEFAULT_TEST_MAX_LINES = 1000
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
     'tests/test_board.py': 2500,
+    'src/swfactory/app/reviews.py': 815,  # until the app/ move splits it into app/review/
 }
 
 

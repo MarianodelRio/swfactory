@@ -15,11 +15,11 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import hosts
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.pilot import MAX_PILOT_RUNNING as MAX_PILOT_RUNNING
 from swfactory.domain.verification import Check as Check
 from swfactory.store import workspace_numbers
 
 SCHEMA_VERSION = 1
-MAX_PILOT_RUNNING = 10
 
 
 def _defaults() -> dict[str, Any]:

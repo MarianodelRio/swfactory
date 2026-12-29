@@ -19,6 +19,10 @@ from swfactory.domain.why_steps import same_step
 ACTIONS: tuple[str, ...] = ("start", "resume", "ci_fix", "merge")
 MODES: tuple[str, ...] = ("copilot", "autopilot")
 BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 900)  # 1, 5, 15 minutes before holding on the next failure
+MIN_PILOT_RUNNING = 1
+MAX_PILOT_RUNNING = 10
+MIN_QUOTA_THRESHOLD = 50
+MAX_QUOTA_THRESHOLD = 100
 DEFAULT_QUOTA_THRESHOLD = 90
 _WAITING_MERGE_CODES = frozenset({
     "ci_running",

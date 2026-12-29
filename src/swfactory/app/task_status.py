@@ -63,6 +63,23 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         return _status_read(ctx, observe, synced)
 
 
+def _fetch_remote_checks(
+    remote_due: list[tuple[str, State, bool]],
+    ctx: Context,
+) -> dict[str, tuple[dict[str, Any] | None, dict[str, Any] | None]]:
+    if not remote_due:
+        return {}
+    if len(remote_due) == 1:
+        tid, record, ask_ci = remote_due[0]
+        return {tid: _remote_checks(record, ctx, ask_ci)}
+    with ThreadPoolExecutor(max_workers=REMOTE_WORKERS) as pool:
+        futures = [
+            pool.submit(contextvars.copy_context().run, _remote_checks, record, ctx, ask_ci)
+            for _, record, ask_ci in remote_due
+        ]
+        return {item[0]: future.result() for item, future in zip(remote_due, futures, strict=True)}
+
+
 def _status_read(ctx: Context, observe: bool, synced: list[str]) -> tuple[dict[str, Any], list[str]]:
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
@@ -95,17 +112,7 @@ def _status_read(ctx: Context, observe: bool, synced: list[str]) -> tuple[dict[s
     repo = RepoSnapshot(cfg=cfg, catalog=all_tasks, records=records, run_index=run_index, planning_doc=planning_doc,
                         verify_places=places, landing=landing, accounts=accounts)
 
-    remote_results: dict[str, tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
-    if len(remote_due) == 1:
-        tid, record, ask_ci = remote_due[0]
-        remote_results[tid] = _remote_checks(record, ctx, ask_ci)
-    elif remote_due:
-        with ThreadPoolExecutor(max_workers=REMOTE_WORKERS) as pool:
-            futures = [
-                pool.submit(contextvars.copy_context().run, _remote_checks, record, ctx, ask_ci)
-                for _, record, ask_ci in remote_due
-            ]
-            remote_results = {item[0]: future.result() for item, future in zip(remote_due, futures, strict=True)}
+    remote_results = _fetch_remote_checks(remote_due, ctx)
 
     for task, record, liveness, broken, row in prepared:
         ci, scanning = remote_results.get(task["id"], (None, None))

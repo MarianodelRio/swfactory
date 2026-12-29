@@ -32,7 +32,7 @@ RUNNING_STATES = frozenset({"in_progress", "in_review", "blocked", "interrupted"
 def effective_max(pilot_state: Mapping[str, Any], cfg: Mapping[str, Any]) -> tuple[int, str]:
     """Effective `max_running` and whether it came from local override or `[pilot]` config."""
     override = pilot_state.get("max_running")
-    if isinstance(override, int) and 1 <= override <= 10:
+    if isinstance(override, int) and domain_pilot.MIN_PILOT_RUNNING <= override <= domain_pilot.MAX_PILOT_RUNNING:
         return override, "override"
     return int(cfg["pilot"]["max_running"]), "config"
 
@@ -111,6 +111,95 @@ def _lead_busy(
     return row is not None and row.get("liveness") == "alive"
 
 
+def _task_pilot_fact(
+    tid: str,
+    task_def: Mapping[str, Any] | None,
+    record: State | None,
+    state: str,
+    starting: bool,
+    row: Mapping[str, Any] | None,
+    ctx: Context,
+    repo: RepoSnapshot,
+    pilot_state: Mapping[str, Any],
+    todo_order: Mapping[str, int],
+    held: Any,
+    accounts: dict[str, Any],
+    now_at: str,
+) -> domain_pilot.TaskPilotFact:
+    raw_why = row.get("why") if row is not None else None
+    if isinstance(raw_why, Mapping):
+        why_dict: Mapping[str, Any] = raw_why
+    elif task_def is not None:
+        why_dict = app_why.explain_task(
+            task_def,
+            record,
+            ctx,
+            repo=repo,
+            extras=TaskExtras(
+                liveness=row.get("liveness") if row is not None else None,
+                broken=row.get("broken_link") if row is not None else None,
+                statuses=(row.get("review_status") or {}) if row is not None else None,
+                ci=row.get("ci") if row is not None else None,
+                scanning=row.get("code_scanning") if row is not None else None,
+                pilot_held=held,
+            ),
+            at=now_at,
+            ask_ci=False,
+            ask_base=False,
+        )
+    else:
+        why_dict = {"code": "unknown", "who": "nobody", "text": "", "next": ""}
+
+    request = (pilot_state.get("merge_requests") or {}).get(tid)
+    commits = (record.get("commits") if record else None) or []
+    merge_requested = isinstance(request, Mapping) and request.get("commit") == (commits[-1] if commits else None)
+    attempt = task_cards.last_attempt(record)
+    lead_provider = (
+        str(row["agent"])
+        if row is not None and row.get("agent")
+        else (str(attempt["agent"]) if attempt.get("agent") else None)
+    )
+    can_resume = (
+        bool(row["can_resume"])
+        if row is not None and "can_resume" in row
+        else (record is not None and limits.can_resume(record, accounts))
+    )
+    limit_info: Mapping[str, Any] | None = None
+    if row is not None and isinstance(row.get("limit"), Mapping):
+        limit_info = row.get("limit")
+    elif record is not None and isinstance(record.get("limit"), Mapping):
+        limit_info = record.get("limit")
+    published_at = (
+        str(record["published_at"])
+        if record is not None and record.get("published_at")
+        else (str(row["published_at"]) if row is not None and row.get("published_at") else None)
+    )
+    ci_fix_used = (
+        bool(record.get("ci_fix"))
+        if record is not None
+        else (bool(row.get("ci_fix")) if row is not None else False)
+    )
+    in_todo = (bool(row.get("todo")) or tid in todo_order) if row is not None else (tid in todo_order)
+    return domain_pilot.TaskPilotFact(
+        id=tid,
+        state=state,
+        why_code=str(why_dict.get("code") or "unknown"),
+        why_text=str(why_dict.get("text") or ""),
+        why_msg=why_dict.get("msg"),
+        in_todo=in_todo,
+        todo_index=todo_order.get(tid),
+        merge_requested=merge_requested,
+        lead_provider=lead_provider,
+        lead_busy=_lead_busy(tid, record, row, repo.run_index),
+        can_resume=can_resume,
+        starting=starting,
+        published_at=published_at,
+        ci_fix_used=ci_fix_used,
+        limit_provider=str(limit_info["provider"]) if limit_info and limit_info.get("provider") else None,
+        limit_resets_at=str(limit_info["resets_at"]) if limit_info and limit_info.get("resets_at") else None,
+    )
+
+
 def collect_facts(
     ctx: Context,
     pilot_state: Mapping[str, Any],
@@ -129,7 +218,7 @@ def collect_facts(
             active_action=active_action,
         )
     repo = repo or read_snapshot(ctx)
-    cfg, catalog, records, run_index = repo.cfg, repo.catalog, repo.records, repo.run_index
+    cfg, catalog, records = repo.cfg, repo.catalog, repo.records
     todo_order = {tid: idx for idx, tid in enumerate(repo.planning_doc.get("todo") or []) if isinstance(tid, str)}
     landing_info = repo.landing
     accounts = repo.accounts if repo.accounts is not None else ctx.accounts()
@@ -159,77 +248,9 @@ def collect_facts(
     for tid, task_def, record, state, starting, row in items:
         if state in RUNNING_STATES or starting:
             running_count += 1
-        raw_why = row.get("why") if row is not None else None
-        if isinstance(raw_why, Mapping):
-            why_dict: Mapping[str, Any] = raw_why
-        elif task_def is not None:
-            why_dict = app_why.explain_task(
-                task_def,
-                record,
-                ctx,
-                repo=repo,
-                extras=TaskExtras(
-                    liveness=row.get("liveness") if row is not None else None,
-                    broken=row.get("broken_link") if row is not None else None,
-                    statuses=(row.get("review_status") or {}) if row is not None else None,
-                    ci=row.get("ci") if row is not None else None,
-                    scanning=row.get("code_scanning") if row is not None else None,
-                    pilot_held=held,
-                ),
-                at=now_at,
-                ask_ci=False,
-                ask_base=False,
-            )
-        else:
-            why_dict = {"code": "unknown", "who": "nobody", "text": "", "next": ""}
-
-        request = (pilot_state.get("merge_requests") or {}).get(tid)
-        commits = (record.get("commits") if record else None) or []
-        merge_requested = isinstance(request, Mapping) and request.get("commit") == (commits[-1] if commits else None)
-        attempt = task_cards.last_attempt(record)
-        lead_provider = (
-            str(row["agent"])
-            if row is not None and row.get("agent")
-            else (str(attempt["agent"]) if attempt.get("agent") else None)
-        )
-        can_resume = (
-            bool(row["can_resume"])
-            if row is not None and "can_resume" in row
-            else (record is not None and limits.can_resume(record, accounts))
-        )
-        limit_info: Mapping[str, Any] | None = None
-        if row is not None and isinstance(row.get("limit"), Mapping):
-            limit_info = row.get("limit")
-        elif record is not None and isinstance(record.get("limit"), Mapping):
-            limit_info = record.get("limit")
-        published_at = (
-            str(record["published_at"])
-            if record is not None and record.get("published_at")
-            else (str(row["published_at"]) if row is not None and row.get("published_at") else None)
-        )
-        ci_fix_used = (
-            bool(record.get("ci_fix"))
-            if record is not None
-            else (bool(row.get("ci_fix")) if row is not None else False)
-        )
-        in_todo = (bool(row.get("todo")) or tid in todo_order) if row is not None else (tid in todo_order)
-        task_facts.append(domain_pilot.TaskPilotFact(
-            id=tid,
-            state=state,
-            why_code=str(why_dict.get("code") or "unknown"),
-            why_text=str(why_dict.get("text") or ""),
-            why_msg=why_dict.get("msg"),
-            in_todo=in_todo,
-            todo_index=todo_order.get(tid),
-            merge_requested=merge_requested,
-            lead_provider=lead_provider,
-            lead_busy=_lead_busy(tid, record, row, run_index),
-            can_resume=can_resume,
-            starting=starting,
-            published_at=published_at,
-            ci_fix_used=ci_fix_used,
-            limit_provider=str(limit_info["provider"]) if limit_info and limit_info.get("provider") else None,
-            limit_resets_at=str(limit_info["resets_at"]) if limit_info and limit_info.get("resets_at") else None,
+        task_facts.append(_task_pilot_fact(
+            tid, task_def, record, state, starting, row, ctx, repo,
+            pilot_state, todo_order, held, accounts, now_at,
         ))
 
     usage_map = _provider_usage_from_snapshot(usage_entries, accounts, task_facts, at_dt)

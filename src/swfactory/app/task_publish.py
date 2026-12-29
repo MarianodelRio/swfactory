@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, cast
 
 from swfactory.adapters import git, github, hosts
@@ -120,6 +121,97 @@ def _ci_failed_next_step(task_id: str, warning: str, ctx: Context, data: dict[st
 _SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
 
 
+def _open_pr(
+    task_id: str,
+    task: dict[str, Any],
+    record: State,
+    branch: str,
+    base: str,
+    cfg: dict[str, Any],
+    ctx: Context,
+) -> tuple[PullRequest | None, list[str]]:
+    try:
+        github.gh_version(ctx.main_checkout)
+        lang = cfg["language"]["artifacts"]
+        judge = task_context.freshness_judge(record, cfg, ctx)
+        left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
+        ci_deferred = ((task_evidence.named_deferred(left_checks, left_acceptance),
+                        task_evidence.deferred_quick_passed(record))
+                       if left_checks else None)
+        body = pr_body.build(task, record, lang, deferred=ci_deferred)
+        pr = github.pr_for_branch(branch, ctx.main_checkout) or github.pr_create(
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
+            ctx.main_checkout,
+        )
+        return cast(PullRequest, pr), []
+    except FactoryError as exc:
+        if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
+            raise
+        return None, [f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself"]
+
+
+@dataclass(frozen=True)
+class _LandOutcome:
+    merged: bool
+    ci: dict[str, Any] | None
+    blocker: str | None
+    reason: str | None
+    conflicts: list[str]
+    scan: dict[str, Any] | None
+    updated_head: str | None
+    warnings: list[str]
+
+
+def _land_pr(
+    task_id: str,
+    task: dict[str, Any],
+    record: State,
+    branch: str,
+    base: str,
+    pull_request: PullRequest,
+    wait_ci: int,
+    attempts: int,
+    finished_at: str | None,
+    cfg: dict[str, Any],
+    scan_mode: str,
+    gate_out: dict[str, Any],
+    ctx: Context,
+) -> _LandOutcome:
+    warnings: list[str] = []
+    left_checks, left_acceptance = task_evidence.deferred_to_ci(
+        record, task_context.freshness_judge(record, cfg, ctx))
+    deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
+                if left_checks or left_acceptance else "")
+    landed = landing.land(
+        branch=branch, worktree=task_context.workspace_path(record), number=pull_request["number"],
+        minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
+        task_id=task_id, deferred=deferred, proven=finished_at,
+        checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
+        gate=_merge_gate(
+            lambda: _changed(task_id, attempts, pull_request["number"], ctx),
+            lambda: _uncovered(task_id, finished_at, branch, base, pull_request["number"], ctx),
+            _incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
+            gate_out),
+        on_update=lambda commit: _record_base_merge(task_id, commit, ctx),
+        pushed_ago=_published_ago(record))
+    blocker = landed.reason
+    reason = gate_out.get("uncovered") or landed.code
+    if reason == "review_gate" and gate_out.get("review_of_incoming", {}).get("started"):
+        reason = "incoming_review"
+    if landed.updated:
+        warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
+                        "recorded so far ran on the previous commit")
+    if not landed.merged and landed.ci and landed.ci.get("status") == "failed" and blocker:
+        blocker = _ci_failed_next_step(task_id, blocker, ctx)
+    if blocker:
+        warnings.append(blocker)
+    return _LandOutcome(
+        merged=landed.merged, ci=landed.ci, blocker=blocker, reason=reason,
+        conflicts=landed.conflicts, scan=landed.code_scanning,
+        updated_head=landed.updated, warnings=warnings,
+    )
+
+
 def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "done" and (pr := record.get("pull_request")) and not pr.get("closed"):
@@ -143,25 +235,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     branch = ws["branch"]
     git.push_branch(branch, ctx.main_checkout)
 
-    warnings: list[str] = []
-    pull_request = None
-    try:
-        github.gh_version(ctx.main_checkout)
-        lang = task_context.task_config(ctx)["language"]["artifacts"]
-        judge = task_context.freshness_judge(record, task_context.task_config(ctx), ctx)
-        left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
-        ci_deferred = ((task_evidence.named_deferred(left_checks, left_acceptance),
-                        task_evidence.deferred_quick_passed(record))
-                       if left_checks else None)
-        body = pr_body.build(task, record, lang, deferred=ci_deferred)
-        pull_request = github.pr_for_branch(branch, ctx.main_checkout) or github.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
-            ctx.main_checkout
-        )
-    except FactoryError as exc:
-        if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
-            raise
-        warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
+    cfg = task_context.task_config(ctx)
+    pull_request, warnings = _open_pr(task_id, task, record, branch, base, cfg, ctx)
 
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
@@ -169,7 +244,6 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     reason: str | None = None  # why it did not merge, as a fixed code
     conflicts: list[str] = []
     scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
-    cfg = task_context.task_config(ctx)
     scan_mode = str(cfg["git"]["code_scanning"])
     gate_out: dict[str, Any] = {}
 
@@ -177,7 +251,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
-        state["pull_request"] = cast(PullRequest, pull_request) if pull_request else state.get("pull_request")
+        state["pull_request"] = pull_request if pull_request else state.get("pull_request")
         state["published_at"] = state.get("published_at") or now()  # the first time: merge order
         state.pop("merge_failed", None)  # this attempt decides again
         if pull_request and head:  # when this commit and this PR were first published: its CI starts then
@@ -192,8 +266,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
         warnings += hosts.link_pull_request(task_context.workspace_path(record), pull_request["number"])
         commits = record.get("commits") or []
         finished_at = commits[-1] if commits else None
-        if (finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
-                and record.get("evidence_commit") != finished_at):
+        if finished_at and finished_at == head and record.get("evidence_commit") != finished_at:
             mark_warnings = mark_proven(finished_at, _proven_words(record), ctx)
             warnings += mark_warnings
             if not mark_warnings:
@@ -208,36 +281,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             reason, blocker = uncovered
             warnings.append(blocker)
         elif merge:
-            left_checks, left_acceptance = task_evidence.deferred_to_ci(
-                record, task_context.freshness_judge(record, task_context.task_config(ctx), ctx))
-            deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
-                        if left_checks or left_acceptance else "")
-            landed = landing.land(
-                branch=branch, worktree=task_context.workspace_path(record), number=pull_request["number"],
-                minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
-                task_id=task_id, deferred=deferred, proven=finished_at,
-                checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
-                gate=_merge_gate(
-                    lambda: _changed(task_id, attempts, pull_request["number"], ctx),
-                    lambda: _uncovered(task_id, finished_at, branch, base, pull_request["number"], ctx),
-                    _incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
-                    gate_out),
-                on_update=lambda commit: _record_base_merge(task_id, commit, ctx),
-                pushed_ago=_published_ago(record))
-            merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
-            reason = gate_out.get("uncovered") or landed.code
-            if reason == "review_gate" and gate_out.get("review_of_incoming", {}).get("started"):
-                reason = "incoming_review"
-            scan = landed.code_scanning
-            if landed.updated:
-                warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
-                                "recorded so far ran on the previous commit")
-            if not merged and ci and ci.get("status") == "failed" and blocker:
-                blocker = _ci_failed_next_step(task_id, blocker, ctx)
-            if blocker:
-                warnings.append(blocker)
+            outcome = _land_pr(
+                task_id, task, record, branch, base, pull_request, wait_ci, attempts,
+                finished_at, cfg, scan_mode, gate_out, ctx,
+            )
+            merged, ci, blocker = outcome.merged, outcome.ci, outcome.blocker
+            reason, conflicts, scan = outcome.reason, outcome.conflicts, outcome.scan
+            warnings += outcome.warnings
+            if outcome.updated_head:
+                head = outcome.updated_head
         if scan is None and scan_mode != "off" and not merged:
-            head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
             scan = github.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout,
                                             task_remote_checks.CI_TIMEOUT_SHOW, head=head)
         if merged:
@@ -311,6 +364,38 @@ def _published_ago(record: State) -> float | None:
     return None if at is None else max(0.0, time.time() - at.timestamp())
 
 
+def _start_incoming_review(
+    task_id: str,
+    base: str,
+    incoming: list[str],
+    reasons: list[str],
+    ctx: Context,
+    warnings: list[str],
+    out: dict[str, Any],
+) -> str:
+    run_id: str | None = None
+    started = False
+    try:
+        started_data, start_warnings = reviews.start(task_id, None, ctx)
+        warnings.extend(start_warnings)
+        run_id = str(started_data["review_id"])
+        started = bool(started_data.get("launched")) or bool(started_data.get("reused"))
+    except FactoryError as exc:
+        warnings.append(exc.message)
+    out["review_of_incoming"] = {
+        "incoming": incoming,
+        "reasons": reasons,
+        "run": run_id,
+        "started": started,
+    }
+    files = ", ".join(incoming[:5]) + (f" and {len(incoming) - 5} more" if len(incoming) > 5 else "")
+    if started:
+        return (f"code in files this task changed came in from {base} since its review ({files}): "
+                "a review of only that has started; publish again when it passes")
+    return (f"code in files this task changed came in from {base} since its review ({files}): "
+            f"start a review of only that with swfactory task review {task_id}, then publish again")
+
+
 def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str,
                    cfg: dict[str, Any], ctx: Context, warnings: list[str],
                    out: dict[str, Any]) -> Callable[[str], str | None] | None:
@@ -331,28 +416,9 @@ def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str
             judge = task_context.freshness_judge(current, cfg, ctx)
             decision = judge(last_run["commit"]) if judge else None
             if decision is not None and decision.review == "repeat_incoming":
-                run_id: str | None = None
-                started = False
-                try:
-                    started_data, start_warnings = reviews.start(task_id, None, ctx)
-                    warnings.extend(start_warnings)
-                    run_id = str(started_data["review_id"])
-                    started = bool(started_data.get("launched")) or bool(started_data.get("reused"))
-                except FactoryError as exc:
-                    warnings.append(exc.message)
-                out["review_of_incoming"] = {
-                    "incoming": decision.incoming,
-                    "reasons": decision.reasons,
-                    "run": run_id,
-                    "started": started,
-                }
-                files = ", ".join(decision.incoming[:5]) + (
-                    f" and {len(decision.incoming) - 5} more" if len(decision.incoming) > 5 else "")
-                if started:
-                    return (f"code in files this task changed came in from {base} since its review ({files}): "
-                            "a review of only that has started; publish again when it passes")
-                return (f"code in files this task changed came in from {base} since its review ({files}): "
-                        f"start a review of only that with swfactory task review {task_id}, then publish again")
+                return _start_incoming_review(
+                    task_id, base, list(decision.incoming), list(decision.reasons), ctx, warnings, out,
+                )
         # Only a review of what came in stops the merge here; any other review state was settled by
         # finish and merges as before.
         delta = last_run.get("delta") if last_run is not None else None

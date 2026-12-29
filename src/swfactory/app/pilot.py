@@ -34,6 +34,7 @@ __all__ = [
     "facts_from_snapshot",
     "pause_on_board_start",
     "request_merge",
+    "retry",
     "set_mode",
     "set_paused",
     "status",
@@ -44,10 +45,7 @@ ACTIVITY_OUTCOMES = frozenset({"done", "held", "failed", "requested", "mode"})
 ACTIVITY_LIMIT = 20
 
 
-def activity_log(state_dir: Path, limit: int = ACTIVITY_LIMIT) -> list[dict[str, Any]]:
-    """Fact entries from `pilot-log.jsonl` (newest first): actions taken, mode changes, holds,
-    failures, merge requests and engine errors; omits `waiting`, `skipped` and routine engine chatter."""
-    entries = store_pilot.read_log(state_dir, limit=None)
+def _activity_from_entries(entries: Sequence[dict[str, Any]], limit: int = ACTIVITY_LIMIT) -> list[dict[str, Any]]:
     facts: list[dict[str, Any]] = []
     for entry in reversed(entries):
         outcome = entry.get("outcome")
@@ -56,6 +54,12 @@ def activity_log(state_dir: Path, limit: int = ACTIVITY_LIMIT) -> list[dict[str,
             if len(facts) >= limit:
                 break
     return facts
+
+
+def activity_log(state_dir: Path, limit: int = ACTIVITY_LIMIT) -> list[dict[str, Any]]:
+    """Fact entries from `pilot-log.jsonl` (newest first): actions taken, mode changes, holds,
+    failures, merge requests and engine errors; omits `waiting`, `skipped` and routine engine chatter."""
+    return _activity_from_entries(store_pilot.read_log(state_dir, limit=None), limit=limit)
 
 
 def _pilot_next(
@@ -90,6 +94,7 @@ def board_payload(
     engine = store_pilot.engine_status(ctx.store.root)
     if warning and not engine.get("error"):
         engine = {**engine, "error": warning}
+    entries = store_pilot.read_log(ctx.store.root, limit=None)
     return {
         "mode": pilot_state["mode"],
         "paused": pilot_state["paused"],
@@ -105,8 +110,8 @@ def board_payload(
             "last_tick_at": engine["last_tick_at"],
             "error": engine["error"],
         },
-        "recent": store_pilot.read_log(ctx.store.root, limit=20),
-        "activity": activity_log(ctx.store.root),
+        "recent": entries[-ACTIVITY_LIMIT:],
+        "activity": _activity_from_entries(entries),
     }
 
 
@@ -183,6 +188,52 @@ def status_summary(
     }
 
 
+def _validate_mode_change(
+    ctx: Context,
+    mode: str,
+    *,
+    max_running: int | None,
+    quota_threshold: int | None,
+    confirm: bool,
+    pilot_state: Mapping[str, Any],
+    cfg: Mapping[str, Any],
+) -> None:
+    if mode not in domain_pilot.MODES:
+        raise FactoryError("usage_error", f"mode must be one of {', '.join(domain_pilot.MODES)}", EXIT_USAGE,
+                           next="swfactory pilot mode --help")
+    if mode == "autopilot" and not confirm and pilot_state.get("mode") != "autopilot":
+        said = say("Autopilot merges pull requests on its own; pass --confirm to turn it on.")
+        raise FactoryError("confirm_required", str(said["text"]), EXIT_PRECONDITION,
+                           next="swfactory pilot mode autopilot --confirm")
+    if (max_running is not None
+            and not domain_pilot.MIN_PILOT_RUNNING <= max_running <= domain_pilot.MAX_PILOT_RUNNING):
+        raise FactoryError("usage_error",
+                           f"max_running must be between {domain_pilot.MIN_PILOT_RUNNING} and "
+                           f"{domain_pilot.MAX_PILOT_RUNNING}",
+                           EXIT_USAGE, next="swfactory pilot mode --help")
+    if (quota_threshold is not None
+            and not domain_pilot.MIN_QUOTA_THRESHOLD <= quota_threshold <= domain_pilot.MAX_QUOTA_THRESHOLD):
+        raise FactoryError("usage_error",
+                           f"quota_threshold must be between {domain_pilot.MIN_QUOTA_THRESHOLD} and "
+                           f"{domain_pilot.MAX_QUOTA_THRESHOLD}",
+                           EXIT_USAGE, next="swfactory pilot mode --help")
+    if mode == "autopilot" and task_context.opener(ctx).name == "manual":
+        raise FactoryError(
+            "manual_opener",
+            "Autopilot cannot start when [terminal] open resolves to 'manual'",
+            EXIT_PRECONDITION,
+            next="configure [terminal] open in .factory/config.toml (or start Orca / a terminal)",
+        )
+    if mode == "autopilot" and not (pilot_state.get("lead") or cfg["agents"]["lead"]):
+        raise FactoryError(
+            "lead_missing",
+            "Autopilot needs to know which agent starts the tasks",
+            EXIT_PRECONDITION,
+            next='choose it in the board\'s ⚙ Config, or set .factory/config.toml: [agents] lead = "claude" '
+                 "(or codex, antigravity)",
+        )
+
+
 def set_mode(
     ctx: Context,
     mode: str,
@@ -193,38 +244,13 @@ def set_mode(
     changed_by: str = "cli",
 ) -> tuple[dict[str, Any], list[str]]:
     """Switch the mode (`copilot` | `autopilot`); `autopilot` requires `confirm=True`."""
-    if mode not in domain_pilot.MODES:
-        raise FactoryError("usage_error", f"mode must be one of {', '.join(domain_pilot.MODES)}", EXIT_USAGE,
-                           next="swfactory pilot mode --help")
-    if mode == "autopilot" and not confirm and store_pilot.read(ctx.store.root).get("mode") != "autopilot":
-        said = say("Autopilot merges pull requests on its own; pass --confirm to turn it on.")
-        raise FactoryError("confirm_required", str(said["text"]), EXIT_PRECONDITION,
-                           next="swfactory pilot mode autopilot --confirm")
-    if max_running is not None and not 1 <= max_running <= 10:
-        raise FactoryError("usage_error", "max_running must be between 1 and 10", EXIT_USAGE,
-                           next="swfactory pilot mode --help")
-    if quota_threshold is not None and not 50 <= quota_threshold <= 100:
-        raise FactoryError("usage_error", "quota_threshold must be between 50 and 100", EXIT_USAGE,
-                           next="swfactory pilot mode --help")
-    if mode == "autopilot" and task_context.opener(ctx).name == "manual":
-        raise FactoryError(
-            "manual_opener",
-            "Autopilot cannot start when [terminal] open resolves to 'manual'",
-            EXIT_PRECONDITION,
-            next="configure [terminal] open in .factory/config.toml (or start Orca / a terminal)",
-        )
-
+    pilot_state, load_warning = store_pilot.load(ctx.store.root)
     cfg = task_context.task_config(ctx)
-    if mode == "autopilot" and not (store_pilot.read(ctx.store.root).get("lead") or cfg["agents"]["lead"]):
-        raise FactoryError(
-            "lead_missing",
-            "Autopilot needs to know which agent starts the tasks",
-            EXIT_PRECONDITION,
-            next='choose it in the board\'s ⚙ Config, or set .factory/config.toml: [agents] lead = "claude" '
-                 "(or codex, antigravity)",
-        )
-
-    broken = store_pilot.load(ctx.store.root)[1] if mode == "copilot" else None
+    _validate_mode_change(
+        ctx, mode, max_running=max_running, quota_threshold=quota_threshold,
+        confirm=confirm, pilot_state=pilot_state, cfg=cfg,
+    )
+    broken = load_warning if mode == "copilot" else None
     settings_only = False
     changed: list[tuple[str, Said]] = []
 

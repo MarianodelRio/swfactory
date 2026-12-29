@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib import resources
 from itertools import takewhile
 from pathlib import Path
@@ -286,6 +287,148 @@ def _keep_notes(error: FactoryError, delivered: list[dict[str, Any]]) -> None:
     error.details = [*error.details, *(f"note from the person: {note['text']}" for note in delivered)]
 
 
+@dataclass(frozen=True)
+class _ValidatedStart:
+    agent: str
+    agent_source: str | None
+    attempt: dict[str, Any]
+    model: str | None
+    effort: str | None
+    warnings: list[str]
+    last_behavior: str
+    text: str
+    definition: dict[str, Any]
+    commit: str
+    base_commit: str
+    empty_diff: bool
+
+
+def _validate_review_start(
+    task_id: str, task: dict[str, Any], record: State, agent: str | None, cfg: dict[str, Any],
+    cwd: Path, judge: Callable[..., freshness.Decision] | None, allow_empty_diff: bool, ctx: Context,
+) -> _ValidatedStart:
+    if not task["approved"]:
+        raise proof.invalid("approve the current design before requesting a review")
+    attempt = record["attempts"][-1]
+    resolved_agent, agent_source = reviewers.resolve_reviewer(
+        agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
+    if not resolved_agent:
+        raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
+    all_runs = review_status.review_runs_of(record)
+    has_active = any(r["status"] in task_states.UNFINISHED_RUNS for r in all_runs)
+    if record["state"] == "to_merge" and not has_active:
+        completed = [r for r in all_runs if r["status"] == "completed"]
+        if (last_run := (completed[-1] if completed else None)) is None or (
+                last_report := review_status.review_report(record, last_run["id"])) is None or (
+                last_report.get("historical") or last_report["verdict"] != "pass"
+                or not cwd.is_dir() or judge is None or judge(last_run["commit"]).review != "repeat_incoming"):
+            task_states.reject(record, "review", "nothing new to review")
+    # Always the reviewer's model, never the lead's.
+    model, effort, warnings = models.for_role(cfg, str(resolved_agent), "reviewer", Path.home(),
+                                              task_context.orca_in_use(ctx))
+    if not has_active:  # reusing one launches nothing
+        limits.check_reviewer(str(resolved_agent), ctx)
+    if not git.is_clean(cwd):
+        raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION,
+                           next=f"commit them, then swfactory task review {task_id}")
+    base = ctx.base_or_raise()
+    last_behavior = git.last_code_commit(base, cwd, cfg)
+    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
+    parsed = parse_design(text, task["change"], designs.known_tasks(ctx.changes_dir, task["change"]), cfg["checks"])
+    definition = next((t for t in parsed["tasks"] if t["id"] == task_id), None)
+    if definition != design_model.definition(task):
+        raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
+    if record["state"] != "to_merge":
+        if unproven := task_evidence.check_problems(task, record, last_behavior, cwd, cfg, ctx):
+            raise FactoryError("verify_needed", f"verify {task_id} before a review: its checks do not prove the "
+                               "current code", EXIT_PRECONDITION, unproven, next=f"swfactory task verify {task_id}")
+        if outdated := task_evidence.outdated_manual_evidence(task, record, last_behavior, cwd, ctx):
+            message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
+                       "--manual (--refresh --reason, or new --evidence) before the review")
+            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
+                               next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
+    commit, base_commit = git.run(["rev-parse", "HEAD"], cwd), git.merge_base(base, cwd)
+    empty_diff = not git.has_diff(base_commit, commit, cwd)
+    if empty_diff and not allow_empty_diff:
+        raise FactoryError("review_empty_diff",
+                           f"nothing to review: the work of {task_id} is already on {base} (for example merged "
+                           "outside the Factory) or its branch has no commits; to review the tree as it is, "
+                           "use --allow-empty-diff", EXIT_PRECONDITION)
+    return _ValidatedStart(str(resolved_agent), agent_source, dict(attempt), model, effort, warnings,
+                           last_behavior, text, cast(dict[str, Any], definition), commit, base_commit, empty_diff)
+
+
+def _build_review_run(
+    task_id: str, task: dict[str, Any], record: State, info: _ValidatedStart,
+    cwd: Path, judge: Callable[..., freshness.Decision] | None, cfg: dict[str, Any], whole: bool, ctx: Context,
+) -> ReviewRun:
+    evidence = set((checks_rec.get("evidence") or {}).values()) if (checks_rec := record.get("checks")) else set()
+    evidence.update(ev for e in record.get("acceptance", {}).values() if (ev := e.get("evidence")))
+    evidence = {p for p in evidence if (ctx.store.root / p).is_file()}
+    # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
+    run: ReviewRun = {
+        "id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": info.agent, "agent_source": info.agent_source,
+        "model": info.model, "effort": info.effort, "attempt": info.attempt["id"], "commit": info.commit,
+        "base_commit": info.base_commit, "design_digest": design_model.digest(info.text),
+        "status": "reserved", "requested_at": now(), "agent_run": None,
+        "design_snapshot": _snapshot(task_id, info.text, ctx),
+        "requirements": proof.requirements(info.text, task), "task_definition": info.definition,
+        "verification_digest": verification.digest(verification.plan(task, cfg["checks"])),
+        "policy_digest": file_policy.digest(cfg), "evidence": sorted(evidence) + [f"git:{info.commit}"],
+        "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
+        "acceptance_status": {
+            key: (value.get("status")
+                  if record["state"] == "to_merge"
+                  or task_evidence.covers_behavior(value, info.last_behavior, cwd, judge) else "stale")
+            for key, value in record["acceptance"].items()},
+        "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0),
+    }
+    if info.empty_diff:
+        run["empty_diff"] = True
+    if record["state"] != "to_merge" and review_status.is_integration(task, ctx):
+        run["integration"] = True
+    if delta := (None if (whole and record["state"] != "to_merge") else _delta(run, record, cwd, judge)):
+        run["delta"] = delta
+    if record["state"] == "to_merge" and not (delta and delta.get("incoming")):
+        # waiting to be merged, only what came in from the base is reviewed: never the whole task again
+        task_states.reject(record, "review", "nothing new to review")
+    return run
+
+
+def _spawn_reviewer(
+    task_id: str, record: State, run: ReviewRun, info: _ValidatedStart, prompt: str,
+    cfg: dict[str, Any], cwd: Path, delivered: list[dict[str, Any]], ctx: Context,
+) -> tuple[dict[str, Any], list[str]]:
+    report_file(ctx.store.root, run["id"]).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        where = task_context.opener(ctx)
+    except FactoryError as exc:
+        update_run(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
+        _keep_notes(exc, delivered)
+        raise
+    subject: RunSubject = {"kind": "task", "id": task_id}
+    mcp = cfg["agents"]["mcp"]
+    warnings = agents.warnings(info.agent, mcp, cwd)
+    try:
+        spec = runs.RunSpec(subject, "reviewer", info.agent, prompt, str(cwd),
+                            f"{task_context.short_id(task_id)} · review", info.model, info.effort,
+                            review_id=run["id"], attempt=info.attempt["id"],
+                            setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
+        started = spawn.start(ctx.store.root, spec, where)
+    except FactoryError as exc:
+        # Only an opener that did not confirm leaves it unknown; one that failed did not open.
+        status = "launch_unknown" if exc.unconfirmed else "launch_failed"
+        fields: dict[str, Any] = {"status": status, "error": exc.message}
+        if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
+                                                              review_id=run["id"])):
+            fields["agent_run"] = found["id"]  # its launcher may still start
+        update_run(task_id, run["id"], fields, ctx)
+        _keep_notes(exc, delivered)
+        raise
+    update_run(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
+    return {"agent_run": started["id"], **spawn.receipt(started)}, warnings
+
+
 def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
           whole: bool = False) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
@@ -297,104 +440,14 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     cfg = task_context.task_config(ctx)
     delivered: list[dict[str, Any]] = []
     if record["state"] == "in_progress" and any(n.get("pause") and not n["read"] for n in record["notes"]):
-
-        def pause(state: State) -> State:
-            return task_states.deliver_notes(state, delivered) if state["state"] == "in_progress" else state
-
-        return _paused(task, ctx.store.update_task(task_id, pause, "submit"), delivered, ctx)
-    if not task["approved"]:
-        raise proof.invalid("approve the current design before requesting a review")
-    attempt = record["attempts"][-1]
-    agent, agent_source = reviewers.resolve_reviewer(agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
-    if not agent:
-        raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
-    if record["state"] == "to_merge":
-        cwd_check = task_context.workspace_path(record)
-        judge_check = task_context.freshness_judge(record, cfg, ctx)
-        active_runs = [r for r in review_status.review_runs_of(record)
-                       if r["status"] in task_states.UNFINISHED_RUNS]
-        if not active_runs:
-            completed = [r for r in review_status.review_runs_of(record) if r["status"] == "completed"]
-            last_run = completed[-1] if completed else None
-            last_report = review_status.review_report(record, last_run["id"]) if last_run else None
-            if (last_run is None or last_report is None or last_report.get("historical")
-                    or last_report["verdict"] != "pass" or not cwd_check.is_dir() or judge_check is None
-                    or judge_check(last_run["commit"]).review != "repeat_incoming"):
-                task_states.reject(record, "review", "nothing new to review")
-    # Always the reviewer's model, never the lead's.
-    model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), task_context.orca_in_use(ctx))
-    if not any(r["status"] in task_states.UNFINISHED_RUNS
-               for r in review_status.review_runs_of(record)):  # reusing one launches nothing
-        limits.check_reviewer(str(agent), ctx)
-    cwd = task_context.workspace_path(record)
-    if not git.is_clean(cwd):
-        raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION,
-                           next=f"commit them, then swfactory task review {task_id}")
-    base = ctx.base_or_raise()
-    last_behavior = git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(record, cfg, ctx)
-    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
-    parsed = parse_design(text, task["change"], designs.known_tasks(ctx.changes_dir, task["change"]),
-                                 cfg["checks"])
-    definition = next((t for t in parsed["tasks"] if t["id"] == task_id), None)
-    if definition != design_model.definition(task):
-        raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
-    required = proof.requirements(text, task)
-    plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
-    if record["state"] != "to_merge":
-        unproven = task_evidence.check_problems(task, record, last_behavior, cwd, cfg, ctx)
-        if unproven:
-            raise FactoryError("verify_needed", f"verify {task_id} before a review: its checks do not prove the "
-                               "current code", EXIT_PRECONDITION, unproven, next=f"swfactory task verify {task_id}")
-        outdated = task_evidence.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
-        if outdated:
-            message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
-                       "--manual (--refresh --reason, or new --evidence) before the review")
-            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
-                               next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
-    checks_rec = record.get("checks")
-    evidence = set((checks_rec.get("evidence") or {}).values()) if checks_rec else set()
-    evidence.update(ev for e in record.get("acceptance", {}).values() if (ev := e.get("evidence")))
-    evidence = {p for p in evidence if (ctx.store.root / p).is_file()}
-    commit = git.run(["rev-parse", "HEAD"], cwd)
-    base_commit = git.merge_base(base, cwd)
-    empty_diff = not git.has_diff(base_commit, commit, cwd)
-    if empty_diff and not allow_empty_diff:
-        raise FactoryError("review_empty_diff",
-                           f"nothing to review: the work of {task_id} is already on {base} (for example merged "
-                           "outside the Factory) or its branch has no commits; to review the tree as it is, "
-                           "use --allow-empty-diff", EXIT_PRECONDITION)
-    snapshot = _snapshot(task_id, text, ctx)
-    # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
-    run: ReviewRun = {
-        "id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent, "agent_source": agent_source,
-        "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
-        "base_commit": base_commit, "design_digest": design_model.digest(text),
-        "status": "reserved", "requested_at": now(), "agent_run": None,
-        "design_snapshot": snapshot, "requirements": required,
-        "task_definition": cast(dict[str, Any], definition),
-        "verification_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
-        "evidence": sorted(evidence),
-        "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
-        "acceptance_status": {
-            key: (value.get("status")
-                  if record["state"] == "to_merge" or task_evidence.covers_behavior(value, last_behavior, cwd, judge)
-                  else "stale")
-            for key, value in record["acceptance"].items()},
-        "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0),
-    }
-    run["evidence"].append(f"git:{run['commit']}")
-    if empty_diff:
-        run["empty_diff"] = True
-    if record["state"] != "to_merge" and review_status.is_integration(task, ctx):
-        run["integration"] = True
-    delta = None if (whole and record["state"] != "to_merge") else _delta(run, record, cwd, judge)
-    if delta:
-        run["delta"] = delta
-    if record["state"] == "to_merge" and not (delta and delta.get("incoming")):
-        # waiting to be merged, only what came in from the base is reviewed: never the whole task again
-        task_states.reject(record, "review", "nothing new to review")
-    selected: ReviewRun = cast(ReviewRun, {})
+        return _paused(task, ctx.store.update_task(
+            task_id, lambda s: task_states.deliver_notes(s, delivered) if s["state"] == "in_progress" else s, "submit",
+        ), delivered, ctx)
+    cwd, judge = task_context.workspace_path(record), task_context.freshness_judge(record, cfg, ctx)
+    info = _validate_review_start(task_id, task, record, agent, cfg, cwd, judge, allow_empty_diff, ctx)
+    warnings = info.warnings
+    run = _build_review_run(task_id, task, record, info, cwd, judge, cfg, whole, ctx)
+    delta, selected = run.get("delta"), cast(ReviewRun, {})
 
     def reserve(state: State) -> State:
         if state["state"] not in ("in_progress", "in_review", "to_merge"):
@@ -437,44 +490,15 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     prompt = _launch_prompt(task, selected,
                             review_status.review_report(reserved, since["from_run"]) if since else None, cwd, ctx)
     data: dict[str, Any] = {
-        "task": task_id, "agent": selected["agent"], "model": selected["model"],
-            "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected,
-            "notes": delivered, "paused": False,
-            "next_step": f"swfactory task wait {task_id} --review {selected['id']} --timeout 1800 --json"}
-    if since:
-        data["delta"] = since
+        "task": task_id, "agent": selected["agent"], "model": selected["model"], "review_id": selected["id"],
+        "prompt": prompt, "launched": False, "run": selected, "notes": delivered, "paused": False,
+        "next_step": f"swfactory task wait {task_id} --review {selected['id']} --timeout 1800 --json",
+        **({"delta": since} if since else {})}
     if selected["id"] != run["id"]:
         return {**data, "reused": True}, warnings
-    report_file(ctx.store.root, run["id"]).parent.mkdir(parents=True, exist_ok=True)
-    try:
-        where = task_context.opener(ctx)
-    except FactoryError as exc:
-        update_run(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
-        _keep_notes(exc, delivered)
-        raise
-    subject: RunSubject = {"kind": "task", "id": task_id}
-    mcp = cfg["agents"]["mcp"]
-    warnings += agents.warnings(str(agent), mcp, cwd)
-    try:
-        spec = runs.RunSpec(subject, "reviewer", str(agent), prompt, str(cwd),
-                            f"{task_context.short_id(task_id)} · review", model, effort,
-                            review_id=run["id"], attempt=attempt["id"],
-                            setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
-        started = spawn.start(ctx.store.root, spec, where)
-    except FactoryError as exc:
-        # Only an opener that did not confirm leaves it unknown; one that failed did not open.
-        status = "launch_unknown" if exc.unconfirmed else "launch_failed"
-        fields: dict[str, Any] = {"status": status, "error": exc.message}
-        if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
-                                                              review_id=run["id"])):
-            fields["agent_run"] = found["id"]  # its launcher may still start
-        update_run(task_id, run["id"], fields, ctx)
-        _keep_notes(exc, delivered)
-        raise
-    receipt = {"agent_run": started["id"], **spawn.receipt(started)}
-    update_run(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
-    sent = _find(ctx.store.read_task(task_id) or empty_state(task_id), run["id"])
-    return {**data, "launched": True, **receipt, "run": sent}, warnings
+    receipt, launch_warnings = _spawn_reviewer(task_id, record, run, info, prompt, cfg, cwd, delivered, ctx)
+    return {**data, "launched": True, **receipt,
+            "run": _find(ctx.store.read_task(task_id) or empty_state(task_id), run["id"])}, warnings + launch_warnings
 
 
 def update_run(task_id: str, run_id: str, fields: dict[str, Any], ctx: Context) -> None:

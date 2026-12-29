@@ -47,6 +47,38 @@ class Result:
     code: str | None = None  # why it did not merge, as a fixed code (`ci_pending`, `turn_busy`, `base_moved`...)
 
 
+@dataclass(frozen=True)
+class _LandRequest:
+    branch: str
+    worktree: Path | None
+    number: int
+    base: str
+    main: Path
+    state_root: Path
+    task_id: str | None
+    deferred: str
+    proven: str | None
+    checks: Callable[[Path], dict[str, Any]] | None
+    pushed: float | None
+    deadline: float
+    code_scanning: str = "off"
+    gate: Callable[[str], str | None] | None = None
+    on_update: Callable[[str], None] | None = None
+
+
+def _fetch_tip(branch: str, upstream: str, number: int, main: Path, *, updated: str | None = None) -> str | Result:
+    try:
+        git.fetch(main)
+    except FactoryError as exc:
+        return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
+                      "publish again", updated=updated, code="fetch_failed")
+    tip = git.commit_of(f"refs/heads/{branch}", main)
+    if tip is None or not git.ref_exists(upstream, main):
+        return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here",
+                      updated=updated, code="branch_missing")
+    return tip
+
+
 def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base: str, main_checkout: Path,
          state_root: Path, task_id: str | None = None, deferred: str = "",
          proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None,
@@ -68,15 +100,9 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
     deadline = started + minutes * 60
     pushed = None if pushed_ago is None else started - pushed_ago
     upstream = f"origin/{base}"
-    try:
-        git.fetch(main_checkout)
-    except FactoryError as exc:
-        return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
-                      "publish again", code="fetch_failed")
-    tip = git.commit_of(f"refs/heads/{branch}", main_checkout)
-    if tip is None or not git.ref_exists(upstream, main_checkout):
-        return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here",
-                      code="branch_missing")
+    tip = _fetch_tip(branch, upstream, number, main_checkout)
+    if isinstance(tip, Result):
+        return tip
     if git.is_ancestor(upstream, tip, main_checkout):
         # Up to date with the base: wait for CI outside the turn so other merges are not blocked.
         ci, error = _wait_for_ci(number, tip, deadline, main_checkout, pushed)
@@ -84,11 +110,16 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
             return Result(False, blocker, ci=ci, commit=tip, code=_ci_code(ci))
     who = task_id or branch
     again = f"swfactory task publish {task_id}" if task_id else "the publish command"
+    req = _LandRequest(
+        branch=branch, worktree=worktree, number=number, base=base, main=main_checkout,
+        state_root=state_root, task_id=task_id, deferred=deferred, proven=proven,
+        checks=checks, pushed=pushed, deadline=deadline, code_scanning=code_scanning,
+        gate=gate, on_update=on_update,
+    )
     while True:
         with locks.landing_turn(state_root, who) as (held, holder):
             if held:
-                return _land(branch, worktree, number, base, main_checkout, state_root, task_id, deferred,
-                             proven, checks, pushed, deadline, code_scanning, gate, on_update)
+                return _land(req)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             by = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
@@ -98,69 +129,64 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
         time.sleep(min(TURN_POLL_SECONDS, remaining))
 
 
-def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path, state_root: Path,
-          task_id: str | None, deferred: str, proven: str | None,
-          checks: Callable[[Path], dict[str, Any]] | None, pushed: float | None, deadline: float,
-          code_scanning: str = "off", gate: Callable[[str], str | None] | None = None,
-          on_update: Callable[[str], None] | None = None) -> Result:
-    upstream = f"origin/{base}"
+def _land(req: _LandRequest) -> Result:
+    upstream = f"origin/{req.base}"
     updated: str | None = None
+    pushed = req.pushed
+    proven = req.proven
     while True:
-        try:
-            git.fetch(main)
-        except FactoryError as exc:
-            return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
-                          "publish again", updated=updated, code="fetch_failed")
-        tip = git.commit_of(f"refs/heads/{branch}", main)
-        if tip is None or not git.ref_exists(upstream, main):
-            return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here",
-                          updated=updated, code="branch_missing")
-        if not git.is_ancestor(upstream, tip, main):
-            outcome = _update(branch, worktree, number, upstream, task_id, state_root, on_update)
+        tip = _fetch_tip(req.branch, upstream, req.number, req.main, updated=updated)
+        if isinstance(tip, Result):
+            return tip
+        if not git.is_ancestor(upstream, tip, req.main):
+            outcome = _update(req.branch, req.worktree, req.number, upstream, req.task_id,
+                              req.state_root, req.on_update)
             if isinstance(outcome, Result):
                 outcome.updated = updated
                 outcome.code = outcome.code or "update_failed"
                 return outcome
             tip, updated, pushed = outcome, outcome, time.monotonic()
-        ci, error = _wait_for_ci(number, tip, deadline, main, pushed)
-        blocker = _ci_blocker(number, ci, error, deferred)
+        ci, error = _wait_for_ci(req.number, tip, req.deadline, req.main, pushed)
+        blocker = _ci_blocker(req.number, ci, error, req.deferred)
         if blocker:
             return Result(False, blocker, ci=ci, updated=updated, commit=tip, code=_ci_code(ci))
-        if ci is not None and ci["status"] == "none" and checks is not None and tip != proven:
-            if stop := _check(number, tip, worktree, checks, task_id, state_root):
+        if ci is not None and ci["status"] == "none" and req.checks is not None and tip != proven:
+            if stop := _check(req.number, tip, req.worktree, req.checks, req.task_id, req.state_root):
                 return Result(False, stop, ci=ci, updated=updated, commit=tip, code="checks_failed")
             proven = tip
         try:
-            git.fetch(main)
-            moved = not git.is_ancestor(upstream, tip, main)
+            git.fetch(req.main)
+            moved = not git.is_ancestor(upstream, tip, req.main)
         except FactoryError as exc:
-            return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
+            return Result(False, f"PR #{req.number} was not merged: origin could not be fetched ({exc.message}); "
                           "publish again", ci=ci, updated=updated, commit=tip, code="fetch_failed")
         if moved:
-            if time.monotonic() >= deadline:
-                return Result(False, f"PR #{number} was not merged: {upstream} moved meanwhile, so what was tested is "
-                              "no longer what would be merged; publish again (add --wait-ci <minutes> to wait "
+            if time.monotonic() >= req.deadline:
+                return Result(False, f"PR #{req.number} was not merged: {upstream} moved meanwhile, so what was tested "
+                              "is no longer what would be merged; publish again (add --wait-ci <minutes> to wait "
                               "for the new CI)", ci=ci, updated=updated, commit=tip, code="base_moved")
             continue
-        scan = (_wait_for_scanning(number, base, tip, deadline, main) if code_scanning == "block"
-                else github.code_scanning_alerts(number, base, main, CI_TIMEOUT, head=tip) if code_scanning != "off"
+        scan = (_wait_for_scanning(req.number, req.base, tip, req.deadline, req.main)
+                if req.code_scanning == "block"
+                else github.code_scanning_alerts(req.number, req.base, req.main, CI_TIMEOUT, head=tip)
+                if req.code_scanning != "off"
                 else None)
-        if code_scanning == "block" and scan:
+        if req.code_scanning == "block" and scan:
             if scan["status"] == "pending":
                 return Result(False,
-                              f"PR #{number} was not merged: code scanning has not analysed the head commit yet "
-                              f"(pending); run swfactory task publish again (it reuses PR #{number}), or wait with "
+                              f"PR #{req.number} was not merged: code scanning has not analysed the head commit yet "
+                              f"(pending); run swfactory task publish again (it reuses PR #{req.number}), or wait with "
                               "--wait-ci <minutes>",
                               ci=ci, updated=updated, commit=tip, code_scanning=scan, code="scanning_pending")
             if scan["status"] == "ok" and scan["count"]:
-                return Result(False, scanning_blocker(number, scan), ci=ci, updated=updated, commit=tip,
+                return Result(False, scanning_blocker(req.number, scan), ci=ci, updated=updated, commit=tip,
                               code_scanning=scan, code="scanning_alerts")
-        if gate is not None and (stop := gate(tip)):
+        if req.gate is not None and (stop := req.gate(tip)):
             return Result(False, stop, ci=ci, updated=updated, commit=tip, code_scanning=scan, code="review_gate")
         try:
-            github.pr_merge(number, main, tip)
+            github.pr_merge(req.number, req.main, tip)
         except FactoryError as exc:
-            return Result(False, f"PR #{number} could not be merged ({exc.message}); it stays open for the person",
+            return Result(False, f"PR #{req.number} could not be merged ({exc.message}); it stays open for the person",
                           ci=ci, updated=updated, commit=tip, code_scanning=scan, code="merge_refused")
         return Result(True, ci=ci, updated=updated, commit=tip, code_scanning=scan)
 

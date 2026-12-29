@@ -7,10 +7,13 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git
 from swfactory.app import (
+    freshness,
     review_status,
     task_approvals,
     task_cards,
@@ -28,28 +31,19 @@ from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 
-def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
-    """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
-    its work is merged into the base branch."""
-    task, _ = task_catalog.started_task(task_id, ctx)
-    delivered: list[dict[str, Any]] = []
-
-    def read_notes(state: State) -> State:
-        """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
-        task_states.require(state, task_states.WORKING, "finish")
-        return task_states.deliver_notes(state, delivered)
-
-    record = ctx.store.update_task(task_id, read_notes, "finish_notes")
-    if record["state"] == "blocked":
-        data = {"task": task_id, "state": "blocked", "notes": delivered, "paused": True,
-                "message": "paused by the person before finishing: stop here"}
-        return data, task_cards.card(task, record, ctx)
-    base = ctx.base_or_raise()
-    cwd = task_context.workspace_path(record)
+def _closing_problems(
+    task_id: str,
+    task: dict[str, Any],
+    record: State,
+    memory: str,
+    base: str,
+    cwd: Path,
+    cfg: dict[str, Any],
+    code_commit: str,
+    judge: Callable[..., freshness.Decision] | None,
+    ctx: Context,
+) -> tuple[list[str], list[str], list[str]]:
     problems: list[str] = []
-    cfg = task_context.task_config(ctx)
-    code_commit = git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(record, cfg, ctx)
     mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
     left_checks, _ = task_evidence.deferred_to_ci(record)
     if mode == "local" and left_checks:
@@ -90,6 +84,33 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
         problems.append(f"the approval of {task['change']} is no longer valid")
     changed_files = git.changed_files(base, cwd)
     problems += task_approvals.unapproved_categories(task_id, record, cwd, base, cfg)
+    return problems, changed_files, untracked
+
+
+def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
+    """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
+    its work is merged into the base branch."""
+    task, _ = task_catalog.started_task(task_id, ctx)
+    delivered: list[dict[str, Any]] = []
+
+    def read_notes(state: State) -> State:
+        """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
+        task_states.require(state, task_states.WORKING, "finish")
+        return task_states.deliver_notes(state, delivered)
+
+    record = ctx.store.update_task(task_id, read_notes, "finish_notes")
+    if record["state"] == "blocked":
+        data = {"task": task_id, "state": "blocked", "notes": delivered, "paused": True,
+                "message": "paused by the person before finishing: stop here"}
+        return data, task_cards.card(task, record, ctx)
+    base = ctx.base_or_raise()
+    cwd = task_context.workspace_path(record)
+    cfg = task_context.task_config(ctx)
+    code_commit = git.last_code_commit(base, cwd, cfg)
+    judge = task_context.freshness_judge(record, cfg, ctx)
+    problems, changed_files, untracked = _closing_problems(
+        task_id, task, record, memory, base, cwd, cfg, code_commit, judge, ctx,
+    )
     if problems:
         raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
                            next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
