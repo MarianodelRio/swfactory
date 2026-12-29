@@ -1376,6 +1376,7 @@ def test_tokens_route_requires_token_and_a_known_task(live, tmp_path, capsys):
     assert fetch("task=", token)[0] == 400
 
 
+@pytest.mark.integration
 def test_page_has_the_tokens_section(tmp_path):
     page = board_page.page()
     assert "api/tokens?task=" in page and "X-Swfactory-Token" in page
@@ -1440,6 +1441,7 @@ def test_can_continue_reflects_interrupted_resumable_state(working, home):
     assert task_in(collect(working, home))["can_continue"] is False
 
 
+@pytest.mark.integration
 def test_page_agent_controls_and_notifications(tmp_path):
     page = board_page.page()
     assert ".innerHTML" not in page
@@ -1607,6 +1609,7 @@ def run_page(tmp_path, checks, token=""):
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.integration
 def test_page_renders_markdown(tmp_path):
     run_page(tmp_path, """
 const md = markdown(
@@ -1626,6 +1629,7 @@ if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw n
 """)
 
 
+@pytest.mark.integration
 def test_page_italics_leave_globs_alone_and_numbers_go_on(tmp_path):
     run_page(tmp_path, r"""
 const text = "src/*.py, tests/*.py, *.js and *.ts, 2 * 3 * 4";
@@ -1638,6 +1642,7 @@ if (second.tag !== "OL" || second.attrs.start !== "2") throw new Error("the list
 """)
 
 
+@pytest.mark.integration
 def test_page_usage_button_and_panel(tmp_path):
     html = board_page.page()
     assert 'id="config-btn"' in html
@@ -1691,6 +1696,7 @@ if (btn.children.some((c) => c instanceof Element && c.className.includes("btn-d
 """)
 
 
+@pytest.mark.integration
 def test_page_usage_panel_shows_unavailable_reason_and_hides_uninstalled(tmp_path):
     run_page(tmp_path, """
 data = { providers: { installed: ["claude", "antigravity"] }, usage: [
@@ -1714,6 +1720,7 @@ if (!agy.textContent.includes("Antigravity") || !agy.textContent.includes("25 %"
 """)
 
 
+@pytest.mark.integration
 def test_page_keys_on_a_button_inside_a_card_are_the_buttons(tmp_path):
     run_page(tmp_path, """
 let opened = 0, prevented = 0;
@@ -1729,6 +1736,7 @@ if (opened !== 2 || prevented !== 2) throw new Error("the card does not open wit
     assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 4
 
 
+@pytest.mark.integration
 def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
     run_page(tmp_path, """
 const task = { id: "CHG-1.1", title: "Login", change: "CHG-1", state: "done", column: "done", runs: [],
@@ -2058,6 +2066,7 @@ def composer_page(tmp_path, name):
     run_page(tmp_path, prelude + (COMPOSER_JS / f"{name}.js").read_text(encoding="utf-8"), token="t")
 
 
+@pytest.mark.integration
 def test_page_summarises_the_design(tmp_path):
     composer_page(tmp_path, "composer_summary")
 def _scanning_view(mode, count, blocked=None):

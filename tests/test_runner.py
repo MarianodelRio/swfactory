@@ -15,6 +15,7 @@ def command(code: str) -> str:
     return f'"{sys.executable}" -c "{code}"'
 
 
+@pytest.mark.integration
 def test_output_in_memory_is_the_tail_and_the_log_has_all_of_it(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "TAIL_CHARS", 100)
     log = tmp_path / "out.log"
@@ -24,12 +25,14 @@ def test_output_in_memory_is_the_tail_and_the_log_has_all_of_it(tmp_path, monkey
     assert "exit code: 0" in log.read_text()
 
 
+@pytest.mark.integration
 def test_a_key_spanning_lines_is_masked_in_the_log(tmp_path):
     log = tmp_path / "out.log"
     runner.run(command(PRINT_KEY), tmp_path, "", log, 1)
     assert "b3BlbnNzaC1rZXk" not in log.read_text().split("--- output ---")[1]
 
 
+@pytest.mark.integration
 def test_an_interrupted_run_leaves_a_masked_log(tmp_path, monkeypatch):
     log = tmp_path / "out.log"
 
@@ -52,6 +55,7 @@ def test_empty_or_blank_command_is_not_run(tmp_path, blank):
     assert done.status == "not_run" and "empty" in done.output
 
 
+@pytest.mark.integration
 def test_multiline_secret_spanning_the_tail_cut_is_masked_in_output(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "TAIL_CHARS", 55)
     log = tmp_path / "out.log"

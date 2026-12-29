@@ -9,6 +9,7 @@ from test_board import PAGE_DOM, run_page
 from swfactory.board import page as board_page
 
 
+@pytest.mark.integration
 def test_drawer_local_checks_queued_vs_running_and_before_checkpoint(tmp_path) -> None:
     run_page(tmp_path, """
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
@@ -96,6 +97,7 @@ if (!failedNext || !failedNext.textContent.includes("Local checks failed: pytest
 """)
 
 
+@pytest.mark.integration
 def test_waiting_for_ci_and_merge_green_en_and_es(tmp_path) -> None:
     if not shutil.which("node"):
         pytest.skip("needs node")

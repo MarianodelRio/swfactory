@@ -112,6 +112,7 @@ def test_the_ticket_of_a_dead_waiter_is_skipped_and_removed(tmp_path, has_lock_f
     assert not list(queue.iterdir())
 
 
+@pytest.mark.integration
 def test_a_killed_waiter_does_not_block_the_next(tmp_path):
     script = ("import sys, pathlib\nfrom swfactory.store import locks\n"
               f"with locks.shared_verify(pathlib.Path(sys.argv[1]), {B!r}):\n    pass\n")
@@ -310,6 +311,7 @@ def test_the_first_slot_is_the_lock_an_older_swfactory_takes(tmp_path):
         two.finish()
 
 
+@pytest.mark.integration
 def test_a_killed_holder_frees_its_slot(tmp_path):
     script = ("import sys, pathlib, time\nfrom swfactory.store import locks\n"
               f"with locks.shared_verify(pathlib.Path(sys.argv[1]), {B!r}, slots=2):\n    time.sleep(60)\n")

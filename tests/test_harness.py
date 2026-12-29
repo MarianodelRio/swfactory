@@ -49,6 +49,7 @@ def test_fake_orca_unknown_command(repo, fake_orca):
     assert json.loads(result.stdout)["error"]["code"] == "unknown_command"
 
 
+@pytest.mark.integration
 def test_real_tools_are_never_reached_without_fixtures(tmp_path):
     for tool in ("orca", "gh"):
         result = run(tool, "--version", cwd=tmp_path)

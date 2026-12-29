@@ -48,6 +48,7 @@ def test_does_not_create_directories(repo: Repo) -> None:
     assert not (repo.root / ".factory").exists()
 
 
+@pytest.mark.integration
 def test_outside_a_git_repo_is_not_a_git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -85,6 +86,7 @@ def test_main_checkout_asks_git_once_per_directory(repo: Repo, monkeypatch: pyte
     assert len(calls) == 1
 
 
+@pytest.mark.integration
 def test_a_worktree_whose_repository_cannot_be_seen_says_so(tmp_path: Path) -> None:
     worktree = tmp_path / "task"
     worktree.mkdir()

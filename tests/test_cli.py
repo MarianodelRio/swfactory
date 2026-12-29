@@ -36,6 +36,7 @@ def outside_git(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
 
 
+@pytest.mark.integration
 def test_status_json_prints_one_envelope(capsys, outside_git):
     code, out, _ = run(capsys, ["status", "--json"])
     envelope = json.loads(out)
@@ -46,6 +47,7 @@ def test_status_json_prints_one_envelope(capsys, outside_git):
     assert code == 3
 
 
+@pytest.mark.integration
 def test_json_flag_before_subcommand(capsys, outside_git):
     _, out, _ = run(capsys, ["--json", "status"])
     assert json.loads(out)["error"]["code"] == "not_a_git_repo"

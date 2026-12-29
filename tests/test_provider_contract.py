@@ -55,6 +55,7 @@ def isolated_provider_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> P
 # --- 1. Contract tests over every registered provider -------------------------------------------
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)
 def test_provider_identity_and_discovery_contract(
     provider: AgentProvider,

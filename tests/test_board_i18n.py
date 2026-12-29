@@ -6,6 +6,8 @@ import re
 from importlib import resources
 from pathlib import Path
 
+import pytest
+
 import swfactory
 from swfactory.adapters import names
 from swfactory.app import activity
@@ -344,6 +346,7 @@ def test_board_js_translates_roles_and_enums() -> None:
         assert '.replace(/_/g, " ")' not in text, f"Raw enum replace in {name}"
 
 
+@pytest.mark.integration
 def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, monkeypatch) -> None:
     import shutil
     import subprocess

@@ -75,6 +75,7 @@ def test_field_focus_preserves_keyboard_focus_ring() -> None:
     assert ".field:focus:not(:focus-visible) { outline: 0" in css
 
 
+@pytest.mark.integration
 def test_drawer_timeline_tokens_route_unreachable_phone_focus_and_provider_fallback(tmp_path: Path) -> None:
     """Covers the board JS regressions in issue #400."""
     if not shutil.which("node"):
@@ -311,6 +312,7 @@ def test_no_null_child_is_given_to_replace_children() -> None:
                 assert ": null" not in line.split("replaceChildren(", 1)[1], f"{path.name}:{number}"
 
 
+@pytest.mark.integration
 def test_text_only_update_skips_flip_and_tick_skips_closed_usage_panel(tmp_path: Path) -> None:
     from test_board import run_page
 
