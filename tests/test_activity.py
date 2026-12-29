@@ -185,3 +185,45 @@ def test_designer_prefers_change_designer_over_idea_designer(tmp_path):
     only_idea = activity.designer(index, "I-1", "CHG-9999")
     assert only_idea is not None and only_idea["run"] == idea_run["id"]
     assert activity.designer(index, "I-9999", "CHG-9999") is None
+
+
+def test_jsonl_entries_caches_by_stat_and_evicts_lru(tmp_path, monkeypatch):
+    from swfactory.adapters import transcripts
+    from swfactory.adapters.agents import base as agent_base
+
+    agent_base._jsonl_cache.clear()
+    path = tmp_path / "session.jsonl"
+    path.write_text(json.dumps({"n": 1}) + "\n", encoding="utf-8")
+
+    reads = 0
+    real_read = transcripts.read_jsonl
+
+    def counted_read(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(transcripts, "read_jsonl", counted_read)
+
+    assert agent_base.jsonl_entries(path, 1024, tail=True) == [{"n": 1}]
+    assert agent_base.jsonl_entries(path, 1024, tail=True) == [{"n": 1}]
+    assert reads == 1
+
+    assert agent_base.jsonl_entries(path, 2048, tail=True) == [{"n": 1}]
+    assert agent_base.jsonl_entries(path, 1024, tail=False) == [{"n": 1}]
+    assert reads == 3
+
+    # File change invalidates the cache
+    path.write_text(json.dumps({"n": 1}) + "\n" + json.dumps({"n": 2}) + "\n", encoding="utf-8")
+    assert agent_base.jsonl_entries(path, 1024, tail=True) == [{"n": 1}, {"n": 2}]
+    assert reads == 4
+
+    # LRU bound (~256 entries) evicts oldest entries
+    reads = 0
+    for size in range(1, 261):
+        agent_base.jsonl_entries(path, size, tail=True)
+    assert reads == 260
+    assert agent_base.jsonl_entries(path, 260, tail=True) == [{"n": 1}, {"n": 2}]
+    assert reads == 260
+    agent_base.jsonl_entries(path, 1, tail=True)
+    assert reads == 261

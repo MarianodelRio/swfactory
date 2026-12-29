@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -87,7 +88,7 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
             record = limits.refresh(task["id"], ctx)
         records[task["id"]] = record
         broken = task_views.broken_link(record)
-        row = task_row(task, record, liveness, broken, cfg, ctx, run_index=run_index)
+        row = task_row(task, record, liveness, broken, cfg, ctx, run_index=run_index, catalog=all_tasks)
         if record and row["state"] == "to_merge" and record.get("published_at"):
             pr = record.get("pull_request")
             ask_ci = bool(observe and pr and not pr.get("closed"))
@@ -156,11 +157,12 @@ def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], l
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
              cfg: dict[str, Any], ctx: Context, review_status: bool = True,
-             run_index: dict[tuple[str, str], list[runs.Run]] | None = None) -> dict[str, Any]:
+             run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
+             catalog: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """One task as `status` shows it, from its record and what Orca said about it. `review_status`
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = task_views.view(task, ctx)
-    statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
+    statuses = _review_status.gates(task, record, cfg, ctx, catalog=catalog) if record and review_status else None
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint") if record else None
     row.update(

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -92,12 +94,30 @@ def clean_text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+JSONL_CACHE_MAX = 256
+_jsonl_lock = threading.Lock()
+_jsonl_cache: OrderedDict[tuple[str, int, int, int | None, bool], list[dict[str, Any]]] = OrderedDict()
+
+
 def jsonl_entries(path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
     """Read dict entries from a JSONL transcript file, returning [] on OSError."""
     try:
-        return transcripts.read_jsonl(path, size, tail=tail)[0]
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns, size, tail)
+        with _jsonl_lock:
+            cached = _jsonl_cache.get(key)
+            if cached is not None:
+                _jsonl_cache.move_to_end(key)
+                return list(cached)
+        entries = transcripts.read_jsonl(path, size, tail=tail)[0]
     except OSError:
         return []
+    with _jsonl_lock:
+        _jsonl_cache[key] = entries
+        _jsonl_cache.move_to_end(key)
+        while len(_jsonl_cache) > JSONL_CACHE_MAX:
+            _jsonl_cache.popitem(last=False)
+    return list(entries)
 
 
 def is_number(value: Any) -> bool:

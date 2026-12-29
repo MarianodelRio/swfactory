@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 import threading
 from collections.abc import Mapping
@@ -19,6 +20,9 @@ SUMMARY_CHARS = 280
 TITLE_CHARS = 120
 _changes_lock = threading.Lock()
 _changes_cache: dict[str, dict[str, tuple[tuple[Any, ...], dict[str, Any]]]] = {}
+_approved_cache: dict[str, dict[str, tuple[tuple[int, int] | None, list[str]]]] = {}
+_draft_cache: dict[str, dict[str, tuple[tuple[int, int] | None, frozenset[str], Any,
+                                       tuple[int, list[dict[str, Any]], int]]]] = {}
 
 
 def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
@@ -71,13 +75,16 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
     dir_key = str(ctx.changes_dir)
     with _changes_lock:
         dir_cache = dict(_changes_cache.get(dir_key, {}))
+        dir_approved = dict(_approved_cache.get(dir_key, {}))
+        dir_draft = dict(_draft_cache.get(dir_key, {}))
     present: set[str] = set()
     updates: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
-    metas: list[tuple[str, Path, dict[str, Any]]] = []
+    metas: list[tuple[str, Path, tuple[int, int] | None, dict[str, Any]]] = []
     any_awaiting = False
     for change_id, folder in folders:
         present.add(change_id)
-        stamp = (system.file_stamp(folder / "design.md"), system.file_stamp(folder / "approval.json"),
+        design_stamp = system.file_stamp(folder / "design.md")
+        stamp = (design_stamp, system.file_stamp(folder / "approval.json"),
                  system.file_stamp(folder / "rejection.json"))
         hit = dir_cache.get(change_id)
         if hit is not None and hit[0] == stamp:
@@ -93,32 +100,51 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
             updates[change_id] = (stamp, meta)
         if meta["awaiting"]:
             any_awaiting = True
-        metas.append((change_id, folder, meta))
-    with _changes_lock:
-        cached = _changes_cache.setdefault(dir_key, {})
-        for cid, val in updates.items():
-            cached[cid] = val
-        for stale in [cid for cid in cached if cid not in present]:
-            cached.pop(stale, None)
+        metas.append((change_id, folder, design_stamp, meta))
 
-    approved = ({cid: designs.approved_task_ids(folder) for cid, folder in folders}
-                if any_awaiting else {})
+    approved: dict[str, list[str]] = {}
+    approved_updates: dict[str, tuple[tuple[int, int] | None, list[str]]] = {}
+    if any_awaiting:
+        for cid, folder in folders:
+            tasks_stamp = system.file_stamp(folder / "tasks.yaml")
+            cached_ids = dir_approved.get(cid)
+            if cached_ids is not None and cached_ids[0] == tasks_stamp:
+                approved[cid] = cached_ids[1]
+            else:
+                ids = designs.approved_task_ids(folder)
+                approved[cid] = ids
+                approved_updates[cid] = (tasks_stamp, ids)
+
+    draft_updates: dict[str, tuple[tuple[int, int] | None, frozenset[str], Any,
+                                   tuple[int, list[dict[str, Any]], int]]] = {}
+    awaiting_ids: set[str] = set()
     found = []
-    for change_id, folder, meta in metas:
+    checks = cfg["checks"]
+    for change_id, folder, design_stamp, meta in metas:
         own = rows_by_change.get(change_id, [])
         known = {r["id"] for r in own}
         text = meta["text"]
         approval = meta["approval"]
         criteria, proposed, problems = meta["criteria"], [], 0
         if text is not None and meta["awaiting"]:
-            others = {task_id for other, ids in approved.items() if other != change_id for task_id in ids}
-            parsed, problems = design_parse.draft(text, change_id, others, cfg["checks"])
-            if parsed is not None:  # else a design being written: show it, with how many problems remain
-                criteria = len(parsed["acceptance_criteria"])
-                proposed = [{"id": str(t["id"]),
-                             "title": mask_secrets(str(t["title"])) if t.get("title") is not None else None,
-                             "depends_on": t.get("depends_on", []),
-                             "complexity": t.get("complexity")} for t in parsed["tasks"] if str(t["id"]) not in known]
+            awaiting_ids.add(change_id)
+            others = frozenset(task_id for other, ids in approved.items() if other != change_id for task_id in ids)
+            draft_hit = dir_draft.get(change_id)
+            if (draft_hit is not None and draft_hit[0] == design_stamp and draft_hit[1] == others
+                    and draft_hit[2] == checks):
+                criteria, all_proposed, problems = draft_hit[3]
+            else:
+                parsed, problems = design_parse.draft(text, change_id, set(others), checks)
+                all_proposed = []
+                if parsed is not None:  # else a design being written: show it, with how many problems remain
+                    criteria = len(parsed["acceptance_criteria"])
+                    all_proposed = [{"id": str(t["id"]),
+                                     "title": mask_secrets(str(t["title"])) if t.get("title") is not None else None,
+                                     "depends_on": t.get("depends_on", []),
+                                     "complexity": t.get("complexity")} for t in parsed["tasks"]]
+                draft_updates[change_id] = (design_stamp, others, copy.deepcopy(checks),
+                                            (criteria, all_proposed, problems))
+            proposed = [p for p in all_proposed if p["id"] not in known]
         phase = design_model.change_phase(
             rejected=meta["rejected"], has_design=meta["has_design"], approved=meta["current"],
             problems=problems, task_states=[r["state"] for r in own])
@@ -135,6 +161,19 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
                       "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
                       "critique_warnings_msg": design.critique_warnings_say(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
+    with _changes_lock:
+        cached = _changes_cache.setdefault(dir_key, {})
+        cached.update(updates)
+        for stale in [cid for cid in cached if cid not in present]:
+            cached.pop(stale, None)
+        app_cached = _approved_cache.setdefault(dir_key, {})
+        app_cached.update(approved_updates)
+        for stale in [cid for cid in app_cached if cid not in present]:
+            app_cached.pop(stale, None)
+        draft_cached = _draft_cache.setdefault(dir_key, {})
+        draft_cached.update(draft_updates)
+        for stale in [cid for cid in draft_cached if cid not in present or cid not in awaiting_ids]:
+            draft_cached.pop(stale, None)
     return found
 
 
