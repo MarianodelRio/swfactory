@@ -5,15 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from swfactory.core.languages import say
-from swfactory.domain.why import (
-    RunFact,
-    Why,
-    WhyRef,
-    clean_param,
-    limit_text,
-    limit_who,
-    make_why,
-)
+from swfactory.domain.why import limit_text, limit_who
+from swfactory.domain.why_base import RunFact, Voice, Why, WhyRef, attention_why, clean_param, make_why
 
 
 @dataclass(frozen=True)
@@ -62,6 +55,14 @@ IDEA_CODES: frozenset[str] = frozenset({
 _PASSIVE = frozenset({"ready_to_start", "not_queued", "merged_cleanup", "waiting_dependency"})
 
 
+_DESIGNER = Voice(
+    asks=lambda question: say("The designer asks: {question}", question=question),
+    waits=lambda: say("The designer waits for your permission."),
+    unstarted=lambda: say("The designer waits for you to start it."),
+    failed=lambda detail: say("The designer failed: {detail}", detail=detail),
+)
+
+
 def designer_busy(designer: RunFact | None) -> bool:
     return (
         designer is not None
@@ -94,39 +95,7 @@ def _designer_why(
         )
     if designer.liveness != "alive":
         return None
-    if designer.state == "asking":
-        return make_why(
-            "designer_asks", "person",
-            say("The designer asks: {question}", question=clean_param(designer.question or designer.detail or "…")),
-            say("Answer in its terminal."),
-            since=designer.last_event_at,
-            refs=refs,
-        )
-    if designer.state == "waiting":
-        return make_why(
-            "designer_permission", "person",
-            say("The designer waits for your permission."),
-            say("Answer in its terminal."),
-            since=designer.last_event_at,
-            refs=refs,
-        )
-    if designer.state == "unstarted":
-        return make_why(
-            "designer_unstarted", "person",
-            say("The designer waits for you to start it."),
-            say("Run its command in a terminal."),
-            since=designer.created_at,
-            refs=refs,
-        )
-    if designer.state == "error":
-        return make_why(
-            "designer_error", "person",
-            say("The designer failed: {detail}", detail=clean_param(designer.detail or "unknown error")),
-            say("Open its terminal, or recover."),
-            since=designer.last_event_at,
-            refs=refs,
-        )
-    return None
+    return attention_why(designer, _DESIGNER, "designer")
 
 
 def explain_change(f: ChangeFacts, at: str) -> Why:

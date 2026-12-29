@@ -50,6 +50,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/sensitive.py` — pure `[approvals.categories]` matching and approval digest checks.
 - `domain/task_states.py` — task state machine: transitions, blocked reasons, and their guards.
 - `domain/verification.py` — explicit execution identities and their acceptance/check obligations.
+- `domain/why_base.py` — what a `why` is, and the one rule for an agent that needs the person (tasks, designers, the analyst).
 - `domain/why.py` — deterministic task explanation (`why` code, text, next step, and actor).
 - `domain/why_planning.py` — deterministic change and idea explanations for Planning and `status`.
 

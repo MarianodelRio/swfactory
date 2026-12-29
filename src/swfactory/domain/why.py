@@ -7,54 +7,24 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypedDict
+from typing import Any
 
 from swfactory.core.clock import parse_time
 from swfactory.core.languages import say
-from swfactory.core.output import mask_secrets
 from swfactory.domain import task_states, why_steps
+from swfactory.domain.why_base import PARAM_MAX_CHARS as PARAM_MAX_CHARS
+from swfactory.domain.why_base import (
+    RunFact,
+    Voice,
+    Who,
+    Why,
+    WhyRef,
+    attention_why,
+    clean_param,
+    make_why,
+)
 
-Who = Literal["person", "agent", "factory", "ci", "nobody"]
-RefType = Literal["task", "change", "pr", "run", "provider", "file", "category", "why_code"]
-
-PARAM_MAX_CHARS = 160
 QUIET_MINUTES = 10
-
-
-class WhyRef(TypedDict):
-    type: RefType
-    id: str
-
-
-class Why(TypedDict):
-    code: str
-    text: str
-    msg: dict[str, Any]
-    who: Who
-    next: str
-    next_msg: dict[str, Any]
-    command: str | None
-    since: str | None
-    refs: list[WhyRef]
-    partial: bool
-
-
-@dataclass(frozen=True)
-class RunFact:
-    id: str
-    role: str
-    state: str
-    liveness: str = "alive"
-    provider_name: str = "Agent"
-    error_kind: str | None = None
-    detail: str | None = None
-    question: str | None = None
-    end_reason: str | None = None
-    created_at: str | None = None
-    last_event_at: str | None = None
-    ended_at: str | None = None
-    has_session: bool = False
-    subagent_running: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,37 +112,18 @@ CODES: frozenset[str] = frozenset({
     "unknown",
 })
 
-def clean_param(value: Any, limit: int = PARAM_MAX_CHARS) -> str:
-    masked = mask_secrets(str(value or ""))
-    line = " ".join(masked.split())
-    if len(line) <= limit:
-        return line
-    return line[: limit - 1].rstrip() + "…"
-
-
-def make_why(
-    code: str,
-    who: Who,
-    text_msg: dict[str, Any],
-    next_msg: dict[str, Any],
-    *,
-    command: str | None = None,
-    since: str | None = None,
-    refs: list[WhyRef] | None = None,
-    partial: bool = False,
-) -> Why:
-    return {
-        "code": code,
-        "text": str(text_msg["text"]),
-        "msg": text_msg["msg"],
-        "who": who,
-        "next": str(next_msg["text"]),
-        "next_msg": next_msg["msg"],
-        "command": command,
-        "since": since,
-        "refs": refs or [],
-        "partial": partial,
-    }
+_LEAD = Voice(
+    asks=lambda question: say("The agent asks: {question}", question=question),
+    waits=lambda: say("The agent waits for your permission."),
+    unstarted=lambda: say("The agent waits for you to start it."),
+    failed=lambda detail: say("The agent failed: {detail}", detail=detail),
+)
+_REVIEWER = Voice(
+    asks=lambda question: say("The reviewer asks: {question}", question=question),
+    waits=lambda: say("The reviewer waits for your permission."),
+    unstarted=lambda: say("The reviewer waits for you to start it."),
+    failed=lambda detail: say("The reviewer failed: {detail}", detail=detail),
+)
 
 
 def _lead_working(f: TaskFacts) -> bool:
@@ -233,47 +184,8 @@ def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool
         )
     if run.liveness != "alive" and run.state != "unstarted":  # no terminal was opened: nothing runs yet
         return None
-    if run.state == "asking":
-        q = clean_param(run.question or run.detail or "…")
-        return _make(
-            "agent_asks", "person",
-            (say("The reviewer asks: {question}", question=q) if run.role == "reviewer"
-             else say("The agent asks: {question}", question=q)),
-            say("Answer in its terminal."),
-            since=run.last_event_at,
-            refs=refs,
-        )
-    if run.state == "waiting":
-        return _make(
-            "agent_permission", "person",
-            (say("The reviewer waits for your permission.") if run.role == "reviewer"
-             else say("The agent waits for your permission.")),
-            say("Answer in its terminal."),
-            since=run.last_event_at,
-            refs=refs,
-        )
-    if run.state == "unstarted":
-        return _make(
-            "agent_unstarted", "person",
-            (say("The reviewer waits for you to start it.") if run.role == "reviewer"
-             else say("The agent waits for you to start it.")),
-            say("Run its command in a terminal."),
-            command=f"swfactory agent open {run.id}",
-            since=run.created_at,
-            refs=refs,
-        )
-    if run.state == "error":
-        detail = clean_param(run.detail or "unknown error")
-        return _make(
-            "agent_error", "person",
-            (say("The reviewer failed: {detail}", detail=detail) if run.role == "reviewer"
-             else say("The agent failed: {detail}", detail=detail)),
-            say("Open its terminal, or recover."),
-            command=f"swfactory task recover {task_id}",
-            since=run.last_event_at,
-            refs=refs,
-        )
-    return None
+    return attention_why(run, _REVIEWER if run.role == "reviewer" else _LEAD, "agent", commands={
+        "unstarted": f"swfactory agent open {run.id}", "error": f"swfactory task recover {task_id}"})
 
 
 def _checks_rule(f: TaskFacts) -> Why | None:

@@ -6,6 +6,7 @@ from conftest import FOLDER, TASK, build_once, cli
 from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
+from swfactory.app import task_status
 from swfactory.cli.dispatch import main
 from swfactory.domain.task_states import transition
 from swfactory.store import runs
@@ -313,3 +314,12 @@ def test_status_reports_non_utf8_design_as_design_invalid(project, capsys):
     assert code != 0
     assert out["error"]["code"] == "design_invalid"
     assert "design.md" in out["error"]["message"]
+
+
+def test_next_step_takes_the_lead_run_from_the_index_it_is_given(working, store, monkeypatch):
+    set_liveness(store.root, lead_run(store), "finished")
+    index = runs.by_subject(store.root)
+    monkeypatch.setattr(runs, "read", lambda *a, **k: pytest.fail("the run is read again"))
+    row = {"state": "in_progress", "reason": None}
+    step = task_status.next_step(row, store.read_task(TASK), {"id": TASK}, {}, None, run_index=index)  # type: ignore[arg-type]
+    assert step == f"its lead agent ended: swfactory task resume {TASK}, or recover it"

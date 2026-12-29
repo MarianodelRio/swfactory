@@ -87,7 +87,7 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
             record = limits.refresh(task["id"], ctx)
         records[task["id"]] = record
         broken = task_views.broken_link(record)
-        row = task_row(task, record, liveness, broken, cfg, ctx)
+        row = task_row(task, record, liveness, broken, cfg, ctx, run_index=run_index)
         if record and row["state"] == "to_merge" and record.get("published_at"):
             pr = record.get("pull_request")
             ask_ci = bool(observe and pr and not pr.get("closed"))
@@ -113,7 +113,8 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
         if scanning is not None:
             row["code_scanning"] = scanning
         if ci is not None and row["state"] == "to_merge" and record is not None:
-            row["next_step"] = next_step(row, record, task, cfg, ctx, statuses=row["review_status"], ci=ci)
+            row["next_step"] = next_step(row, record, task, cfg, ctx, statuses=row["review_status"], ci=ci,
+                                         run_index=run_index)
         if place := places.get(task["id"]):
             row["verify_lock"] = place
         row["why"] = app_why.explain_task(
@@ -154,7 +155,8 @@ def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], l
 
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
-             cfg: dict[str, Any], ctx: Context, review_status: bool = True) -> dict[str, Any]:
+             cfg: dict[str, Any], ctx: Context, review_status: bool = True,
+             run_index: dict[tuple[str, str], list[runs.Run]] | None = None) -> dict[str, Any]:
     """One task as `status` shows it, from its record and what Orca said about it. `review_status`
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = task_views.view(task, ctx)
@@ -184,7 +186,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         broken_link=broken,
         limit=record.get("limit") if record else None,
         unpublished=task_views.unpublished(record),
-        next_step=next_step(row, record, task, cfg, ctx, statuses=statuses),
+        next_step=next_step(row, record, task, cfg, ctx, statuses=statuses, run_index=run_index),
     )
     return row
 
@@ -204,9 +206,21 @@ def awaiting_approval(ctx: Context, cfg: dict[str, Any]) -> list[str]:
     return waiting
 
 
+def _lead_run(record: State | None, task_id: str, ctx: Context,
+              index: dict[tuple[str, str], list[runs.Run]] | None) -> runs.Run | None:
+    """The run of the current attempt's lead, from `index` (`runs.by_subject`) when the caller has one."""
+    run_id = task_cards.last_attempt(record).get("run") if record else None
+    if not run_id:
+        return None
+    if index is None:
+        return runs.read(ctx.store.root, str(run_id))
+    return next((r for r in index.get(("task", task_id), []) if r["id"] == run_id), None)
+
+
 def next_step(
     row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context,
     ask: bool = True, statuses: dict[str, str] | None = None, ci: dict[str, Any] | None = None,
+    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
 ) -> str:
     state = row["state"]
     if state == "ready":
@@ -214,8 +228,7 @@ def next_step(
     if state == "pending":
         return str(row["reason"])
     if state == "in_progress":
-        run_id = task_cards.last_attempt(record).get("run") if record else None
-        lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
+        lead = _lead_run(record, task["id"], ctx, run_index)
         if lead and runs.liveness(lead) == "finished":
             return f"its lead agent ended: swfactory task resume {task['id']}, or recover it"
         return (task_cards.card_detail(record) or "") if record else ""
@@ -226,8 +239,7 @@ def next_step(
             return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
                     f"{task['id']} --review <id>) and request another")
         if statuses.get(review_policy.REVIEW) == "failed":
-            run_id = task_cards.last_attempt(record).get("run") if record else None
-            lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
+            lead = _lead_run(record, task["id"], ctx, run_index)
             if lead and runs.liveness(lead) == "alive" and lead.get("agent_state") == "working":
                 return f"fix review findings, then swfactory task review {task['id']}"
             return f"the review found problems: swfactory task resume {task['id']}"
