@@ -6,6 +6,7 @@ import functools
 import re
 import time
 import zlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +157,7 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
         live = activity.liveness(record, ctx.store.root) if working and record else None
         missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
-        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads, run_index)
+        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads, run_index, catalog=catalog)
         row["ci"] = row["code_scanning"] = None
         if finished and record and fetch_remote:
             row["ci"] = watch.ci(ctx, task["id"], record)
@@ -366,7 +367,8 @@ def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | Non
 def _row(task: dict[str, Any], record: State | None, live: str | None, missing: bool | None,
          cfg: dict[str, Any], ctx: Context, stamps: tuple[Any, ...],
          heads: dict[Path, str] | None = None,
-         run_index: dict[tuple[str, str], list[runs.Run]] | None = None) -> dict[str, Any]:
+         run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
+         catalog: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
     (for an active task) workspace commit stay the same: the review gates cost several git calls.
     What Orca says and what depends on the clock is set every time."""
@@ -374,7 +376,7 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
 
     def compute() -> dict[str, Any]:
         row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged,
-                                   run_index=run_index)
+                                   run_index=run_index, catalog=catalog)
         row.update(_details(task, record))
         row.update(board_changes.intro(task, ctx))
         return row

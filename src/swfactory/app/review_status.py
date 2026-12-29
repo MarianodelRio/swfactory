@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -45,22 +46,26 @@ def context_matches(run: ReviewRun, task: dict[str, Any], record: State,
     return not any(file_policy.memory(p, cfg) for p in changed)
 
 
-def other_tasks(task: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
+def other_tasks(task: dict[str, Any], ctx: Context,
+                catalog: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
     change, task_id = task.get("change"), task.get("id")
     if not change or not task_id:
         return []
-    return [t for t in task_catalog.catalog(ctx, sync=False).values() if t["change"] == change and t["id"] != task_id]
+    source = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
+    return [dict(t) for t in source.values() if t["change"] == change and t["id"] != task_id]
 
 
-def is_integration(task: dict[str, Any], ctx: Context) -> bool:
+def is_integration(task: dict[str, Any], ctx: Context,
+                   catalog: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     """Whether `task`'s review also covers the whole change: the change has 2 or more tasks and
     every other task is `done` (merged)."""
-    others = other_tasks(task, ctx)
+    others = other_tasks(task, ctx, catalog=catalog)
     return bool(others) and all((r := ctx.store.read_task(o["id"])) is not None and r.get("state") == "done"
                                 for o in others)
 
 
-def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context) -> bool:
+def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context,
+                        catalog: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     """Whether the task's latest review covered the whole change (or, before any review, will)."""
     if record:
         active_runs = review_runs_of(record)
@@ -68,19 +73,20 @@ def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context
             return bool(active_runs[-1].get("integration"))
         if record.get("state") in ("to_merge", "done"):
             return False
-    return is_integration(task, ctx)
+    return is_integration(task, ctx, catalog=catalog)
 
 
-def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Context) -> bool:
+def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Context,
+                                catalog: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     """True when `task` is finishing with every other task of its multi-task change already
     `to_merge` or `done`, and no integration review covered the whole change (parallel last tasks)."""
-    others = other_tasks(task, ctx)
+    others = other_tasks(task, ctx, catalog=catalog)
     if not others:
         return False
     if not all((r := ctx.store.read_task(o["id"])) is not None and r.get("state") in ("to_merge", "done")
                for o in others):
         return False
-    return not covers_whole_change(task, record, ctx)
+    return not covers_whole_change(task, record, ctx, catalog=catalog)
 
 
 def review_runs_of(record: State) -> list[ReviewRun]:
@@ -89,7 +95,8 @@ def review_runs_of(record: State) -> list[ReviewRun]:
     return [r for r in review_runs if r["type"] == REVIEW and r["status"] != "cancelled"]
 
 
-def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None = None) -> bool:
+def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None = None,
+                 catalog: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     """The task's `review` field (true, or a non-empty list in older designs), with the config's
     `always` / `never` applied. The last task of a multi-task change always gets a review unless
     reviews are disabled (`mode = "never"`)."""
@@ -98,15 +105,16 @@ def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None 
         return False
     if mode == "always" or bool(task.get("review")):
         return True
-    return ctx is not None and is_integration(task, ctx)
+    return ctx is not None and is_integration(task, ctx, catalog=catalog)
 
 
 def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
-          last_behavior: str | None = None) -> dict[str, str]:
+          last_behavior: str | None = None,
+          catalog: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, str]:
     """{"review": missing/running/failed/stale/passed/...}, or {} when the task needs none; shared by
     views and finish. `last_behavior` is `git.last_code_commit` when the caller already holds it."""
     runs = review_runs_of(record)
-    if not runs and not needs_review(task, cfg, ctx):
+    if not runs and not needs_review(task, cfg, ctx, catalog=catalog):
         return {}
     cwd = task_context.workspace_path(record) if record.get("workspace") else None
     base = ctx.base() if cwd else None
