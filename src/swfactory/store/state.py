@@ -104,11 +104,16 @@ class TaskStore:
         run = os.environ.get("SWFACTORY_RUN")
         self.actor = actor or ({"via": "agent", "run": run} if run else {"via": "cli"})
 
-    def _file(self, task_id: str, suffix: str) -> Path:
-        """`<root>/<task_id><suffix>`, refusing an id that is not a plain file name (`../x`, `a/b`)."""
+    def _file(self, task_id: str, suffix: str, prefix: str = "") -> Path:
+        """`<root>/<prefix><task_id><suffix>`, refusing an id that is not a plain file name (`../x`, `a/b`)."""
         if not TASK_FILE_NAME.fullmatch(task_id):
             raise FactoryError("invalid_task_id", f"not a task id: {task_id!r}", EXIT_USAGE)
-        return self.root / f"{task_id}{suffix}"
+        base = os.path.normpath(self.root)
+        path = os.path.normpath(os.path.join(base, f"{prefix}{task_id}{suffix}"))
+        sep = "" if base.endswith(os.sep) else os.sep
+        if not path.startswith(base + sep):
+            raise FactoryError("invalid_task_id", f"not a task id: {task_id!r}", EXIT_USAGE)
+        return Path(path)
 
     def _json(self, task_id: str) -> Path:
         return self._file(task_id, ".json")
@@ -231,10 +236,11 @@ class TaskStore:
 
     def create_claim(self, task_id: str, attempt: int) -> None:
         """Create the claim with its content in one step: a hard link fails if the claim exists."""
+        claim = self._claim(task_id)
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = system.temp_file(self.root, json.dumps({"attempt": attempt, "at": now()}))
         try:
-            os.link(tmp, self._claim(task_id))
+            os.link(tmp, claim)
         except FileExistsError as exc:
             raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT) from exc
         finally:
@@ -276,7 +282,8 @@ class TaskStore:
     @contextlib.contextmanager
     def _locked(self, task_id: str) -> Iterator[Any]:
         """The task's lock; yields its events file open for appending."""
+        mutex = self._file(task_id, ".mutex", prefix=".")
         self.root.mkdir(parents=True, exist_ok=True)
-        with system.exclusive_lock(self.root / f".{task_id}.mutex"):
+        with system.exclusive_lock(mutex):
             with self._events(task_id).open("a", encoding="utf-8", newline="\n") as log:
                 yield log
