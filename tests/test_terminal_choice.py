@@ -79,7 +79,7 @@ def test_auto_with_orca_installed_but_closed(fake_orca: Any, os_terminal: FakeOp
 
 @pytest.mark.parametrize("code", ["no_graphical_session", "terminal_unavailable"])
 def test_auto_falls_back_to_manual(no_orca: None, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
-    def refuse(preferred: str | None = None) -> terminals.Opener:
+    def refuse(preferred: str | None = None) -> terminals.TerminalOpener:
         raise FactoryError(code, "none", EXIT_UNAVAILABLE)
 
     monkeypatch.setattr(spawn, "detect", refuse)
@@ -149,7 +149,7 @@ def test_config_validates_the_value(project: Any) -> None:
 # --- the run's record ----------------------------------------------------------------------------
 
 
-def start(root: Path, opener: terminals.Opener, cwd: Path) -> runs.Run:
+def start(root: Path, opener: terminals.TerminalOpener, cwd: Path) -> runs.Run:
     spec = runs.RunSpec({"kind": "task", "id": "T-1"}, "lead", "claude", "prompt", str(cwd), "T-1 · lead")
     return spawn.start(root, spec, opener)
 

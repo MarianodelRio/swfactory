@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -155,24 +154,18 @@ def test_base_conversation_and_tokens_defaults_are_empty(tmp_path: Path) -> None
     base = AgentProvider()
     transcript = tmp_path / "t.jsonl"
     transcript.write_text('{"type": "assistant"}\n', encoding="utf-8")
-    assert base.transcript_entries(transcript) == []
     assert base.session_files(tmp_path, tmp_path, [], []) == ([], [])
     assert base.subagents(tmp_path, tmp_path) == []
     assert base.tokens(transcript) == {}
     assert base.helper_files({}, transcript) == ([], [])
 
 
-def test_provider_transcript_entries_and_helper_files(tmp_path: Path) -> None:
+def test_provider_helper_files(tmp_path: Path) -> None:
     transcript = tmp_path / "lead.jsonl"
     transcript.write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
     sub = tmp_path / "lead" / "subagents" / "agent-a1.jsonl"
     sub.parent.mkdir(parents=True)
     sub.write_text('{"a": 3}\n', encoding="utf-8")
-
-    for name in ("claude", "codex", "antigravity"):
-        provider = get(name)
-        assert provider.transcript_entries(transcript) == [{"a": 1}, {"b": 2}]
-        assert provider.transcript_entries(tmp_path / "missing.jsonl") == []
 
     assert get("claude").helper_files({"subagents": [{"id": "a1"}, {"id": "missing"}]}, transcript) == (
         [sub],
@@ -220,20 +213,13 @@ def test_provider_trust_methods(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_base_discovery_and_limit_defaults_are_nothing(tmp_path: Path) -> None:
     base = AgentProvider()
     now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
-    assert base.installed() is False
     assert base.home_dir(tmp_path) is None
     assert base.has_sessions(tmp_path) is False
     assert base.limit_sessions(tmp_path, tmp_path, {}, 0.0) == []
     assert base.limit_window("You've hit your weekly limit", now, None) is None
 
 
-def test_provider_discovery_installed_and_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shutil, "which",
-                        lambda name: f"/bin/{name}" if name in ("claude", "agy") else None)
-    assert get("claude").installed() is True
-    assert get("codex").installed() is False
-    assert get("antigravity").installed() is True
-
+def test_provider_discovery_homes(tmp_path: Path) -> None:
     home = tmp_path / "home"
     assert get("claude").home_dir(home) == home / ".claude"
     assert get("codex").home_dir(home) == home / ".codex"

@@ -78,7 +78,7 @@ def min_version(ctx: Context) -> str:
     return str(task_config(ctx)["orca"]["min_version"])
 
 
-def opener(ctx: Context, prefer: str | None = None) -> terminals.Opener:
+def opener(ctx: Context, prefer: str | None = None) -> terminals.TerminalOpener:
     """Where agents open (`[terminal] open`); `prefer` is the opener of an earlier run, kept while usable."""
     return spawn.resolve(str(task_config(ctx)["terminal"]["open"]), min_version(ctx), prefer)
 

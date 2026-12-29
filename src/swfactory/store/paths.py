@@ -1,7 +1,7 @@
 """Where Factory keeps its files, the same from the main checkout and from any worktree.
 
 Live state lives in the main checkout; versioned changes are read from the current checkout.
-Nothing here creates directories. Raises the FactoryError codes of factory.git
+Nothing here creates directories. Raises the FactoryError codes of `swfactory.adapters.git`
 (git_unavailable, not_a_git_repo, git_failed) and `state_unreachable` (EXIT_UNAVAILABLE): see `require_state`.
 """
 

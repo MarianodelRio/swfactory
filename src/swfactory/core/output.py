@@ -203,7 +203,6 @@ _TOKEN_PATTERNS = [
     (("hf_",), re.compile(r"hf_[A-Za-z0-9]{30,}")),  # Hugging Face
     (("pypi-AgE",), re.compile(r"pypi-AgE[A-Za-z0-9_-]{20,}")),  # PyPI: every token starts `pypi-AgE`
 ]
-SECRET_PATTERNS = [(("PRIVATE KEY",), PRIVATE_KEY), *_TOKEN_PATTERNS]
 # The password of `scheme://[user]:password@host`. It may hold `@`: it runs to the last one before the path or query.
 URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]*:)[^@\s/\"'\\]+(?:@[^@\s/\"'\\?#]*)*(?=@)")
 # The credential of `Bearer x` / `Authorization: Basic x` / `Authorization: token x`.

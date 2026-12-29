@@ -137,7 +137,6 @@ def collect_facts(
     effective_max_val, _ = effective_max(pilot_state, cfg)
     quota_threshold = int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD)
     default_lead = pilot_state.get("lead") or cfg["agents"]["lead"] or None
-    default_reviewer = pilot_state.get("reviewer") or cfg["agents"]["reviewer"] or None
     held = pilot_state.get("held") or {}
     now_at = at or clock.now()
     at_dt = clock.parse_time(now_at) or datetime.now(UTC)
@@ -218,9 +217,7 @@ def collect_facts(
             id=tid,
             state=state,
             why_code=str(why_dict.get("code") or "unknown"),
-            why_who=str(why_dict.get("who") or "nobody"),
             why_text=str(why_dict.get("text") or ""),
-            why_next=str(why_dict.get("next") or ""),
             why_msg=why_dict.get("msg"),
             in_todo=in_todo,
             todo_index=todo_order.get(tid),
@@ -243,7 +240,6 @@ def collect_facts(
         quota_threshold=quota_threshold,
         ci_fix_mode=str(cfg.get("git", {}).get("ci_fix") or "once"),
         default_lead=str(default_lead) if default_lead else None,
-        default_reviewer=str(default_reviewer) if default_reviewer else None,
         usage=usage_map,
         snapshot_error=None,
         active_action=active_action,

@@ -23,7 +23,6 @@ from swfactory.adapters.agents.base import (
     clean_text,
     content_text,
     env_dir,
-    jsonl_entries,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
@@ -289,9 +288,6 @@ class Claude(AgentProvider):
 
     def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
         return mcp_config(mcp, cwd)[1] if isinstance(mcp, list) else []
-
-    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
-        return jsonl_entries(path, size, tail=tail)
 
     def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                       gaps: list[str], *, folders: list[Path] | None = None,
