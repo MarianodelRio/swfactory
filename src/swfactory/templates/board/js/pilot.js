@@ -71,3 +71,25 @@ function pilotPanel() {
     errLine,
   ].filter(Boolean);
 }
+
+let pilotKey = "", pilotOpen = false;
+function setPilotOpen(open) {
+  pilotOpen = open;
+  if (open) closePopovers("pilot");
+  if ($("pilot-btn")) $("pilot-btn").setAttribute("aria-expanded", String(open));
+  if ($("pilot-panel")) $("pilot-panel").hidden = !open;
+  if (open) { pilotKey = ""; renderPilot(); }
+}
+function renderPilot() {
+  if (!data || !data.pilot || !$("pilot-btn")) return;
+  pilotButton($("pilot-btn"));
+  pauseButton($("pause-btn"));
+  if (!pilotOpen || !$("pilot-panel")) return;
+  const eng = data.pilot.engine || {};
+  const busy = Boolean(ui.pending["pilot:mode"]);
+  const key = JSON.stringify([data.pilot.mode, data.pilot.paused, eng.running, eng.error, busy]);
+  if (key !== pilotKey) {
+    pilotKey = key;
+    $("pilot-panel").replaceChildren(...pilotPanel());
+  }
+}

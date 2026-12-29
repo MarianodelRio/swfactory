@@ -87,7 +87,7 @@
   .btn.danger:hover:not(:disabled) { filter: brightness(.92); }
   .btn.ghost { border-color: transparent; background: transparent; color: var(--n11); }
   .btn.ghost:hover:not(:disabled) { background: var(--n3); color: var(--n12); border-color: transparent; }
-  .btn.icon { width: 28px; padding: 0; }
+  .btn.icon { width: 28px; padding: 0; position: relative; }
   .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
   .btn:disabled { opacity: .45; cursor: default; }
   .field { height: 30px; padding: 0 9px; border: 1px solid var(--n6); border-radius: 6px; background: var(--surface);
@@ -205,7 +205,6 @@
   .card-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 24px; }
   .cause { font-size: 12px; line-height: 17px; color: var(--n11); overflow-wrap: anywhere; }
   .card.red .cause { color: var(--red); }
-  .busy-note { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   .more { width: 100%; height: 30px; border: 1px dashed var(--n6); border-radius: 6px; background: none;
           color: var(--n11); cursor: pointer; font-size: 12px; }
   .more:hover { color: var(--n12); border-color: var(--n8); }
@@ -224,8 +223,6 @@
   .idea-full { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 22px; }
   .idea-form { display: flex; flex-direction: column; gap: 10px; }
   .idea-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-  .mob-only { display: none; }
   /* --- Header, Mode, Config, Activity & Quick changes (#499) --- */
   .pause-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px;
                background: var(--amber-bg); border: 1px solid var(--amber-line); color: var(--amber); font-size: 13px; }
@@ -262,7 +259,6 @@
   .mode-opt small { display: block; font-size: 12px; color: var(--n10); margin-top: 1px; line-height: 16px; }
   .mode-err { padding: 6px 10px; font-size: 12px; color: var(--red); border-top: 1px solid var(--n4); margin-top: 4px; }
   .btn.pause-active { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber); }
-  .btn.icon { position: relative; }
   .btn-dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%;
              background: var(--amber-dot); box-shadow: 0 0 0 2px var(--n1); }
   .btn-dot.red { background: var(--red-dot); }
@@ -389,7 +385,7 @@
   .ev::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: 0; width: 1px; background: var(--n5); }
   .ev:last-child::before { display: none; }
   .ev .dot { margin: 6px 4px 0; width: 8px; height: 8px; position: relative; z-index: 1; box-shadow: 0 0 0 3px var(--surface); }
-  .ev .what { font-size: 13px; } .ev .detail { font-size: 12px; color: var(--n11); word-break: break-word; }
+  .ev .what { font-size: 13px; }
   .ev.stand-out-red .what { color: var(--red); font-weight: 500; }
   .ev.stand-out-amber .what { color: var(--amber); font-weight: 500; }
   .ev.folded .what { color: var(--n10); }
@@ -454,7 +450,6 @@
   .toast.bad { background: var(--red); color: #fff; }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes breathe { 50% { opacity: .35; } }
-  .pulse { animation: breathe 1.6s ease-in-out infinite; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }

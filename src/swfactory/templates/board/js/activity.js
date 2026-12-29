@@ -56,8 +56,7 @@ const activityUnread = () => { const newest = activityItems()[0]; return Boolean
 
 function setActivityOpen(open) {
   activityOpen = open;
-  if (open && pilotOpen) setPilotOpen(false);
-  if (open && quickOpen) setQuickOpen(false);
+  if (open) closePopovers("activity");
   if ($("activity-btn")) $("activity-btn").setAttribute("aria-expanded", String(open));
   if ($("activity-panel")) $("activity-panel").hidden = !open;
   if (open) { activityKey = ""; renderActivity(); }

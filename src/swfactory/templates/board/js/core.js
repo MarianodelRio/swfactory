@@ -139,7 +139,7 @@ const AGENTS = {
     path: "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" },
 };
 
-let data = null, lastKey = "", etag = "", fetchedAt = 0, failing = false;
+let data = null, lastKey = "", etag = "", failing = false;
 let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
@@ -216,11 +216,6 @@ const ICON = {
   arrow: () => svg("0 0 16 16", "M6 4h6v6M12 4l-8 8", { stroke: true, size: 12 }),
   plus: () => svg("0 0 16 16", "M8 3.5v9M3.5 8h9", { stroke: true, size: 14 }),
   terminal: () => svg("0 0 16 16", ["M4.5 6 7 8l-2.5 2", "M8.5 10.5h3"], { stroke: true, size: 14 }),
-  bell: () => svg("0 0 16 16", ["M4 6.5a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4H2.5S4 9.5 4 6.5Z", "M6.5 12.5a1.5 1.5 0 0 0 3 0"], { stroke: true, size: 14 }),
-  moon: () => svg("0 0 16 16", "M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3Z", { stroke: true, size: 14 }),
-  sun: () => svg("0 0 16 16", ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z", "M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"], { stroke: true, size: 14 }),
-  usage: () => svg("0 0 16 16", ["M3 13V9", "M8 13V5", "M13 13V3"], { stroke: true, size: 14 }),
-  pilot: () => svg("0 0 16 16", ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Z", "M8 8l3-3"], { stroke: true, size: 14 }),
   gear: () => svg("0 0 16 16", [
     "M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z",
     "m13.2 8-.9-.5.1-1 .6-.9-1.1-1.1-.9.6-1 .1-.5-.9h-1.5l-.5.9-1-.1-.9-.6-1.1 1.1.6.9.1 1-.9.5v1.5l.9.5-.1 1-.6.9 1.1 1.1.9-.6 1-.1.5.9h1.5l.5-.9 1 .1.9.6 1.1-1.1-.6-.9-.1-1 .9-.5V8Z",
@@ -286,6 +281,22 @@ const taskOf = (id) => tasksById.get(id);
 const canAct = () => !EMBEDDED && Boolean(TOKEN);
 function safeUrl(url) {
   try { return url && ["https:", "http:"].includes(new URL(url).protocol) ? url : null; } catch (e) { return null; }
+}
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function copy(text) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => toast(tr("Copied: {text}", { text })), () => toast(text));
+}
+function closePopovers(except) {
+  if (except !== "pilot" && pilotOpen) setPilotOpen(false);
+  if (except !== "quick" && quickOpen) setQuickOpen(false);
+  if (except !== "activity" && activityOpen) setActivityOpen(false);
+}
+function resetDrawerState() {
+  ui.drawer = null;
+  ui.ideaEdit = null;
+  drawerKey = "";
+  document.body.classList.remove("drawer-open");
 }
 function stop(fn) { return (event) => { event.stopPropagation(); fn(event); }; }
 // Enter or Space on a row or a card itself; on a button inside it, the key is that button's.

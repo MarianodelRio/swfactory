@@ -1,58 +1,35 @@
 // --- Drawer -----------------------------------------------------------------------------------------
 let drawerKey = "";
-function fetchDesign(id) {
-  if (EMBEDDED) return;
+// Read `url + key` into `cache[key]`, once at a time per key; the answer, or the reason it is not one.
+async function fetchCached(inFlight, cache, url, key, { withToken = true, loading = true, accept = () => true } = {}) {
+  if (EMBEDDED || (withToken && !TOKEN) || inFlight.has(key)) return;
+  inFlight.add(key);
   const openId = () => ui.drawer && ui.drawer.id;
-  fetch("api/design?change=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).then((answer) => {
-    cacheSet(ui.design, id, answer.markdown !== undefined ? answer : { error: answer.error || tr("not found") }, openId()); renderDrawer();
-  }).catch((e) => { cacheSet(ui.design, id, { error: e.message }, openId()); renderDrawer(); });
-}
-const tokensInFlight = new Set();
-async function fetchTokens(taskId) {
-  if (EMBEDDED || !TOKEN || tokensInFlight.has(taskId)) return;
-  tokensInFlight.add(taskId);
-  const openId = () => ui.drawer && ui.drawer.id;
-  if (!ui.tokens[taskId]) { cacheSet(ui.tokens, taskId, { loading: true }, openId()); renderDrawer(); }
+  if (loading && !cache[key]) { cacheSet(cache, key, { loading: true }, openId()); renderDrawer(); }
   try {
-    const reply = await fetch("api/tokens?task=" + encodeURIComponent(taskId), {
+    const reply = await fetch(url + encodeURIComponent(key), {
       cache: "no-store",
-      headers: { "X-Swfactory-Token": TOKEN },
+      headers: withToken ? { "X-Swfactory-Token": TOKEN } : {},
     });
     const text = await reply.text();
     let answer = null;
     try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    const refused = reply.status === 403 ? restartedText() : (answer && answer.error) || text || `HTTP ${reply.status}`;
-    cacheSet(ui.tokens, taskId, reply.ok && answer ? answer : { error: refused }, openId());
+    const good = reply.ok && answer && accept(answer);
+    const refused = reply.status === 403 ? restartedText()
+      : (answer && answer.error) || (reply.ok && answer ? tr("not found") : text || `HTTP ${reply.status}`);
+    cacheSet(cache, key, good ? answer : { error: refused }, openId());
   } catch (e) {
-    cacheSet(ui.tokens, taskId, { error: e.message || String(e) }, openId());
+    cacheSet(cache, key, { error: e.message || String(e) }, openId());
   } finally {
-    tokensInFlight.delete(taskId);
+    inFlight.delete(key);
     renderDrawer();
   }
 }
-const timelineInFlight = new Set();
-async function fetchTimeline(taskId) {
-  if (EMBEDDED || !TOKEN || timelineInFlight.has(taskId)) return;
-  timelineInFlight.add(taskId);
-  const openId = () => ui.drawer && ui.drawer.id;
-  if (!ui.timelines[taskId]) { cacheSet(ui.timelines, taskId, { loading: true }, openId()); renderDrawer(); }
-  try {
-    const reply = await fetch("api/timeline?task=" + encodeURIComponent(taskId), {
-      cache: "no-store",
-      headers: { "X-Swfactory-Token": TOKEN },
-    });
-    const text = await reply.text();
-    let answer = null;
-    try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    const refused = reply.status === 403 ? restartedText() : (answer && answer.error) || text || `HTTP ${reply.status}`;
-    cacheSet(ui.timelines, taskId, reply.ok && answer ? answer : { error: refused }, openId());
-  } catch (e) {
-    cacheSet(ui.timelines, taskId, { error: e.message || String(e) }, openId());
-  } finally {
-    timelineInFlight.delete(taskId);
-    renderDrawer();
-  }
-}
+const designInFlight = new Set(), tokensInFlight = new Set(), timelineInFlight = new Set();
+const fetchDesign = (id) => fetchCached(designInFlight, ui.design, "api/design?change=", id,
+  { withToken: false, loading: false, accept: (answer) => answer.markdown !== undefined });
+const fetchTokens = (taskId) => fetchCached(tokensInFlight, ui.tokens, "api/tokens?task=", taskId);
+const fetchTimeline = (taskId) => fetchCached(timelineInFlight, ui.timelines, "api/timeline?task=", taskId);
 function rememberTrigger() {
   const active = document.activeElement;
   if (active && !$("drawer").contains(active) && active.dataset && active.dataset.key) lastTriggerKey = active.dataset.key;
@@ -76,7 +53,7 @@ function openChange(id, fromTask) {
   if (!ui.design[id] || ui.design[id].error) fetchDesign(id);
 }
 function closeDrawer() {
-  ui.drawer = null; ui.ideaEdit = null; drawerKey = ""; document.body.classList.remove("drawer-open"); setHash();
+  resetDrawerState(); setHash();
   if (lastTriggerKey) {
     const key = lastTriggerKey; lastTriggerKey = "";
     const target = [...document.querySelectorAll("[data-key]")].find((el) => el.dataset.key === key);
@@ -379,6 +356,9 @@ function formatSeconds(sec) {
   const m = Math.floor(s / 60), rem = s % 60;
   return rem ? `${m}m ${rem}s` : `${m}m`;
 }
+// What an agent's run record says it is doing (from swfactory's own hooks).
+const AGENT_STATES = { unstarted: tr("waiting for you to start it"), starting: tr("starting"), working: tr("working"), waiting: tr("waiting for you in its terminal"), asking: tr("asks you"), waiting_review: tr("waiting for the review"), idle: tr("finished"), limited: tr("usage limit"),
+  error: tr("error"), ended: tr("ended"), stopped: tr("stopped"), launch_failed: tr("did not start"), setup_failed: tr("setup failed") };
 function timeline(task) {
   const data = EMBEDDED ? ((EMBEDDED.timelines || {})[task.id] || null) : ui.timelines[task.id];
   if (!data) return null;
@@ -386,8 +366,6 @@ function timeline(task) {
   if (data.error) return h("div", { class: "sec" }, h("h3", {}, tr("History")), h("div", { class: "err" }, String(data.error)));
   const rounds = data.rounds || [];
   if (!rounds.length) return null;
-  const dotColor = (s) => s.tone === "red" ? "var(--red-dot)" : s.tone === "amber" ? "var(--amber-dot)"
-    : s.tone === "green" ? "var(--green-dot)" : "var(--n8)";
   return h("div", { class: "sec" }, h("h3", {}, tr("History")),
     data.truncated ? h("div", { class: "faint", style: "font-size:11px" }, data.notice_msg ? msgText({ text: data.notice, msg: data.notice_msg }) : (data.notice || tr("Older events not shown"))) : null,
     rounds.map((r) => h("div", {},
@@ -396,7 +374,7 @@ function timeline(task) {
         const cls = "ev" + (s.stand_out ? (s.tone === "amber" ? " stand-out-amber" : " stand-out-red") : s.folded ? " folded" : "");
         const dur = s.seconds != null ? formatSeconds(s.seconds) : "";
         return h("div", { class: cls },
-          h("i", { class: "dot", style: `background:${dotColor(s)}` }),
+          h("i", { class: "dot", style: `background:${toneColor(s.tone)}` }),
           h("div", {}, h("div", { class: "what" }, msgText({ text: s.what, msg: s.msg }),
             s.via === "board" ? h("span", { class: "faint" }, " · ", tr("from board")) : null,
             s.via === "pilot" ? h("span", { class: "faint" }, " · ", tr("by the pilot")) : null)),

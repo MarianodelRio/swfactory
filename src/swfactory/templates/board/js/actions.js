@@ -74,7 +74,7 @@ async function runBatch(items, keyOf, route, bodyOf, summary) {
 const busyWith = (key) => { const subject = key.split(":")[1]; return Object.keys(ui.pending).some((k) => k.split(":")[1] === subject); };
 function button(label, opts = {}) {
   const busy = opts.key && ui.pending[opts.key];
-  return h("button", { class: "btn" + (opts.cls ? " " + opts.cls : ""), type: "button", title: opts.title,
+  return h("button", { class: "btn" + (opts.cls ? " " + opts.cls : ""), type: "button", title: opts.title, style: opts.style,
     disabled: Boolean(opts.key && busyWith(opts.key)) || opts.disabled, "aria-label": opts.aria,
     "data-key": opts.key || opts.aria || label,  // not the label: arming a button changes it
     onclick: stop(() => opts.onclick && opts.onclick()) }, opts.icon || null, busy ? tr("Working…") : label);
@@ -175,7 +175,7 @@ function designDialog(idea) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
       act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent },
-        (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : tr("Design started"))); } },
+        (d) => toast(d.message ? cap(d.message) : tr("Design started"))); } },
     h("h2", {}, tr("Design this idea")),
     idea.title ? h("div", { style: "font-weight:500" }, idea.title) : null,
     h("div", { class: "dim idea-full" }, idea.text),
@@ -223,7 +223,7 @@ function analyzeDialog() {
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
       const s = scopeOf(); if (!s.all && !s.since) return; close();
       act("improve:start", "api/improve/start", { ...s, agent: values.agent },
-        (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : tr("Analysis started"))); } },
+        (d) => toast(d.message ? cap(d.message) : tr("Analysis started"))); } },
     h("h2", {}, tr("Analyze usage")),
     h("label", { for: "analyze-period" }, tr("Period")), pick, dateInput, hint,
     providerForm(values, false),

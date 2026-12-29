@@ -3,8 +3,7 @@ let quickOpen = false, quickKey = "", quickBtnKey = "";
 
 function setQuickOpen(open) {
   quickOpen = open;
-  if (open && pilotOpen) setPilotOpen(false);
-  if (open && activityOpen) setActivityOpen(false);
+  if (open) closePopovers("quick");
   if ($("quick-btn")) $("quick-btn").setAttribute("aria-expanded", String(open));
   if ($("quick-panel")) $("quick-panel").hidden = !open;
   if (open) { quickKey = ""; renderQuick(); }
@@ -29,10 +28,7 @@ function quickButton(btn) {
 function quickItemRow(q) {
   const stateLabel = { open: tr("Open"), published: tr("Waiting to merge"), merged: tr("Merged|quick") }[q.state] || q.state;
   const ringKind = q.state === "merged" ? "done" : q.state === "published" ? "waiting" : "working";
-  const pr = q.pull_request && q.pull_request.number ? (safeUrl(q.pull_request.url)
-    ? h("a", { class: "tag", href: safeUrl(q.pull_request.url), target: "_blank", rel: "noopener noreferrer",
-        onclick: (e) => e.stopPropagation() }, tr("PR #{number}", { number: q.pull_request.number }), ICON.arrow())
-    : h("span", { class: "tag" }, tr("PR #{number}", { number: q.pull_request.number }))) : null;
+  const pr = prTag(q);
   return h("div", { class: "quick-item" },
     ring(ringKind),
     h("div", { class: "quick-item-main" },

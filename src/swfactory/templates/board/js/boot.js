@@ -35,18 +35,8 @@ const CARD_KEYS = '[data-key^="card:"], [data-key^="feat:"], [data-key^="trow:"]
 const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 function devOrderKey() {
   if (!data) return "";
-  const list = (data.tasks || []).filter((t) => t.column !== "planning"
-    && (!ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
-    && matches(t.id, t.title, (changeOf(t.change) || {}).title));
-  return ["todo", "in_progress", "in_review", "done"].map((c) => {
-    let items = list.filter((t) => t.column === c);
-    if (c === "in_review") {
-      items = [...items.filter(readyToMerge), ...items.filter((t) => !readyToMerge(t))];
-    } else if (c === "done" && !ui.showOldDone) {
-      items = items.filter((t) => withinDays(t.merged_at, DONE_DAYS));
-    }
-    return c + ":" + items.map((t) => t.id).join(",");
-  }).join("|");
+  const list = visibleDevTasks();
+  return COLUMNS.map(([c]) => c + ":" + columnTasks(list, c).map((t) => t.id).join(",")).join("|");
 }
 function clearStaleDrop() {
   if (!ui.dropped) return;
@@ -139,28 +129,6 @@ function syncSearchBar() {
   bar.hidden = !active;
   syncSearchIcons();
 }
-let pilotKey = "", pilotOpen = false;
-function setPilotOpen(open) {
-  pilotOpen = open;
-  if (open && quickOpen) setQuickOpen(false);
-  if (open && activityOpen) setActivityOpen(false);
-  $("pilot-btn").setAttribute("aria-expanded", String(open));
-  $("pilot-panel").hidden = !open;
-  if (open) { pilotKey = ""; renderPilot(); }
-}
-function renderPilot() {
-  if (!data || !data.pilot || !$("pilot-btn")) return;
-  pilotButton($("pilot-btn"));
-  pauseButton($("pause-btn"));
-  if (!pilotOpen) return;
-  const eng = data.pilot.engine || {};
-  const busy = Boolean(ui.pending["pilot:mode"]);
-  const key = JSON.stringify([data.pilot.mode, data.pilot.paused, eng.running, eng.error, busy]);
-  if (key !== pilotKey) {
-    pilotKey = key;
-    $("pilot-panel").replaceChildren(...pilotPanel());
-  }
-}
 let lastAtTick = 0;
 function tick() {
   if (data) {
@@ -200,7 +168,7 @@ function toggleNotify() {
   if (!notifySupported() || Notification.permission === "denied") return;
   if (notifyActive()) { saveNotify(false); return; }
   if (Notification.permission === "granted") { saveNotify(true); return; }
-  Notification.requestPermission().then((perm) => saveNotify(perm === "granted"));
+  Notification.requestPermission().then((perm) => saveNotify(perm === "granted")).catch(() => {});
 }
 // Every card (tasks, designs and ideas; its `notify` says when the person must hear of it) and the analyst.
 function alertItems(d) {
@@ -277,11 +245,12 @@ async function fetchBoard() {
       headers: etag ? { "If-None-Match": etag } : {} });
     if (reply.status === 304) {  // nothing changed: nothing to parse or render
       if (failing) banner(data);
-      failing = false; fetchedAt = Date.now(); tick(); return;
+      failing = false; tick(); return;
     }
-    const parsed = JSON.parse(await reply.text());
-    if (!reply.ok) throw new Error(parsed.error || reply.statusText);
-    failing = false; fetchedAt = Date.now(); etag = reply.headers.get("ETag") || "";
+    let parsed = null;
+    try { parsed = JSON.parse(await reply.text()); } catch (e) { parsed = null; }
+    if (!reply.ok || !parsed) throw new Error((parsed && parsed.error) || reply.statusText || `HTTP ${reply.status}`);
+    failing = false; etag = reply.headers.get("ETag") || "";
     banner(parsed);
     const key = semantic(parsed), first = !data;
     use(parsed);
@@ -380,7 +349,7 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
   if (!data) return;
   if (configOpen) setConfigOpen(false);
-  ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open");
+  resetDrawerState();
   route(); render();
 });
 // Crossing 600 px (rotating, resizing) switches the layout and rebuilds the open sheet.

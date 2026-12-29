@@ -25,7 +25,6 @@ function cardTone(card) {
 const stateBadge = (item) => h("span", { class: "st " + cardTone(item.card), style: "font-size:12px" }, cardText(item));
 // Where the factory does what `why` would ask of the person, its cause is said and nothing looks like asking.
 const factoryDoes = (task) => Boolean(task.card.cause && ["Working", "Merging"].includes(task.card.state));
-const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 // A task ready to merge waits for GitHub: the board asks about every 15 seconds, and says so when it cannot.
 const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_wait) && !(task.ci && task.ci.status === "pending");
 function mergeWaitLine(task) {
@@ -71,3 +70,5 @@ function matches(...texts) {
   return !q || texts.some((t) => String(t || "").toLowerCase().includes(q));
 }
 
+const toneColor = (tone) => ({ blue: "var(--blue-dot)", teal: "var(--teal-dot)", green: "var(--green-dot)", amber: "var(--amber-dot)",
+  red: "var(--red-dot)", grey: "var(--n8)" })[tone] || "var(--n8)";

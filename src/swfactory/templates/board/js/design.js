@@ -1,3 +1,9 @@
+// Its critical review has not answered: it cannot be approved yet.
+function reviewing(change) { return Boolean(change.critique && change.critique.status === "running"); }
+function designerBusy(change) {
+  const a = change.agent;
+  return Boolean(a && a.active && (a.state === "starting" || a.state === "working" || a.subagent_running));
+}
 // --- The design's summary: what will be done and how it will be checked. Only the designer changes it, in its terminal.
 function designSummary(change, summary) {
   const crit = change.critique || {};
