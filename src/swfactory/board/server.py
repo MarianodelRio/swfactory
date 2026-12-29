@@ -63,6 +63,7 @@ IMPROVE_START = "/api/improve/start"
 PILOT_MODE = "/api/pilot/mode"
 PILOT_PAUSE = "/api/pilot/pause"
 SET_CONFIG = "/api/config"
+SET_AGENTS = "/api/config/agents"
 ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 

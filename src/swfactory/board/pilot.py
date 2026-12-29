@@ -363,14 +363,13 @@ class PilotEngine:
         starting: str | None = None
         try:
             if action == "start":
-                lead = pilot_state.get("lead") or None
-                starting = board_starts.begin_start(self.state_dir, task_id, lead, ctx)
+                starting = board_starts.begin_start(self.state_dir, task_id, None, ctx)
                 self.snapshot_cache.invalidate()
             clicks = action in ("start", "resume", "ci_fix")
             with self.acting_lock if clicks else contextlib.nullcontext():
                 if not self._still_allowed(pilot_state, action, task_id, ctx):
                     return None
-                return app_pilot.execute_action(action, task_id, ctx, pilot_state)
+                return app_pilot.execute_action(action, task_id, ctx)
         finally:
             if starting is not None:
                 # Keep `why` as `ready_to_start` / `pilot_held` for Pilot retries & holds;

@@ -15,7 +15,8 @@
     "/api/improve/start",
     "/api/pilot/mode",
     "/api/pilot/pause",
-    "/api/config"
+    "/api/config",
+    "/api/config/agents"
   ],
   "get": [
     "/health",

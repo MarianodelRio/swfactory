@@ -213,7 +213,7 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
         elif idea["state"] != "open":
             raise FactoryError("idea_designing", f"{idea['id']} is already being designed",
                                EXIT_PRECONDITION)
-        chosen, warnings = reviewers.launch_choices(agent, None, ctx)
+        chosen, warnings = reviewers.launch_choices(agent, None, ctx, task=False)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         cfg = task_context.task_config(ctx)
@@ -433,7 +433,7 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
         asked = f"{change} is approved; {task_id}'s lead asks for this change: {text}"
         return _ask_designer(ctx, change, run, asked), []
     where = task_context.opener(ctx)
-    chosen, warnings = reviewers.launch_choices(None, None, ctx)
+    chosen, warnings = reviewers.launch_choices(None, None, ctx, task=False)
     lead = chosen["agent"]
     assert lead is not None
     cfg = task_context.task_config(ctx)
