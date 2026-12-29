@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from conftest import cli
+import pytest
 from test_claim_launch import orca_calls
 
+from swfactory.app import improve_run
+from swfactory.cli.spec import task_context
+from swfactory.core.output import FactoryError
 from swfactory.store import runs
 
 
@@ -21,55 +24,53 @@ def test_analyst_role_and_question_event(store):
     assert "Should I draft designs" in (updated.get("question") or "")
 
 
-def test_improve_start_requires_scope_and_rejects_both(project, capsys):
-    code, out = cli(capsys, "improve", "start", "--agent", "claude")
-    assert code == 2 and out["error"]["code"] == "usage_error"
+@pytest.mark.parametrize("since, all_sessions, code", [
+    (None, False, "usage_error"),
+    ("2026-12-01", True, "usage_error"),
+    ("not-a-date-or-commit", False, "window_invalid"),
+])
+def test_improve_start_requires_scope_and_rejects_both(project, since, all_sessions, code):
+    with pytest.raises(FactoryError) as caught:
+        improve_run.start(since, all_sessions, "claude", task_context())
+    assert caught.value.code == code and caught.value.exit_code == 2
 
-    code, out = cli(capsys, "improve", "start", "--since", "2026-12-01", "--all", "--agent", "claude")
-    assert code == 2 and out["error"]["code"] == "usage_error"
 
-    code, out = cli(capsys, "improve", "start", "--since", "not-a-date-or-commit", "--agent", "claude")
-    assert code == 2 and out["error"]["code"] == "window_invalid"
-
-
-def test_improve_start_launches_in_main_checkout_and_refuses_concurrent(project, store, fake_orca, capsys):
-    code, out = cli(capsys, "improve", "start", "--since", "2026-12-01", "--agent", "claude")
-    assert code == 0, out
+def test_improve_start_launches_in_main_checkout_and_refuses_concurrent(project, store, fake_orca):
+    data, _ = improve_run.start("2026-12-01", False, "claude", task_context())
     launch = orca_calls(fake_orca, "terminal create")[0]
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"
     assert launch[launch.index("--title") + 1] == "Analyze usage"
 
-    run = runs.read(store.root, out["data"]["run"])
+    run = runs.read(store.root, data["run"])
     assert run is not None
     assert run["prompt"].splitlines()[0] == "/factory-improve --since 2026-12-01"
     assert "Write to the person in English" in run["prompt"]
     assert (run["provider"], run["role"], run["subject"], run["cwd"]) == (
         "claude", "analyst", {"kind": "improve", "id": "repo"}, str(project.root),
     )
-    assert out["data"]["terminal"] == run["terminal"]["ref"]
-    assert out["data"]["agent"] == "claude"
-    assert out["data"]["scope"] == "2026-12-01"
-    assert out["data"]["message"].startswith("analysis started")
+    assert data["terminal"] == run["terminal"]["ref"]
+    assert data["agent"] == "claude"
+    assert data["scope"] == "2026-12-01"
+    assert data["message"].startswith("analysis started")
 
-    code, out2 = cli(capsys, "improve", "start", "--all", "--agent", "claude")
-    assert code == 3 and out2["error"]["code"] == "improve_running"
+    with pytest.raises(FactoryError) as caught:
+        improve_run.start(None, True, "claude", task_context())
+    assert caught.value.code == "improve_running" and caught.value.exit_code == 3
     assert len(orca_calls(fake_orca, "terminal create")) == 1
 
     runs.update(store.root, run["id"], lambda r: r.update(status="finished", end_reason="stopped"))
-    code, out3 = cli(capsys, "improve", "start", "--all", "--agent", "codex")
-    assert code == 0, out3
-    assert out3["data"]["run"] != run["id"]
-    run3 = runs.read(store.root, out3["data"]["run"])
+    again, _ = improve_run.start(None, True, "codex", task_context())
+    assert again["run"] != run["id"]
+    run3 = runs.read(store.root, again["run"])
     assert run3 is not None
     assert run3["prompt"].splitlines()[0] == "/factory-improve --all"
     assert "Write to the person in English" in run3["prompt"]
     assert run3["provider"] == "codex"
 
 
-def test_antigravity_analyst_receives_sandbox_note(project, store, fake_orca, capsys):
-    code, out = cli(capsys, "improve", "start", "--all", "--agent", "antigravity")
-    assert code == 0, out
-    run = runs.read(store.root, out["data"]["run"])
+def test_antigravity_analyst_receives_sandbox_note(project, store, fake_orca):
+    data, _ = improve_run.start(None, True, "antigravity", task_context())
+    run = runs.read(store.root, data["run"])
     assert run is not None
     assert "BypassSandbox: true" in run["prompt"]
     assert run["prompt"].startswith("/factory-improve --all")

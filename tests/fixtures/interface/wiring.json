@@ -274,36 +274,6 @@
       "kwargs": {}
     }
   ],
-  "design group (set)": [
-    {
-      "fn": "planning.set_group",
-      "args": [
-        "CHG-0012",
-        "grp",
-        {
-          "__type__": "Context",
-          "main_checkout": "<MAIN>",
-          "store_root": "<STATE>"
-        }
-      ],
-      "kwargs": {}
-    }
-  ],
-  "design group (clear)": [
-    {
-      "fn": "planning.set_group",
-      "args": [
-        "CHG-0012",
-        null,
-        {
-          "__type__": "Context",
-          "main_checkout": "<MAIN>",
-          "store_root": "<STATE>"
-        }
-      ],
-      "kwargs": {}
-    }
-  ],
   "idea list": [
     {
       "fn": "planning.read",
@@ -326,29 +296,6 @@
         "file": "a.py:1",
         "run_id": null
       }
-    }
-  ],
-  "idea edit": [
-    {
-      "fn": "planning.edit_idea",
-      "args": [
-        "<STATE>",
-        "I-1"
-      ],
-      "kwargs": {
-        "text": "x",
-        "title": "t"
-      }
-    }
-  ],
-  "idea drop": [
-    {
-      "fn": "planning.drop_idea",
-      "args": [
-        "<STATE>",
-        "I-1"
-      ],
-      "kwargs": {}
     }
   ],
   "idea design": [
@@ -851,23 +798,6 @@
       "kwargs": {}
     }
   ],
-  "task session-attach": [
-    {
-      "fn": "sessions.attach",
-      "args": [
-        "CHG-0012-01",
-        "claude",
-        "s1",
-        "lead",
-        "p1",
-        {
-          "__type__": "TaskStore",
-          "root": "<STATE>"
-        }
-      ],
-      "kwargs": {}
-    }
-  ],
   "task finish": [
     {
       "fn": "task_finish.finish",
@@ -1066,22 +996,6 @@
       "kwargs": {}
     }
   ],
-  "improve start": [
-    {
-      "fn": "improve_run.start",
-      "args": [
-        null,
-        true,
-        "claude",
-        {
-          "__type__": "Context",
-          "main_checkout": "<MAIN>",
-          "store_root": "<STATE>"
-        }
-      ],
-      "kwargs": {}
-    }
-  ],
   "env lock": [
     {
       "fn": "locks.acquire",
@@ -1205,18 +1119,6 @@
       "kwargs": {}
     }
   ],
-  "agent stop": [
-    {
-      "fn": "run_control.command",
-      "args": [
-        "<STATE>",
-        "r1",
-        "stop",
-        null
-      ],
-      "kwargs": {}
-    }
-  ],
   "agent open": [
     {
       "fn": "task_launch.open_run",
@@ -1227,18 +1129,6 @@
           "main_checkout": "<MAIN>",
           "store_root": "<STATE>"
         }
-      ],
-      "kwargs": {}
-    }
-  ],
-  "agent restart": [
-    {
-      "fn": "run_control.command",
-      "args": [
-        "<STATE>",
-        "r1",
-        "restart",
-        "go"
       ],
       "kwargs": {}
     }

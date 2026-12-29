@@ -7,9 +7,8 @@ import pytest
 from test_improve_extract import TASK, claude_project_dir, cost_state, seed, tool_use_assistant, write
 
 from swfactory.adapters import telemetry
-from swfactory.app import improve, sessions
-from swfactory.core.output import FactoryError
-from swfactory.store.state import TaskStore
+from swfactory.app import improve
+from swfactory.store.state import TaskStore, now
 
 FIXTURES = Path(__file__).parent / "fixtures/telemetry"
 
@@ -23,6 +22,12 @@ def setup(tmp_path):
         write(home / f".codex/sessions/2026/10/28/rollout-{name}.jsonl",
               (FIXTURES / f"codex-{name}.jsonl").read_text())
     return home, store, workspace
+
+
+def register(store, provider, session_id, role, parent=None):
+    """A `sessions` entry as older versions recorded it."""
+    entry = {"provider": provider, "id": session_id, "role": role, "parent": parent, "attached_at": now()}
+    store.update_task(TASK, lambda s: {**s, "sessions": [*s.get("sessions", []), entry]}, "session_attached")
 
 
 def extract(home, store):
@@ -85,44 +90,11 @@ def test_external_root_requires_explicit_registration_and_missing_registration_i
     external = external.replace('/work/task', '/tmp/validation')
     write(home / ".codex/sessions/2026/10/28/rollout-validation.jsonl", external)
     assert extract(home, store)["evidence"]["codex"]["sessions"] == 2
-    sessions.attach(TASK, "codex", "validation", "validation", None, store)
-    sessions.attach(TASK, "codex", "missing", "review", None, store)
+    register(store, "codex", "validation", "validation")
+    register(store, "codex", "missing", "review")
     task = extract(home, store)
     assert task["evidence"]["codex"]["sessions"] == 3
     assert any("registered Codex session missing is missing" in gap for gap in task["coverage_gaps"])
-
-
-def test_session_attachment_is_idempotent_and_rejects_conflicts_and_cycles(tmp_path):
-    _, store, _ = setup(tmp_path)
-    for _ in range(2):
-        sessions.attach(TASK, "codex", "a", "lead", "b", store)
-    assert len(store.read_task(TASK)["sessions"]) == 1
-    with pytest.raises(FactoryError):
-        sessions.attach(TASK, "codex", "a", "validation", None, store)
-    with pytest.raises(FactoryError):
-        sessions.attach(TASK, "codex", "b", "subagent", "a", store)
-
-
-def test_attaching_a_lead_records_the_attempts_agent_only_when_unknown(tmp_path):
-    _, store, _ = setup(tmp_path)
-
-    def agents():
-        return [a["agent"] for a in store.read_task(TASK)["attempts"]]
-
-    store.update_task(TASK, lambda s: {**s, "attempts": [{"id": 1, "agent": "codex"}, {"id": 2, "agent": None}]}, "t")
-    sessions.attach(TASK, "claude", "r", "review", None, store)
-    assert agents() == ["codex", None]
-    sessions.attach(TASK, "claude", "a", "lead", None, store)
-    assert agents() == ["codex", "claude"]
-    sessions.attach(TASK, "antigravity", "b", "lead", None, store)
-    assert agents() == ["codex", "claude"]
-
-
-def test_attaching_a_lead_to_a_task_without_attempts_changes_none(tmp_path):
-    _, store, _ = setup(tmp_path)
-    store.update_task(TASK, lambda s: {**s, "attempts": []}, "t")
-    sessions.attach(TASK, "claude", "a", "lead", None, store)
-    assert store.read_task(TASK)["attempts"] == []
 
 
 def test_lifecycle_counts_unblocks_separately_from_attempts(tmp_path):
@@ -205,7 +177,7 @@ def test_registered_claude_external_subagent_can_be_resolved(tmp_path):
     seed(store, TASK, tmp_path / "workspace")
     write(home / ".claude/projects/external/parent/subagents/agent-child.jsonl",
           tool_use_assistant("tool-1", "Read"))
-    sessions.attach(TASK, "claude", "child", "subagent", "parent", store)
+    register(store, "claude", "child", "subagent", "parent")
     result = extract(home, store)
     assert result["evidence"]["claude"]["subagents"] == 1
     assert result["coverage"] == "partial"  # a resolved child is evidence even without its parent file

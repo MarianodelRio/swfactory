@@ -7,6 +7,7 @@ from test_claim_launch import orca_calls
 
 from swfactory.adapters import orca
 from swfactory.app import planning
+from swfactory.cli.spec import task_context
 from swfactory.core.output import FactoryError
 from swfactory.store import runs
 
@@ -37,8 +38,7 @@ def test_add_list_and_drop_ideas(project, state, capsys):
     _, listed = cli(capsys, "idea", "list")
     assert [i["id"] for i in listed["data"]["ideas"]] == ["I-1", "I-2"]
     assert planning_file(state)["schema_version"] == 1
-    code, out = cli(capsys, "idea", "drop", "1")
-    assert code == 0 and out["data"] == {"dropped": "I-1"}
+    assert planning.drop_idea(state, "1") == ({"dropped": "I-1"}, [])
     cli(capsys, "idea", "add", "Third")  # ids are never reused
     assert [i["id"] for i in planning.read(state)["ideas"]] == ["I-2", "I-3"]
     assert planning_file(state)["next_idea"] == 4
@@ -65,9 +65,10 @@ def test_idea_length_counts_after_collapsing(state):
     assert len(idea["text"]) == 899
 
 
-def test_unknown_idea(project, capsys):
-    code, out = cli(capsys, "idea", "drop", "9")
-    assert code == 3 and out["error"]["code"] == "idea_not_found"
+def test_unknown_idea(state):
+    with pytest.raises(FactoryError) as caught:
+        planning.drop_idea(state, "9")
+    assert caught.value.code == "idea_not_found" and caught.value.exit_code == 3
 
 
 def test_idea_is_masked_on_disk(state):
@@ -119,25 +120,22 @@ def test_unknown_keys_are_kept(state):
     assert planning_file(state)["future"] == {"a": 1}
 
 
-def test_groups_set_clear_and_unknown(project, state, capsys):
-    code, out = cli(capsys, "design", "group", "CHG-0012", "  Phase 2 · Calendar ")
-    assert code == 0, out
-    assert out["data"] == {"change": "CHG-0012", "group": "Phase 2 · Calendar"}
+def test_groups_set_clear_and_unknown(project, state):
+    out = planning.set_group("CHG-0012", "  Phase 2 · Calendar ", task_context())
+    assert out == ({"change": "CHG-0012", "group": "Phase 2 · Calendar"}, [])
     assert planning_file(state)["groups"] == {"CHG-0012": "Phase 2 · Calendar"}
-    code, out = cli(capsys, "design", "group", "CHG-0012", "--clear")
-    assert code == 0 and out["data"] == {"change": "CHG-0012", "group": None}
+    assert planning.set_group("CHG-0012", None, task_context()) == ({"change": "CHG-0012", "group": None}, [])
     assert planning_file(state)["groups"] == {}
-    code, out = cli(capsys, "design", "group", "CHG-0099", "x")
-    assert code == 3 and out["error"]["code"] == "change_not_found"
+    with pytest.raises(FactoryError) as caught:
+        planning.set_group("CHG-0099", "x", task_context())
+    assert caught.value.code == "change_not_found" and caught.value.exit_code == 3
 
 
-def test_group_name_is_validated(project, capsys):
-    code, out = cli(capsys, "design", "group", "CHG-0012")
-    assert code == 2 and out["error"]["code"] == "usage_error"
-    code, out = cli(capsys, "design", "group", "CHG-0012", "x" * 61)
-    assert code == 2 and out["error"]["code"] == "usage_error"
-    code, out = cli(capsys, "design", "group", "CHG-0012", "a\nb")
-    assert code == 2 and out["error"]["code"] == "usage_error"
+@pytest.mark.parametrize("name", ["x" * 61, "a\nb"])
+def test_group_name_is_validated(project, name):
+    with pytest.raises(FactoryError) as caught:
+        planning.set_group("CHG-0012", name, task_context())
+    assert caught.value.code == "usage_error" and caught.value.exit_code == 2
 
 
 def test_todo_add_idempotent_remove(project, state, capsys):
@@ -272,21 +270,18 @@ def test_idea_add_with_and_without_title(project, state, capsys):
         assert caught.value.code == "usage_error" and caught.value.exit_code == 2
 
 
-def test_idea_edit(project, state, capsys):
-    cli(capsys, "idea", "add", "Initial description")
-    code, out = cli(capsys, "idea", "edit", "1", "--title", "  Short name  ")
-    assert code == 0, out
-    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Initial description")
-    code, out = cli(capsys, "idea", "edit", "I-1", "--text", "Updated\ndescription")
-    assert code == 0, out
-    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Updated\ndescription")
-    code, out = cli(capsys, "idea", "edit", "I-1", "--title", "")
-    assert code == 0, out
-    assert out["data"]["title"] is None and out["data"]["text"] == "Updated\ndescription"
-    code, out = cli(capsys, "idea", "edit", "I-1")
-    assert code == 2 and out["error"]["code"] == "usage_error"
-    code, out = cli(capsys, "idea", "edit", "I-99", "--title", "x")
-    assert code == 3 and out["error"]["code"] == "idea_not_found"
+def test_idea_edit(state):
+    planning.add_idea(state, "Initial description")
+    idea, _ = planning.edit_idea(state, "1", title="  Short name  ")
+    assert (idea["title"], idea["text"]) == ("Short name", "Initial description")
+    idea, _ = planning.edit_idea(state, "I-1", text="Updated\ndescription")
+    assert (idea["title"], idea["text"]) == ("Short name", "Updated\ndescription")
+    idea, _ = planning.edit_idea(state, "I-1", title="")
+    assert idea["title"] is None and idea["text"] == "Updated\ndescription"
+    for args, code, exit_code in ((("I-1", None), "usage_error", 2), (("I-99", "x"), "idea_not_found", 3)):
+        with pytest.raises(FactoryError) as caught:
+            planning.edit_idea(state, args[0], title=args[1])
+        assert caught.value.code == code and caught.value.exit_code == exit_code
 
 
 def test_old_ideas_without_title_keep_working(project, state, capsys):
@@ -301,8 +296,8 @@ def test_old_ideas_without_title_keep_working(project, state, capsys):
     assert code == 0 and out["data"]["ideas"][0]["text"] == "Legacy idea"
     assert planning.design_brief(out["data"]["ideas"][0]) == (
         "/factory-design Legacy idea (board idea I-1: reserve the change with --idea I-1)")
-    code, out = cli(capsys, "idea", "edit", "I-1", "--title", "Now titled")
-    assert code == 0 and out["data"]["title"] == "Now titled"
+    idea, _ = planning.edit_idea(state, "I-1", title="Now titled")
+    assert idea["title"] == "Now titled"
 
 
 def test_idea_title_reaches_design_brief_and_retired_designer(project, state, fake_orca, capsys):

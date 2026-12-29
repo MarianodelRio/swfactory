@@ -7,7 +7,7 @@ import sys
 from typing import Any
 
 from swfactory.app import design, planning
-from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir, task_context
+from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir
 from swfactory.core.output import EXIT_PRECONDITION, Compact, FactoryError
 from swfactory.store import config, paths
 from swfactory.store.state import TaskStore
@@ -167,21 +167,6 @@ DESIGN = Group(
             handler=design_reject,
             compact=Compact(payload=("tasks",)),
             examples=((CHANGE_ID, "--reason", "r"),),
-        ),
-        Command(
-            name="design group",
-            help="name the group a change belongs to on the board",
-            args=(
-                CHANGE,
-                arg("name", nargs="?", help="group name (1-60 characters)"),
-                arg("--clear", action="store_true", help="remove the group"),
-            ),
-            rules=(
-                Rule(lambda a: (a.name is None) == (not a.clear),
-                     "swfactory design group: give a name or --clear"),
-            ),
-            handler=lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
-            examples=((CHANGE_ID, "g"), (CHANGE_ID, "--clear")),
         ),
     ),
 )

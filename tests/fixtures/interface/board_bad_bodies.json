@@ -225,7 +225,7 @@
     "route": "/api/improve/start",
     "status": 400,
     "code": "usage_error",
-    "message": "improve start needs --since or --all"
+    "message": "an analysis needs a start date or all sessions"
   },
   "improve-start: bad agent": {
     "route": "/api/improve/start",
