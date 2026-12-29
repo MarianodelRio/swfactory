@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import cli, git, worktree_paths
 
-from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.app import planning, quick, quick_records, task_context, task_merges
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
@@ -255,7 +255,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
             return {"state": "MERGED", "mergedAt": "2026-12-16T12:00:00Z"}
         raise AssertionError(f"unexpected PR {number}")
 
-    monkeypatch.setattr(swgit, "pr_state", fake_pr_state)
+    monkeypatch.setattr(swgithub, "pr_state", fake_pr_state)
     ctx = task_context.Context(project.root, TaskStore(state))
     warnings = task_merges.record_merges(ctx)
     assert warnings == []
@@ -281,7 +281,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
     def missing_gh(number, cwd):
         raise FactoryError("gh_unavailable", "gh is not installed", 1)
 
-    monkeypatch.setattr(swgit, "pr_state", missing_gh)
+    monkeypatch.setattr(swgithub, "pr_state", missing_gh)
     warnings = task_merges.record_merges(ctx)
     assert isinstance(warnings, list)
     assert quick_records.read(state)["entries"][-1]["state"] == "published"

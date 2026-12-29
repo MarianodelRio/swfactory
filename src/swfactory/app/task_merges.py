@@ -10,7 +10,7 @@ from collections.abc import Container
 from pathlib import Path
 from typing import Any
 
-from swfactory.adapters import git, hosts
+from swfactory.adapters import git, github, hosts
 from swfactory.app import (
     quick_records,
     task_cards,
@@ -44,7 +44,7 @@ def _merged(record: State, base: str, cwd: Path) -> str | None:
 
 
 def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
-    return task_remote_checks.pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
+    return task_remote_checks.pr_call(record, lambda number: github.pr_state(number, ctx.main_checkout))
 
 
 def _merge_status(record: State, base: str | None, ctx: Context,
@@ -97,7 +97,7 @@ def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list
         raise FactoryError("precondition_failed", f"{task_id} is not waiting for a pull request to be merged",
                            EXIT_PRECONDITION)
     number = int(pull_request["number"])
-    found = git.pr_state(number, ctx.main_checkout)
+    found = github.pr_state(number, ctx.main_checkout)
     state = found.get("state")
     merged, closed = state == "MERGED", state == "CLOSED"
     warnings = apply_merge(task_id, "to_merge", merged, (found.get("mergedAt") or now()) if merged else None,

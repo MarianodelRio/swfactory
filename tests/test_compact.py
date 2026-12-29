@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import CHANGE, TASK, cli
 
-from swfactory.adapters import git, orca
+from swfactory.adapters import git, github, orca
 from swfactory.app import limits, task_context, task_merges, task_show
 from swfactory.cli import dispatch as swfactory_cli
 from swfactory.cli import registry
@@ -141,7 +141,8 @@ def forbid(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("a read ran git, gh or Orca, or scanned transcripts")
 
-    for module, names in ((git, ("run", "ref_exists", "pr_state", "pr_checks", "behind")),
+    for module, names in ((git, ("run", "ref_exists", "behind")),
+                          (github, ("pr_state", "pr_checks")),
                           (orca, ("run", "update_card", "accounts")),
                           (limits, ("scan",))):
         for name in names:
@@ -206,7 +207,7 @@ def test_show_of_a_claimed_task_only_reads(project, store, monkeypatch):  # noqa
         **s, "state": "in_progress", "workspace": {"path": str(path), "branch": f"user/{TASK}"},
         "attempts": [{"id": 1}], "rework": [{"attempt": 1, "feedback": "again"}],
         "checks": {"status": "passed", "commit": commit}}, "claim")
-    for module, names in ((git, ("pr_state", "pr_checks")), (orca, ("update_card", "accounts")),
+    for module, names in ((github, ("pr_state", "pr_checks")), (orca, ("update_card", "accounts")),
                           (limits, ("scan",))):
         for name in names:
             monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("a read looked at the world"))

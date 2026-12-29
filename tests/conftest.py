@@ -29,7 +29,7 @@ import pytest
 from records_check import check as check_record
 from test_design_parse import VALID
 
-from swfactory.adapters import git as swgit
+from swfactory.adapters import github as swgithub
 from swfactory.adapters import orca as sworca
 from swfactory.adapters import terminals
 from swfactory.app import models, trust
@@ -283,7 +283,7 @@ def in_process_fakes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
     fake: a test that points it elsewhere (or removes it) gets the product's real subprocess."""
     if request.node.get_closest_marker("real_fakes"):
         return
-    real_orca, real_gh = sworca._exec, swgit._gh_done
+    real_orca, real_gh = sworca._exec, swgithub._gh_done
 
     def orca_exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> Any:
         if os.environ.get("SWFACTORY_ORCA") != OVERRIDES["SWFACTORY_ORCA"]:
@@ -296,7 +296,7 @@ def in_process_fakes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
         return run_fake("SWFACTORY_GH", args, cwd)
 
     monkeypatch.setattr(sworca, "_exec", orca_exec)
-    monkeypatch.setattr(swgit, "_gh_done", gh_done)
+    monkeypatch.setattr(swgithub, "_gh_done", gh_done)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

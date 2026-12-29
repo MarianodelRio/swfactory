@@ -7,7 +7,7 @@ import time
 
 from conftest import CHANGE
 
-from swfactory.adapters import git
+from swfactory.adapters import github
 from swfactory.app import sync, task_context, task_merges, task_remote_checks, task_status
 from swfactory.core import clock
 from swfactory.store.state import TaskStore, empty_state
@@ -72,8 +72,8 @@ def test_status_queries_to_merge_tasks_with_pool_of_3(project, monkeypatch):  # 
         new = [{"rule": "py/test", "path": f"f{number}.py", "line": number}] if number % 2 else []
         return {"status": "ok", "count": len(new), "new": new}
 
-    monkeypatch.setattr(git, "pr_checks", fake_pr_checks)
-    monkeypatch.setattr(git, "code_scanning_alerts", fake_scanning)
+    monkeypatch.setattr(github, "pr_checks", fake_pr_checks)
+    monkeypatch.setattr(github, "code_scanning_alerts", fake_scanning)
 
     if hasattr(task_status, "REMOTE_WORKERS"):
         monkeypatch.setattr(task_status, "REMOTE_WORKERS", 1)

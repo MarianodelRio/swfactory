@@ -29,7 +29,7 @@ from typing import Any
 
 import swfactory
 from swfactory.adapters import agents as agent_providers
-from swfactory.adapters import git, hosts, orca
+from swfactory.adapters import git, github, hosts, orca
 from swfactory.app import init_skills, init_warnings, spawn, trust
 from swfactory.core import system
 from swfactory.core.output import MASK, FactoryError, mask_secrets
@@ -203,10 +203,10 @@ def _probe(fn: Callable[[], Any]) -> Any:
 
 
 def _gh(cwd: Path) -> dict[str, Any]:
-    version = _probe(lambda: system.parse_version(git.gh_version(cwd, VERSION_TIMEOUT)))
+    version = _probe(lambda: system.parse_version(github.gh_version(cwd, VERSION_TIMEOUT)))
     if version is None:
         return {"version": None, "authenticated": None}
-    authenticated = _probe(lambda: git.gh_authenticated(cwd, VERSION_TIMEOUT))
+    authenticated = _probe(lambda: github.gh_authenticated(cwd, VERSION_TIMEOUT))
     return {"version": version, "authenticated": authenticated}
 
 

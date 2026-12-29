@@ -430,8 +430,8 @@ def _finished_with_pr(pilot_repo: Any, ctx: task_context.Context, branch: str) -
     head = pilot_repo.commit("f.txt", "ok\n", "work", cwd=ws)
     from conftest import git
     git("push", "-q", "-u", "origin", branch, cwd=ws)
-    from swfactory.adapters import git as swgit
-    swgit.pr_create("main", branch, "t", "b", pilot_repo.root)
+    from swfactory.adapters import github as swgithub
+    swgithub.pr_create("main", branch, "t", "b", pilot_repo.root)
     ctx.store.update_task(TASK, lambda _: {
         **empty_state(TASK),
         "state": "to_merge",
@@ -687,8 +687,8 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
     head = pilot_repo.commit("f2.txt", "ok2\n", "more", cwd=ws)
     from conftest import git
     git("push", "-q", "-u", "origin", "w-merge", cwd=ws)
-    from swfactory.adapters import git as swgit
-    swgit.pr_create("main", "w-merge", "t", "b", pilot_repo.root)
+    from swfactory.adapters import github as swgithub
+    swgithub.pr_create("main", "w-merge", "t", "b", pilot_repo.root)
     ctx.store.update_task(TASK, lambda _: {
         **empty_state(TASK),
         "state": "to_merge",
@@ -757,8 +757,8 @@ def _red_ci_task(pilot_repo: Any, fake_gh: Any) -> task_context.Context:
     head = pilot_repo.commit("f.txt", "bad\n", "work", cwd=ws)
     from conftest import git
     git("push", "-q", "-u", "origin", "w-ci", cwd=ws)
-    from swfactory.adapters import git as swgit
-    swgit.pr_create("main", "w-ci", "t", "b", pilot_repo.root)
+    from swfactory.adapters import github as swgithub
+    swgithub.pr_create("main", "w-ci", "t", "b", pilot_repo.root)
     run = runs.create(ctx.store.root, {"kind": "task", "id": TASK}, "lead", "codex", "p", str(ws), "t")
     runs.update(ctx.store.root, run["id"], lambda r: {**r, "status": "finished", "ended_at": now()})
     ctx.store.update_task(TASK, lambda _: {

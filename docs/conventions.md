@@ -4,7 +4,7 @@
 
 - Lines wrap at 120 chars (`ruff`), `mypy` strict on `src/`. No logic in `cli/` — `cli/dispatch.py` and
   `cli/*.py` only wire argparse to the other modules.
-- `adapters/git.py`/`adapters/orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
+- `adapters/git.py`/`adapters/github.py`/`adapters/orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
 - `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.

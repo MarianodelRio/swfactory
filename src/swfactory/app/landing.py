@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from swfactory.adapters import git
+from swfactory.adapters import git, github
 from swfactory.core.output import FactoryError
 from swfactory.store import locks
 
@@ -43,7 +43,7 @@ class Result:
     ci: dict[str, Any] | None = None  # the last CI answer
     updated: str | None = None  # the commit made by merging the base into the branch, if it did
     commit: str | None = None  # the head that was merged (or the last one tested)
-    code_scanning: dict[str, Any] | None = None  # `git.code_scanning_alerts` of the PR, when it was read
+    code_scanning: dict[str, Any] | None = None  # `github.code_scanning_alerts` of the PR, when it was read
     code: str | None = None  # why it did not merge, as a fixed code (`ci_pending`, `turn_busy`, `base_moved`...)
 
 
@@ -143,7 +143,7 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
                               "for the new CI)", ci=ci, updated=updated, commit=tip, code="base_moved")
             continue
         scan = (_wait_for_scanning(number, base, tip, deadline, main) if code_scanning == "block"
-                else git.code_scanning_alerts(number, base, main, CI_TIMEOUT, head=tip) if code_scanning != "off"
+                else github.code_scanning_alerts(number, base, main, CI_TIMEOUT, head=tip) if code_scanning != "off"
                 else None)
         if code_scanning == "block" and scan:
             if scan["status"] == "pending":
@@ -158,7 +158,7 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
         if gate is not None and (stop := gate(tip)):
             return Result(False, stop, ci=ci, updated=updated, commit=tip, code_scanning=scan, code="review_gate")
         try:
-            git.pr_merge(number, main, tip)
+            github.pr_merge(number, main, tip)
         except FactoryError as exc:
             return Result(False, f"PR #{number} could not be merged ({exc.message}); it stays open for the person",
                           ci=ci, updated=updated, commit=tip, code_scanning=scan, code="merge_refused")
@@ -246,7 +246,7 @@ def _check(number: int, tip: str, worktree: Path | None, checks: Callable[[Path]
 def _wait_for_scanning(number: int, base: str, head: str, deadline: float, cwd: Path) -> dict[str, Any]:
     """The code scanning alerts of PR `number` at `head`, polled while pending until `deadline`."""
     while True:
-        scan = git.code_scanning_alerts(number, base, cwd, CI_TIMEOUT, head=head)
+        scan = github.code_scanning_alerts(number, base, cwd, CI_TIMEOUT, head=head)
         remaining = deadline - time.monotonic()
         if scan["status"] != "pending" or remaining <= 0:
             return scan
@@ -263,10 +263,10 @@ def _wait_for_ci(number: int, head: str, deadline: float, cwd: Path,
     while True:
         ci, error = None, ""
         try:
-            if git.pr_head(number, cwd, CI_TIMEOUT) != head:
+            if github.pr_head(number, cwd, CI_TIMEOUT) != head:
                 ci = {"status": "pending", "failed": [], "pending": ["(GitHub has not seen the pushed commit yet)"]}
             else:
-                ci = git.pr_checks(number, cwd, CI_TIMEOUT)
+                ci = github.pr_checks(number, cwd, CI_TIMEOUT)
         except FactoryError as exc:
             error = exc.message
         if ci and ci["status"] == "none" and pushed is not None and time.monotonic() - pushed < CI_GRACE_SECONDS:
