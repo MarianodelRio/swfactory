@@ -153,7 +153,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     heavy = [(n, name, check) for n, name, check in to_run if check.get("slot") is not False]
     slots = config.verify_slots(cfg)
     if to_run:
-        require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]], env=ws_env)
+        require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
     folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
     keep = False
     try:
@@ -168,7 +168,8 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                     started = time.monotonic()
                     done = runner.run(check["command"], cwd, check["cwd"], log,
                                       timeout_minutes({"checks": [name]}, cfg), full_env)
-                    kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+                    kept = {"passed": "", "failed": done.output[-workspaces.OUTPUT_CHARS:],
+                            "not_run": done.output}[done.status]
                     results[name] = {"command": check["command"], "status": done.status, "output": kept,
                                      "seconds": round(time.monotonic() - started, 1)}
                     if done.status != "passed":

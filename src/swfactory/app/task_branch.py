@@ -55,7 +55,7 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "behind": git.behind(base, cwd)}
     if not conflicts:
         data["freshness"] = task_evidence.task_freshness(
-            task_catalog.find_task(task_id, ctx), record, task_context.task_config(ctx), ctx, fallback=before)
+            record, task_context.task_config(ctx), ctx, fallback=before)
         if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
             warnings.append(data["freshness"]["summary"])
     if conflicts:
@@ -89,8 +89,9 @@ def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
     warnings = sync_repo(ctx)
     base = ctx.base()
     data: dict[str, Any] = {"base": base, "head": None}
-    if base and not git.ref_exists(base, ctx.main_checkout):
-        warnings.append(f"the base branch {base} does not exist here: set [git] base in .factory/config.toml")
-    if base and git.ref_exists(base, ctx.main_checkout):
-        data["head"] = git.run(["rev-parse", base], ctx.main_checkout)
+    if base:
+        if git.ref_exists(base, ctx.main_checkout):
+            data["head"] = git.run(["rev-parse", base], ctx.main_checkout)
+        else:
+            warnings.append(f"the base branch {base} does not exist here: set [git] base in .factory/config.toml")
     return data, warnings

@@ -136,7 +136,7 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
         feedback = ci_meta["feedback"]
     number = len(record["attempts"]) + 1
     ctx.store.create_claim(task_id, number)
-    live_run = (os.environ.get("SWFACTORY_RUN") or "").strip() if ci else ""
+    live_run = (os.environ.get(runs.RUN_VARIABLE) or "").strip() if ci else ""
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "request changes on")
@@ -187,8 +187,7 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
                       "the new lead reads the feedback")
     data: dict[str, Any] = {"task": task_id, "state": "in_progress", "attempt": number,
                             "round": len(updated["rework"]),
-                            "previous": {k: previous.get(k) for k in ("agent", "model", "effort", "reviewer",
-                                                                      "reviewer_model", "reviewer_effort")},
+                            "previous": {k: previous.get(k) for k in task_launch.AGENT_CHOICES},
                             "next_step": next_step}
     if ci_meta is not None and "ci_fix" in updated:
         data["ci_fix"] = updated["ci_fix"]

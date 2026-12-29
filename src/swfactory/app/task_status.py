@@ -60,10 +60,10 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     if observe:
         synced += task_merges.record_merges(ctx) + task_remote_checks.record_deploys(ctx)
     with git.reading():
-        return _status_read(ctx, full, observe, synced)
+        return _status_read(ctx, observe, synced)
 
 
-def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> tuple[dict[str, Any], list[str]]:
+def _status_read(ctx: Context, observe: bool, synced: list[str]) -> tuple[dict[str, Any], list[str]]:
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
@@ -73,19 +73,17 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
     awaiting = awaiting_approval(ctx, cfg)
 
     places = locks.verify_places(ctx.store.root)
-    records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
+    records: dict[str, State | None] = {}
     accounts = ctx.accounts()
     now_at = clock_now()
     pilot_state = store_pilot.read(ctx.store.root)
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"
-    repo = RepoSnapshot(cfg=cfg, catalog=all_tasks, records=records, run_index=run_index, planning_doc=planning_doc,
-                        verify_places=places, landing=landing, accounts=accounts)
     prepared: list[tuple[dict[str, Any], State | None, str | None, bool | None, dict[str, Any]]] = []
     remote_due: list[tuple[str, State, bool]] = []
     for task in all_tasks.values():
         liveness, record = task_views.liveness_and_interrupt(task, ctx)
         if observe:
-            record = limits.refresh(task["id"], ctx)
+            record = limits.refresh(task["id"], ctx, run_index=run_index)
         records[task["id"]] = record
         broken = task_views.broken_link(record)
         row = task_row(task, record, liveness, broken, cfg, ctx, run_index=run_index, catalog=all_tasks)
@@ -94,6 +92,8 @@ def _status_read(ctx: Context, full: bool, observe: bool, synced: list[str]) -> 
             ask_ci = bool(observe and pr and not pr.get("closed"))
             remote_due.append((task["id"], record, ask_ci))
         prepared.append((task, record, liveness, broken, row))
+    repo = RepoSnapshot(cfg=cfg, catalog=all_tasks, records=records, run_index=run_index, planning_doc=planning_doc,
+                        verify_places=places, landing=landing, accounts=accounts)
 
     remote_results: dict[str, tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
     if len(remote_due) == 1:

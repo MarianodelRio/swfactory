@@ -579,3 +579,18 @@ def test_task_counts_read_the_root_they_are_given(project: Any, tmp_path: Path,
     (project.root / ".factory" / "state" / "CHG-1.1.json").write_text(json.dumps({"state": "done"}))
     monkeypatch.chdir(tmp_path)  # elsewhere: the process folder is not the repository
     assert report._task_counts(project.root) == {"done": 1}
+
+
+def test_report_build_parses_config_once(project: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_config(project, '[checks]\ntest = "pytest"\n')
+    calls = 0
+    real_raw = report._raw_config
+
+    def counted(path: Path) -> dict[str, Any] | None:
+        nonlocal calls
+        calls += 1
+        return real_raw(path)
+
+    monkeypatch.setattr(report, "_raw_config", counted)
+    report.build(project.root)
+    assert calls == 1

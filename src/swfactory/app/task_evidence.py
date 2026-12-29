@@ -83,7 +83,8 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
     review require it."""
     problems: list[str] = []
     checks: Mapping[str, Any] = record.get("checks") or {}
-    if checks.get("policy_digest", policy_digest(cfg)) != policy_digest(cfg):
+    current_policy = policy_digest(cfg)
+    if checks.get("policy_digest", current_policy) != current_policy:
         problems.append("memory/freshness policy changed: verify again")
     if not cfg["checks"]:
         problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
@@ -169,7 +170,7 @@ def named_deferred(checks: list[str], acceptance: list[str]) -> str:
     return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
 
 
-def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context,
+def task_freshness(record: State | None, cfg: dict[str, Any], ctx: Context,
                    fallback: str | None = None) -> dict[str, Any] | None:
     """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
     AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
@@ -184,7 +185,9 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
         if checks := record.get("checks"):
             sources.insert(0, checks)
         commits += [str(e["commit"]) for e in sources if e.get("commit")]
-        oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
+        unique_commits = list(dict.fromkeys(commits))
+        oldest = next((c for c in unique_commits
+                       if all(c == o or git.is_ancestor(c, o, cwd) for o in unique_commits)), None)
         since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
         runs = record.get("verification_runs") or []
         ci_only = bool(runs) and all(ci_kept_run(r) for r in runs if r.get("commit") == since)
@@ -193,7 +196,7 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
         return None
 
 
-def review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
+def review_decision(record: State, cfg: dict[str, Any],
                     ctx: Context) -> freshness.Decision | None:
     """What came in from the base after the last review, when that makes the review stale."""
     runs = review_status.review_runs_of(record)

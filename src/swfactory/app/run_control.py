@@ -86,7 +86,8 @@ def command(root: Path, run_id: str, name: str, prompt: str | None = None) -> di
     """`control` for the CLI: the answer's run (without the token), or the refusal as an error."""
     run = runs.read(root, run_id)
     if run is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                           next="swfactory agent status <run>")
     answer = control(run, name, prompt)
     if not answer.get("ok"):
         raise FactoryError("control_refused", f"{run_id}: {answer.get('error') or 'refused'}", EXIT_ERROR)
@@ -143,7 +144,8 @@ def reply(root: Path, run_id: str, text: str, kind: str = "answer", by: str = "c
         raise FactoryError("usage_error", problem or f"kind must be one of {', '.join(REPLY_KINDS)}", EXIT_USAGE)
     run = runs.read(root, run_id)
     if run is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                           next="swfactory agent status <run>")
     refusal = reply_refusal(run, expect)
     if refusal is None and not run.get("session_id"):
         refusal = "session_unknown"
@@ -194,5 +196,6 @@ def status(root: Path, run_id: str) -> dict[str, Any]:
     """The run's record (without the token) and its liveness, read from the file."""
     run = runs.read(root, run_id)
     if run is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                           next="swfactory agent status <run>")
     return {"run": public(run), "liveness": runs.liveness(run)}

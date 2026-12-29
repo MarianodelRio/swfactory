@@ -116,9 +116,9 @@ def stale_references(root: Path) -> list[str]:
     return warnings
 
 
-def check_command_warnings(root: Path) -> list[str]:
+def check_command_warnings(root: Path, configured: dict[str, Any] | None = None) -> list[str]:
     """`[checks]` and `[verify] ready` commands that can never run, since they run without a shell."""
-    loaded = config.load_config(root / ".factory" / "config.toml")
+    loaded = configured if configured is not None else config.load_config(root / ".factory" / "config.toml")
     commands = {f"checks.{name}": check for name, check in loaded["checks"].items()}
     if "ready" in loaded["verify"]:
         commands["verify.ready"] = loaded["verify"]["ready"]
@@ -129,13 +129,6 @@ def check_command_warnings(root: Path) -> list[str]:
     return warnings
 
 
-# Doctor's file-reading warnings by fixed category. Public, so `swfactory report` can count them
-# per category without reaching into private helpers (their messages hold paths: free text).
-DOCTOR_FILE_CHECKS: dict[str, Callable[[Path], list[str]]] = {
-    "permission_prompts_skipped": permission_warnings,
-    "stale_reference": stale_references,
-    "check_commands": check_command_warnings,
-}
 COMPOSE_DIRS = (".", "deploy", "deploy/compose", "docker", "infra", "ops")
 DATASTORE_WORD = r"(?:postgres|mysql|mariadb|mongo|redis)"
 DATASTORE_SERVICE = re.compile(
@@ -165,11 +158,13 @@ def shared_test_environment_warning(root: Path) -> list[str]:
             "several tasks on it concurrently"]
 
 
-def verify_ready_warning(root: Path) -> list[str]:
+def verify_ready_warning(root: Path, configured: dict[str, Any] | None = None,
+                         shared_datastore: bool | None = None) -> list[str]:
     """A shared datastore, no setup hook and no `[verify] ready`: a stopped service would read as
     a failing check."""
-    if (not shared_test_environment_warning(root)  # which is empty when there is a setup hook
-            or "ready" in config.load_config(root / ".factory" / "config.toml")["verify"]):
+    has_shared = shared_datastore if shared_datastore is not None else bool(shared_test_environment_warning(root))
+    loaded = configured if configured is not None else config.load_config(root / ".factory" / "config.toml")
+    if not has_shared or "ready" in loaded["verify"]:
         return []
     return ["[verify] ready is not set: if your checks need that Compose datastore, set it to a command that "
             "fails when the datastore is down (e.g. `make db-ready`), so `task verify` says the environment "
@@ -186,13 +181,17 @@ def _looks_like_datastore(path: Path) -> bool:
 MAX_EXAMPLES = 5
 
 
-def skill_drift_warnings(root: Path) -> list[str]:
+def skill_drift_warnings(root: Path, configured: dict[str, Any] | None = None) -> list[str]:
     """Installed Factory skills that don't match this CLI: at most one warning for the older (or
     missing) files, one for the newer ones and one for those edited by hand."""
     if not any((root / base).is_dir() for base in init_skills.SKILL_BASES):
         return []
-    path = root / ".factory" / "config.toml"
-    recorded = config.load_config(path).get("templates", {}) if (root / ".factory").is_dir() else {}
+    if configured is not None:
+        recorded = configured.get("templates", {})
+    elif (root / ".factory").is_dir():
+        recorded = config.load_config(root / ".factory" / "config.toml").get("templates", {})
+    else:
+        recorded = {}
     files = init_skills.skill_files_status(root, recorded)
     if all(f.missing for f in files):  # only other skills here: the Factory is not installed
         return []
@@ -219,8 +218,16 @@ def _describe(file: init_skills.SkillFile) -> str:
     return f"{file.path} {installed}, shipped @{file.shipped}"
 
 
-DOCTOR_FILE_CHECKS |= {"shared_test_environment": shared_test_environment_warning,
-                       "verify_ready_unset": verify_ready_warning, "skills_outdated": skill_drift_warnings}
+# Doctor's file-reading warnings by fixed category. Public, so `swfactory report` can count them
+# per category without reaching into private helpers (their messages hold paths: free text).
+DOCTOR_FILE_CHECKS: dict[str, Callable[[Path], list[str]]] = {
+    "permission_prompts_skipped": permission_warnings,
+    "stale_reference": stale_references,
+    "check_commands": check_command_warnings,
+    "shared_test_environment": shared_test_environment_warning,
+    "verify_ready_unset": verify_ready_warning,
+    "skills_outdated": skill_drift_warnings,
+}
 
 
 @dataclass(frozen=True)
@@ -266,6 +273,6 @@ WORKAROUNDS = (
 )
 
 
-def obsolete(root: Path, loaded: dict[str, Any]) -> list[dict[str, str]]:
+def obsolete(loaded: dict[str, Any]) -> list[dict[str, str]]:
     return [{"id": w.id, "since": w.since, "evidence": mask_secrets(evidence), "advice": w.advice}
             for w in WORKAROUNDS if (evidence := w.detect(loaded))]

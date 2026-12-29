@@ -81,7 +81,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if review_gate == "stale":
         problems.append("the review does not cover the last commit with code or current design"
                         + (f" or what came in from the base ({task_evidence.why_repeat(decision)})"
-                           if (decision := task_evidence.review_decision(task, record, cfg, ctx)) else ""))
+                           if (decision := task_evidence.review_decision(record, cfg, ctx)) else ""))
     elif review_gate != "passed":
         problems.append(f"the review has no current pass verdict ({review_gate})")
     if not memory.strip():
