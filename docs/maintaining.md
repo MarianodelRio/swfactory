@@ -138,6 +138,23 @@ where worktrees go. Nothing personal goes into the repository.
   rebase, run it again. Then `uv run ruff check --fix .` for import order. Use it alone, with no other PR
   open on the files it touches, and add the squash commit to `.git-blame-ignore-revs` afterwards.
 
+## Trying a full cycle locally
+
+`scripts/dev/local_gh.py` stands in for `gh`, so a whole cycle (publish, CI, merge) runs against a
+local bare repository, without GitHub. In a scratch folder, make a bare `origin.git`, clone it, commit
+a small project with its `.factory/config.toml`, and set:
+
+```bash
+export SWFACTORY_GH='["/path/to/python3.11", "/path/to/swfactory/scripts/dev/local_gh.py"]'
+export SWFACTORY_LOCAL_GH_DIR=/path/to/scratch/gh   # its pull requests and check results
+export SWFACTORY_ORCA=/nonexistent/orca             # without Orca
+```
+
+The variables must reach the board and the agents, so set them before starting either. CI is the
+`[checks]` of the pull request's head, run in the background in a temporary clone (the logs are under
+`$SWFACTORY_LOCAL_GH_DIR/checks/`), and `pr merge` really merges into the bare repository. Branch rules,
+code scanning and the repository's GitHub settings answer "not available".
+
 ## Media and browser checks
 
 Both use Playwright with staged data: no agent, `gh` or real `.factory/` state. Install Chromium
