@@ -29,6 +29,7 @@ def test_collect_includes_config_git_cleanup(project, home) -> None:  # noqa: F8
 
     cfg_path = project.root / ".factory" / "config.toml"
     cfg_path.write_text('schema_version = 1\n\n[git]\ncleanup = false\n', encoding="utf-8")
+    ctx = Context(project.root, TaskStore(project.root / ".factory" / "state"))  # the board makes one per refresh
     payload = board_collect.collect(ctx, home)
     assert payload["config"] == {"git": {"cleanup": False}}
 

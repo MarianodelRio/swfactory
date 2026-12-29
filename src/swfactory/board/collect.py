@@ -6,7 +6,7 @@ import functools
 import re
 import time
 import zlib
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -70,25 +70,22 @@ def _row_age_offset(task_id: str) -> float:
 SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when the git index is unchanged
 
 
-def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
-            fetch_antigravity: bool = True, orca_at: str | None = None,
+def collect(ctx: Context, home: Path, *, fetch_usage: bool = True, orca_at: str | None = None,
             local_usage: dict[str, dict[str, Any]] | None = None,
             active_action: tuple[str, str] | None = None, fetch_remote: bool = True) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately, and
-    passes `fetch_remote=False` to show what its jobs last got from GitHub instead of asking."""
+    passes `fetch_remote=False` to show what its jobs last got from GitHub instead of asking, and
+    `fetch_usage=False` to show the usage it already has instead of asking each provider's command."""
     with system.caching_process_starts():
-        return _collect(ctx, home, antigravity_usage=antigravity_usage, fetch_antigravity=fetch_antigravity,
-                        orca_at=orca_at, local_usage=local_usage, active_action=active_action,
-                        fetch_remote=fetch_remote)
+        return _collect(ctx, home, fetch_usage=fetch_usage, orca_at=orca_at, local_usage=local_usage,
+                        active_action=active_action, fetch_remote=fetch_remote)
 
 
-def _collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
-             fetch_antigravity: bool = True, orca_at: str | None = None,
-             local_usage: dict[str, dict[str, Any]] | None = None,
-             active_action: tuple[str, str] | None = None, fetch_remote: bool = True) -> dict[str, Any]:
-    cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
-    categories = cfg["approvals"]["categories"]
+def _collect(ctx: Context, home: Path, *, fetch_usage: bool, orca_at: str | None,
+             local_usage: dict[str, dict[str, Any]] | None, active_action: tuple[str, str] | None,
+             fetch_remote: bool) -> dict[str, Any]:
+    cfg = ctx.config()
     base = ctx.base()
     plan_error: str | None = None
     try:
@@ -105,151 +102,57 @@ def _collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | No
             found = accounts.get(provider.name) or {}
             if found.get("session") or found.get("weekly"):
                 continue
-            got = antigravity_usage if antigravity_usage is not None else (
-                usage.fetch_provider_usage(provider) if fetch_antigravity else None)
+            got = usage.fetch_provider_usage(provider) if fetch_usage else None
             if got is not None:
                 local_usage[provider.name] = got
     transcripts = {p.name: p.session_roots(home, accounts) for p in agent_providers.PROVIDERS}
     design_errors: list[str] = []
     catalog = task_catalog.catalog(ctx, sync=False, errors=design_errors)
     run_index = runs.by_subject(ctx.store.root)
-    stamps, records = {}, {}
+    stamps: dict[str, tuple[int, int] | None] = {}
+    records: dict[str, State | None] = {}
     with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
         for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
-            stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
+            stamps[task_id] = system.file_stamp(ctx.store.root / f"{task_id}.json")
             records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
     done_ids = {tid for tid, rec in records.items() if rec is not None and rec["state"] == "done"}
     _prune(ctx, catalog, done_ids)
     if fetch_remote:
         watch.fetch_ci(ctx, records)
     with git.reading():
-        return _collect_read(ctx, home, cfg, categories, base, plan, plan_error, todo, accounts, orca_stamp,
+        return _collect_read(ctx, home, cfg, base, plan, plan_error, todo, accounts, orca_stamp,
                              local_usage, active_action, fetch_remote, transcripts, design_errors, catalog,
                              run_index, stamps, records)
 
 
-def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dict[str, Any], base: str | None,
+def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], base: str | None,
                   plan: PlanningDocument, plan_error: str | None, todo: set[str], accounts: dict[str, Any],
                   orca_stamp: str, local_usage: dict[str, dict[str, Any]],
                   active_action: tuple[str, str] | None, fetch_remote: bool, transcripts: dict[str, list[Path]],
-                  design_errors: list[str], catalog: dict[str, Any], run_index: Any,
-                  stamps: dict[str, Any], records: dict[str, Any]) -> dict[str, Any]:
-    shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
+                  design_errors: list[str], catalog: dict[str, dict[str, Any]],
+                  run_index: dict[tuple[str, str], list[runs.Run]],
+                  stamps: dict[str, tuple[int, int] | None], records: dict[str, State | None]) -> dict[str, Any]:
+    shared = (system.file_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
     heads = (git.worktree_heads(ctx.main_checkout)
              if any(r is not None and r["state"] in task_views.ACTIVE for r in records.values()) else {})
-    places = locks.verify_places(ctx.store.root)
-    landing = locks.landing_holder(ctx.store.root)
     pilot_state = store_pilot.read(ctx.store.root)
-    pilot_held = pilot_state.get("held") or {}
     mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"  # paused: nothing acts by itself
     now_at = now()
+    repo = RepoSnapshot(cfg=cfg, catalog=catalog, records=records, run_index=run_index, planning_doc=plan,
+                        verify_places=locks.verify_places(ctx.store.root),
+                        landing=locks.landing_holder(ctx.store.root), accounts=accounts)
     rows: list[dict[str, Any]] = []
     task_extras: dict[str, TaskExtras] = {}
-    repo = RepoSnapshot(cfg=cfg, catalog=catalog, records=records, run_index=run_index, planning_doc=plan,
-                        verify_places=places, landing=landing, accounts=accounts)
     for task in catalog.values():
-        record = records[task["id"]]
-        stamp = stamps[task["id"]]
-        working = record is not None and record["state"] in task_states.WORKING
-        active = record is not None and record["state"] in task_views.ACTIVE
-        live = activity.liveness(record, ctx.store.root) if working and record else None
-        missing = activity.workspace_missing(record) if active and record else False
-        finished = record is not None and record["state"] == "to_merge"
-        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads, run_index, catalog=catalog)
-        row["ci"] = row["code_scanning"] = None
-        if finished and record and fetch_remote:
-            row["ci"] = watch.ci(ctx, task["id"], record)
-            row["code_scanning"] = watch.code_scanning(ctx, task["id"], record)
-        elif finished and record:
-            row["ci"] = watch.cached(watch.ci_cache, ctx, task["id"], record)
-            row["code_scanning"] = watch.cached(watch.scan_cache, ctx, task["id"], record)
-        row["merge_wait"] = board_merges.merge_wait(ctx, task["id"], record)
-        if place := places.get(task["id"]):  # set every time: it changes without the task changing
-            row["verify_lock"] = place
-        row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index,
-                                     scan_subagents=(record["state"] != "done"))
-                       if record and record.get("workspace") else [])
-        if ((row["review_status"] or {}).get("review") in ("running", "pending")
-                and row["state"] in ("in_review", "to_merge")):
-            activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
-        row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
-        board_starts.mark_start(row, ctx.store.root)
-        row["column"] = _column(row)
-        row["can_resume"] = record is not None and limits.can_resume(record, accounts)
-        row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
-        row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
-                              and bool(record.get("workspace")) and task_context.workspace_path(record).is_dir())
-        row["can_continue"] = _can_continue(task, record, missing, run_index)
-        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
-        row["ci_fix"] = record.get("ci_fix") if record else None
-        row["ci_fix_mode"] = cfg["git"]["ci_fix"]
-        row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
-                                if record and record["state"] in task_views.ACTIVE else None)
-        row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
-        row["merged_at"] = record.get("merged_at") if record else None
-        row["merge_warnings"] = list((record.get("merge_warnings") if record else None) or [])
-        row["merge_warnings_msg"] = [_merge_warning_msg(w) for w in row["merge_warnings"]]
-        approvals = (record.get("category_approvals") if record else None) or []
-        row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
-                                     for entry in approvals]
-        row["merge_requested"] = task["id"] in pilot_state.get("merge_requests", {})
-        task_extras[task["id"]] = TaskExtras(
-            liveness=row["liveness"],
-            broken=row["broken_link"],
-            statuses=row["review_status"] or {},
-            ci=row["ci"],
-            scanning=row["code_scanning"],
-            merge_wait_error=(row["merge_wait"] or {}).get("error"),
-            merge_wait_checked_at=(row["merge_wait"] or {}).get("checked_at"),
-            start_failed=row["start_failed"],
-            starting_since=(row["starting"] or {}).get("since"),
-            pilot_held=pilot_held,
-            sensitive=row["sensitive"],
-            unpublished=row["unpublished"],
-        )
+        row, task_extras[task["id"]] = _task_row(ctx, home, repo, task, (stamps[task["id"]], *shared), heads,
+                                                 transcripts, todo, pilot_state, fetch_remote)
         rows.append(row)
-    facts_cache: dict[str, TaskFacts] = {}
-    for row in rows:
-        tid = row["id"]
-        row["why"] = app_why.explain_task(
-            catalog[tid], records[tid], ctx,
-            repo=repo, at=now_at, ask_ci=False, ask_base=False, facts_cache=facts_cache, task_extras=task_extras,
-        )
-        row["card"] = domain_card.card(
-            row["why"], mode, "task", merge_requested=row["merge_requested"],
-            engine_fixes_ci=row["ci_fix_mode"] != "off" and not row["ci_fix"])
+    _explain_rows(ctx, repo, rows, task_extras, mode, now_at)
     rows.sort(key=_order)
-
-    rows_by_change: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        rows_by_change.setdefault(str(row["change"]), []).append(row)
-
-    groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
-    designers = plan.get("designers")
-    designers = designers if isinstance(designers, dict) else {}
-    changes = board_changes.changes(ctx, rows, groups, cfg, designers, errors=design_errors)
-    for change in changes:  # a change that came from an idea: who designs it, while in design
-        found = designers.get(change["id"])
-        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
-            change["designer"] = found["agent"]
-        agent = activity.designer(run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
-        change["agent"] = board_changes.shown_agent(agent)
-        change["why"] = app_why.explain_change(
-            change, rows_by_change.get(change["id"], ()), ctx, at=now_at, run_index=run_index, planning_doc=plan
-        )
-        change["card"] = domain_card.card(change["why"], mode, "change")
-    ideas = []
-    for idea in plan.get("ideas") or []:
-        if not isinstance(idea, dict):
-            continue
-        item = {**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
-                **board_changes.idea_agent(idea, run_index)}
-        item["why"] = app_why.explain_idea(item, ctx, at=now_at, run_index=run_index)
-        item["card"] = domain_card.card(item["why"], mode, "idea")
-        ideas.append(item)
+    changes = _changes(ctx, repo, rows, design_errors, mode, now_at)
+    ideas = _ideas(ctx, repo, mode, now_at)
     usage_list = usage.usage_entries(accounts, local_usage, orca_stamp)
     return {
         "repo": ctx.main_checkout.name,
@@ -272,7 +175,7 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
                                      reverse=True) if c["phase"] == "rejected" and c["rejection"]],
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
-                                for name, category in categories.items()],
+                                for name, category in cfg["approvals"]["categories"].items()],
         "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None,
                       "machine": {"lead": pilot_state["lead"], "reviewer": pilot_state["reviewer"]}},
@@ -280,6 +183,127 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], categories: dic
         "analysis": improve_run.board_state(run_index),
         "pilot": app_pilot.board_payload(ctx, rows, usage_list, repo, active_action=active_action),
     }
+
+
+def _task_row(ctx: Context, home: Path, repo: RepoSnapshot, task: dict[str, Any], stamps: tuple[Any, ...],
+              heads: dict[Path, str], transcripts: dict[str, list[Path]], todo: set[str],
+              pilot_state: dict[str, Any], fetch_remote: bool) -> tuple[dict[str, Any], TaskExtras]:
+    """One task's row for the board, and what `why` is told of it."""
+    cfg, run_index = repo.cfg, repo.run_index
+    accounts = repo.accounts or {}
+    record = repo.records[task["id"]]
+    working = record is not None and record["state"] in task_states.WORKING
+    active = record is not None and record["state"] in task_views.ACTIVE
+    live = activity.liveness(record, ctx.store.root) if working and record else None
+    missing = activity.workspace_missing(record) if active and record else False
+    finished = record is not None and record["state"] == "to_merge"
+    row = _row(task, record, live, missing, cfg, ctx, stamps, heads, run_index, catalog=repo.catalog)
+    row["ci"] = row["code_scanning"] = None
+    if finished and record and fetch_remote:
+        row["ci"] = watch.ci(ctx, task["id"], record)
+        row["code_scanning"] = watch.code_scanning(ctx, task["id"], record)
+    elif finished and record:
+        row["ci"] = watch.cached(watch.ci_cache, ctx, task["id"], record)
+        row["code_scanning"] = watch.cached(watch.scan_cache, ctx, task["id"], record)
+    row["merge_wait"] = board_merges.merge_wait(ctx, task["id"], record)
+    if place := repo.verify_places.get(task["id"]):  # set every time: it changes without the task changing
+        row["verify_lock"] = place
+    row["design_changed"] = active and not task["approved"]
+    row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index,
+                                 scan_subagents=(record["state"] != "done"))
+                   if record and record.get("workspace") else [])
+    if ((row["review_status"] or {}).get("review") in ("running", "pending")
+            and row["state"] in ("in_review", "to_merge")):
+        activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
+    row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
+    board_starts.mark_start(row, ctx.store.root)
+    row["column"] = _column(row)
+    row["can_resume"] = record is not None and limits.can_resume(record, accounts)
+    row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
+    row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
+                          and bool(record.get("workspace")) and task_context.workspace_path(record).is_dir())
+    row["can_continue"] = _can_continue(task, record, missing, run_index)
+    row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, stamps, heads) if active else []
+    row["ci_fix"] = record.get("ci_fix") if record else None
+    row["ci_fix_mode"] = cfg["git"]["ci_fix"]
+    row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
+                       if record and record["state"] in task_views.ACTIVE else None)
+    row["updated_at"] = iso(stamps[0][0] / 1e9) if record and stamps[0] else None
+    row["merged_at"] = record.get("merged_at") if record else None
+    row["merge_warnings"] = list((record.get("merge_warnings") if record else None) or [])
+    row["merge_warnings_msg"] = [_merge_warning_msg(w) for w in row["merge_warnings"]]
+    approvals = (record.get("category_approvals") if record else None) or []
+    row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
+                                 for entry in approvals]
+    row["merge_requested"] = task["id"] in pilot_state.get("merge_requests", {})
+    extras = TaskExtras(
+        liveness=row["liveness"],
+        broken=row["broken_link"],
+        statuses=row["review_status"] or {},
+        ci=row["ci"],
+        scanning=row["code_scanning"],
+        merge_wait_error=(row["merge_wait"] or {}).get("error"),
+        merge_wait_checked_at=(row["merge_wait"] or {}).get("checked_at"),
+        start_failed=row["start_failed"],
+        starting_since=(row["starting"] or {}).get("since"),
+        pilot_held=pilot_state.get("held") or {},
+        sensitive=row["sensitive"],
+        unpublished=row["unpublished"],
+    )
+    return row, extras
+
+
+def _explain_rows(ctx: Context, repo: RepoSnapshot, rows: list[dict[str, Any]], task_extras: dict[str, TaskExtras],
+                  mode: str, now_at: str) -> None:
+    """Add each row's `why` and the card the page shows from it."""
+    facts_cache: dict[str, TaskFacts] = {}
+    for row in rows:
+        tid = row["id"]
+        row["why"] = app_why.explain_task(
+            repo.catalog[tid], repo.records[tid], ctx,
+            repo=repo, at=now_at, ask_ci=False, ask_base=False, facts_cache=facts_cache, task_extras=task_extras,
+        )
+        row["card"] = domain_card.card(
+            row["why"], mode, "task", merge_requested=row["merge_requested"],
+            engine_fixes_ci=row["ci_fix_mode"] != "off" and not row["ci_fix"])
+
+
+def _changes(ctx: Context, repo: RepoSnapshot, rows: list[dict[str, Any]], design_errors: list[str], mode: str,
+             now_at: str) -> list[dict[str, Any]]:
+    """The changes of the Planning tab, each with who designs it and its `why` and card."""
+    rows_by_change: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        rows_by_change.setdefault(str(row["change"]), []).append(row)
+    plan = repo.planning_doc
+    groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
+    designers = plan.get("designers")
+    designers = designers if isinstance(designers, dict) else {}
+    changes = board_changes.changes(ctx, rows, groups, repo.cfg, designers, errors=design_errors)
+    for change in changes:  # a change that came from an idea: who designs it, while in design
+        found = designers.get(change["id"])
+        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
+            change["designer"] = found["agent"]
+        agent = activity.designer(repo.run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
+        change["agent"] = board_changes.shown_agent(agent)
+        change["why"] = app_why.explain_change(
+            change, rows_by_change.get(change["id"], ()), ctx, at=now_at, run_index=repo.run_index, planning_doc=plan
+        )
+        change["card"] = domain_card.card(change["why"], mode, "change")
+    return changes
+
+
+def _ideas(ctx: Context, repo: RepoSnapshot, mode: str, now_at: str) -> list[dict[str, Any]]:
+    """The ideas of the Planning tab, each with who designs it and its `why` and card."""
+    ideas = []
+    for idea in repo.planning_doc.get("ideas") or []:
+        if not isinstance(idea, dict):
+            continue
+        item = {**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
+                **board_changes.idea_agent(idea, repo.run_index)}
+        item["why"] = app_why.explain_idea(item, ctx, at=now_at, run_index=repo.run_index)
+        item["card"] = domain_card.card(item["why"], mode, "idea")
+        ideas.append(item)
+    return ideas
 
 
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
@@ -348,14 +372,6 @@ def _shown(row: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return stat.st_mtime_ns, stat.st_size
-
-
 def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | None:
     if heads is not None:
         head = heads.get(workspace.resolve())
@@ -386,7 +402,7 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
     workspace = task_context.workspace_path(record) if record.get("workspace") else None
     exists = workspace is not None and workspace.is_dir()
     head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in task_views.ACTIVE else None
-    key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
+    key = (*stamps, system.file_stamp(ctx.main_checkout / task["design"]), exists, head, task)
     cache_key = (str(ctx.store.root), task["id"])
     cached = _rows.get(cache_key)
     if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
@@ -435,7 +451,7 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
     try:
         head = _workspace_head(cwd, heads)
         idx_path = _index_path(cwd)
-        idx_stamp = _stamp(idx_path) if idx_path is not None else None
+        idx_stamp = system.file_stamp(idx_path) if idx_path is not None else None
         key = (*stamps, head, idx_stamp)
         cache_key = (str(ctx.store.root), task_id)
         cached = _sensitive_cache.get(cache_key)
@@ -456,7 +472,7 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
     return found
 
 
-def _prune(ctx: Context, task_ids: Any, done_ids: Any = ()) -> None:
+def _prune(ctx: Context, task_ids: Collection[str], done_ids: Iterable[str] = ()) -> None:
     """Forget tasks that left the catalog, and prune active/waiting caches of done tasks."""
     root = str(ctx.store.root)
     done = set(done_ids)

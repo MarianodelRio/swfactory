@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -13,7 +13,7 @@ from swfactory.core import system
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.store.state import State, iso
 
-CI_WORKERS = 3  # `gh` calls at once
+MERGE_WORKERS = 3  # `gh` calls at once
 MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's PR is reused
 
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
@@ -23,7 +23,7 @@ _merge_error_codes: dict[tuple[str, str], str] = {}
 _watch_states: dict[tuple[str, str], tuple[tuple[int, int] | None, bool]] = {}
 
 
-def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
+def prune(root: str, task_ids: Collection[str], done_ids: Iterable[str] = ()) -> None:
     """Forget merge checks for tasks that left the catalog or are done."""
     done = set(done_ids)
     for key in [k for k in list(_merge_checks) if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
@@ -98,7 +98,7 @@ def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None =
 
     if not due:
         return 0, []
-    with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=MERGE_WORKERS) as pool:
         return len(due), [w for found in pool.map(ask, due) for w in found]
 
 

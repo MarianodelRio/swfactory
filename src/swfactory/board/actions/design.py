@@ -44,4 +44,3 @@ SET_GROUP = Action(
     examples=({"change": CHANGE_ID, "group": "grp"},),
 )
 
-ACTIONS: tuple[Action, ...] = (APPROVE_DESIGN, SET_GROUP)

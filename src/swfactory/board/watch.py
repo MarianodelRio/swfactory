@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import time
+from collections.abc import Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -21,7 +22,7 @@ ci_cache: _Cache = {}
 scan_cache: _Cache = {}
 
 
-def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
+def prune(root: str, task_ids: Collection[str], done_ids: Iterable[str] = ()) -> None:
     """Forget CI and code-scanning entries for tasks that left the catalog or are done."""
     done = set(done_ids)
     for cache in (ci_cache, scan_cache):
