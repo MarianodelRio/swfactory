@@ -106,7 +106,7 @@ function openComposer() {
 // A person may fill only one of the two fields: it is saved as a note with no title.
 function addIdea() {
   const title = (ui.ideaTitleDraft || "").trim(), text = (ui.ideaDraft || "").trim();
-  if (!title && !text) return;
+  if ((!title && !text) || ui.pending["idea:add"]) return;
   act("idea:add", "api/ideas/add", { text: text || title, title: text && title ? title : null },
     () => { ui.ideaDraft = ""; ui.ideaTitleDraft = ""; ui.ideaOpen = false; });
 }
@@ -123,7 +123,7 @@ function ideaComposer() {
       value: ui.ideaDraft || "", oninput: (e) => { ui.ideaDraft = e.target.value; } }),
     h("div", { class: "card-foot" }, h("span", { class: "spacer" }),
       button(tr("Cancel"), { cls: "sm ghost", onclick: () => { ui.ideaOpen = false; render(); } }),
-      h("button", { class: "btn sm primary", type: "submit" }, tr("Add idea"))));
+      h("button", { class: "btn sm primary", type: "submit", disabled: Boolean(ui.pending["idea:add"]) }, tr("Add idea"))));
 }
 function ideasBlock(ideas) {
   if (!canAct() && !ideas.length) return null;
