@@ -188,26 +188,28 @@ _STRING_END = r"""\\?"\s*(?:$|:|[}\]]\s*(?:[,}\]]|$)|,\s*(?:\\?"|[{\[\d-]|true\b
 _PRIVATE_KEY_MARK = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?-----"  # also PGP's `... PRIVATE KEY BLOCK`
 PRIVATE_KEY = re.compile(
     r"-----BEGIN " + _PRIVATE_KEY_MARK + r"(?:(?!" + _STRING_END + r").)*?-----END " + _PRIVATE_KEY_MARK, re.DOTALL)
-SECRET_PATTERNS = [  # (literals of which the text holds one, pattern): the guard skips most regexes
-    (("PRIVATE KEY",), PRIVATE_KEY),
-    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
-    (("github_pat_",), re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}")),
-    (("sk-",), re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
-    (("AKIA", "ASIA"), re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
-    (("xox",), re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
-    (("glpat-",), re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}")),
-    (("AIza",), re.compile(r"\bAIza[A-Za-z0-9_-]{35}")),
-    (("sk_", "rk_"), re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}")),
-    (("eyJ",), re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+")),  # JWT
-    (("npm_",), re.compile(r"\bnpm_[A-Za-z0-9]{36,}")),  # npm
-    (("hf_",), re.compile(r"\bhf_[A-Za-z0-9]{30,}")),  # Hugging Face
-    (("pypi-",), re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{20,}")),  # PyPI: every token starts `pypi-AgE`
+# Token patterns omit leading `\b` so sre uses its C-level prefix search; `_sub_word_start` checks `\b`.
+_TOKEN_PATTERNS = [
+    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
+    (("github_pat_",), re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
+    (("sk-",), re.compile(r"sk-[A-Za-z0-9_-]{20,}")),
+    (("AKIA", "ASIA"), re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    (("xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-"), re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}")),
+    (("glpat-",), re.compile(r"glpat-[A-Za-z0-9_-]{20,}")),
+    (("AIza",), re.compile(r"AIza[A-Za-z0-9_-]{35}")),
+    (("sk_live_", "sk_test_", "rk_live_", "rk_test_"), re.compile(r"[sr]k_(?:live|test)_[A-Za-z0-9]{16,}")),
+    (("eyJ",), re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")),  # JWT
+    (("npm_",), re.compile(r"npm_[A-Za-z0-9]{36,}")),  # npm
+    (("hf_",), re.compile(r"hf_[A-Za-z0-9]{30,}")),  # Hugging Face
+    (("pypi-AgE",), re.compile(r"pypi-AgE[A-Za-z0-9_-]{20,}")),  # PyPI: every token starts `pypi-AgE`
 ]
+SECRET_PATTERNS = [(("PRIVATE KEY",), PRIVATE_KEY), *_TOKEN_PATTERNS]
 # The password of `scheme://[user]:password@host`. It may hold `@`: it runs to the last one before the path or query.
 URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]*:)[^@\s/\"'\\]+(?:@[^@\s/\"'\\?#]*)*(?=@)")
 # The credential of `Bearer x` / `Authorization: Basic x` / `Authorization: token x`.
-AUTHORIZATION = re.compile(
-    r"(?i)\b(bearer\s+|authorization\s*[:=]\s*(?:(?:basic|token)\s+)?)[A-Za-z0-9._~+/=-]{8,}")
+_AUTH_BODY = r"(bearer\s+|authorization\s*[:=]\s*(?:(?:basic|token)\s+)?)[A-Za-z0-9._~+/=-]{8,}"
+AUTHORIZATION = re.compile(r"\b" + _AUTH_BODY, re.IGNORECASE)
+_AUTHORIZATION_AT = re.compile(_AUTH_BODY, re.IGNORECASE)
 # `--password x` (a space instead of `=`).
 SECRET_FLAG = re.compile(
     r"(?i)(--?(?:password|passwd|passphrase|token|secret|api[_-]?key)\s+)[^\s\-\"',\\][^\s\"',\\]*")
@@ -224,23 +226,141 @@ _JSON_KEEP = re.compile(r"^(?:null|true|false)$")  # no secret in them: kept as 
 _JSON_NUMBER = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
 SECRET_FILES = (".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519", ".env.*")
 MASK = "[redacted]"
-# A name in SECRET_NAME holds one of these, so text without them skips SECRET_ASSIGNMENT.
-_ASSIGNMENT_WORDS = ("pass", "secret", "token", "api", "access", "account", "encryption", "credentials", "private")
+_AUTH_WORDS = ("bearer", "authorization")
+_FLAG_WORDS = ("-pass", "-token", "-secret", "-api")
+# Every SECRET_NAME alternative starts with one of these exact prefixes.
+_ASSIGNMENT_WORDS = (
+    "password", "passwd", "passphrase", "secret", "token", "credentials",
+    "api_key", "api-key", "apikey",
+    "access_key", "access-key", "accesskey",
+    "account_key", "account-key", "accountkey",
+    "encryption_key", "encryption-key", "encryptionkey",
+    "private_key", "private-key", "privatekey",
+)
+_FOLLOW_NORMAL = frozenset("'\"\\=:")
+_FOLLOW_SECRET = frozenset("_-\"'\\=:aAkK")
+
+
+def _is_word_boundary_before(text: str, idx: int) -> bool:
+    return idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_")
+
+
+def _sub_word_start(pattern: re.Pattern[str], text: str) -> str:
+    """Substitute `pattern` only at word boundaries without a leading `\\b` in the regex."""
+    out: list[str] = []
+    last = 0
+    pos = 0
+    n = len(text)
+    while pos < n:
+        match = pattern.search(text, pos)
+        if match is None:
+            break
+        start = match.start()
+        if not _is_word_boundary_before(text, start):
+            pos = start + 1
+            continue
+        out.append(text[last:start])
+        out.append(MASK)
+        last = pos = match.end()
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _sub_at_words(
+    pattern: re.Pattern[str],
+    words: tuple[str, ...],
+    text: str,
+    lower: str,
+    repl: Callable[[re.Match[str]], str],
+    can_start: Callable[[str, int, str], bool],
+) -> str:
+    """Match `pattern` only at C-found occurrences of `words` in `lower`."""
+    present = [w for w in words if w in lower]
+    if not present:
+        return text
+    out: list[str] = []
+    last = 0
+    pos = 0
+    next_idx = {w: lower.find(w) for w in present}
+    while next_idx:
+        word, idx = min(next_idx.items(), key=lambda item: item[1])
+        if idx < pos:
+            nxt = lower.find(word, pos)
+            if nxt == -1:
+                del next_idx[word]
+            else:
+                next_idx[word] = nxt
+            continue
+        if can_start(text, idx, word):
+            match = pattern.match(text, idx)
+            if match is not None:
+                out.append(text[last:idx])
+                out.append(repl(match))
+                last = pos = match.end()
+            else:
+                pos = idx + 1
+        else:
+            pos = idx + 1
+        nxt = lower.find(word, pos)
+        if nxt == -1:
+            del next_idx[word]
+        else:
+            next_idx[word] = nxt
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _can_start_auth(text: str, idx: int, _word: str) -> bool:
+    return _is_word_boundary_before(text, idx)
+
+
+def _can_start_assignment(text: str, idx: int, word: str) -> bool:
+    after = idx + len(word)
+    if after >= len(text):
+        return False
+    ch = text[after]
+    return ch in (_FOLLOW_SECRET if word == "secret" else _FOLLOW_NORMAL) or ch.isspace()
 
 
 def mask_secrets(text: str) -> str:
-    for literals, pattern in SECRET_PATTERNS:
+    if "-----BEGIN " in text and "PRIVATE KEY" in text:
+        text = PRIVATE_KEY.sub(MASK, text)
+    for literals, pattern in _TOKEN_PATTERNS:
         if any(literal in text for literal in literals):
-            text = pattern.sub(MASK, text)
-    lower = text.lower()  # no mask creates a trigger word, so one lowering serves the guards below
-    if "://" in text:
+            text = _sub_word_start(pattern, text)
+    if "://" in text and "@" in text:
         text = URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    if "bearer" in lower or "authorization" in lower:
-        text = AUTHORIZATION.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    if "-" in text:
-        text = SECRET_FLAG.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    if any(word in lower for word in _ASSIGNMENT_WORDS):
-        text = SECRET_ASSIGNMENT.sub(_mask_assignment, text)
+    lower = text.lower()
+    same_len = len(lower) == len(text)
+    if same_len:
+        masked = _sub_at_words(
+            _AUTHORIZATION_AT, _AUTH_WORDS, text, lower, lambda m: f"{m.group(1)}{MASK}", _can_start_auth
+        )
+        if masked is not text:
+            text = masked
+            lower = text.lower()
+            same_len = len(lower) == len(text)
+    elif "bearer" in lower or "authorization" in lower:
+        text, count = AUTHORIZATION.subn(lambda m: f"{m.group(1)}{MASK}", text)
+        if count:
+            lower = text.lower()
+            same_len = len(lower) == len(text)
+    if "-" in text and any(word in lower for word in _FLAG_WORDS):
+        text, count = SECRET_FLAG.subn(lambda m: f"{m.group(1)}{MASK}", text)
+        if count:
+            lower = text.lower()
+            same_len = len(lower) == len(text)
+    if "=" in text or ":" in text:
+        if same_len:
+            text = _sub_at_words(
+                SECRET_ASSIGNMENT, _ASSIGNMENT_WORDS, text, lower, _mask_assignment, _can_start_assignment
+            )
+        elif any(word in lower for word in _ASSIGNMENT_WORDS):
+            text = SECRET_ASSIGNMENT.sub(_mask_assignment, text)
     return text
 
 

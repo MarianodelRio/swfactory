@@ -244,3 +244,52 @@ def test_a_note_ending_like_a_secret_name_stays_in_the_timeline(tmp_path):
     for line in (tmp_path / "CHG-0001-01.events.jsonl").read_text(encoding="utf-8").splitlines():
         json.loads(line)
     assert timeline.task_timeline(tmp_path, "CHG-0001-01")["rounds"]
+
+
+def test_all_secret_patterns_masked_when_mixed():
+    examples = [
+        ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXk"),
+        ("ghp_" + "a" * 36, "ghp_"),
+        ("github_pat_" + "B" * 30, "github_pat_"),
+        ("sk-ant-" + "c" * 30, "sk-ant-"),
+        ("AKIA" + "ABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP"),
+        ("xoxb-" + "1234567890-abc", "xoxb-1234567890"),
+        ("glpat-" + "d" * 24, "glpat-"),
+        ("AIza" + "e" * 35, "AIza"),
+        ("sk_live_" + "f" * 24, "sk_live_"),
+        ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dozjgNryP4J3jVmNHl0w5N", "eyJzdWIi"),
+        ("npm_" + "g" * 36, "npm_"),
+        ("hf_" + "h" * 30, "hf_"),
+        ("pypi-AgEIcHlwaS5vcmc" + "i" * 20, "pypi-AgE"),
+        ("https://user:s3cr3tpass@example.com/repo.git", "s3cr3tpass"),
+        ("Authorization: Bearer abcdef1234567890", "abcdef1234567890"),
+        ("cmd --password cli_secret_val --ok", "cli_secret_val"),
+        ("DB_PASSWORD=assign_secret_val", "assign_secret_val"),
+    ]
+    mixed = " ".join(text for text, _ in examples)
+    masked = mask_secrets(mixed)
+    for _, secret in examples:
+        assert secret not in masked
+    assert json.loads(mask_secrets(json.dumps({"log": mixed})))["log"] == masked
+
+
+@pytest.mark.parametrize(("text", "expected_unchanged"), [
+    ("a" * 100_000, True),
+    ("=" * 100_000, True),
+    ("://" * 30_000, True),
+    ("://:" * 25_000 + "@", True),
+    ("://" + "u:p@" * 25_000, False),
+    ("password=" + "a" * 100_000, False),
+])
+def test_pathological_inputs_finish_without_backtracking(text, expected_unchanged):
+    import time
+
+    t0 = time.monotonic()
+    masked = mask_secrets(text)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 5.0
+    if expected_unchanged:
+        assert masked == text
+    else:
+        assert "[redacted]" in masked
+
