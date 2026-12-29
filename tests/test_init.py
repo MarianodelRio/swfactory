@@ -906,3 +906,8 @@ def test_init_plan_warns_about_codex_rules_only_when_codex_is_installed(project,
     with_codex = plan(capsys)
     assert any("Codex asks before" in w for w in with_codex["warnings"])
 
+
+
+def test_invalid_toml_is_left_alone_by_the_review_key_move():
+    body = '[review]\nquality = "always\n'
+    assert init_config._move_review_keys(body) == (body, [])

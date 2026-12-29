@@ -540,3 +540,19 @@ def test_setup_runs_with_the_configured_values_not_the_masked_record(tmp_path, m
     # outside a repository's `.factory/state`, the record is all there is
     other = make_run(tmp_path / "state", tmp_path, setup=hook)
     assert launcher.Supervisor(tmp_path / "state", other, 0).fresh_setup(hook) == (hook["command"], hook["env"])
+
+
+def test_a_restart_counts_from_the_record_as_it_is_when_it_is_written(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, session_id="abc")
+    supervisor = launcher.Supervisor.__new__(launcher.Supervisor)
+    supervisor.root, supervisor.run_id, supervisor.provider, supervisor.cwd = state, run["id"], "claude", str(tmp_path)
+
+    def stop_child() -> None:  # someone else restarted it meanwhile
+        runs.update(state, run["id"], lambda r: r.update(restarts=5))
+
+    monkeypatch.setattr(supervisor, "stop_child", stop_child, raising=False)
+    for name in ("after_child", "out", "spawn"):
+        monkeypatch.setattr(supervisor, name, lambda *a, **k: None, raising=False)
+    supervisor.resume(launcher.Request("restart"), "go on")
+    assert runs.read(state, run["id"])["restarts"] == 6

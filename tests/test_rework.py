@@ -1,5 +1,6 @@
 """`swfactory task rework`: the person requests changes on a finished (`to_merge`) task."""
 
+import contextlib
 import json
 import shutil
 from pathlib import Path
@@ -150,3 +151,19 @@ def test_failed_launch_after_rework_keeps_the_inherited_choice(finished, monkeyp
     monkeypatch.setattr("swfactory.adapters.orca.open_terminal", refused)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")[0] != 0
     assert store.read_task(TASK)["attempts"][1] == before
+
+
+def test_ctrl_c_while_reworking_leaves_no_claim(finished, monkeypatch, capsys):  # noqa: F811
+    from swfactory.store.state import TaskStore
+
+    update = TaskStore.update_task
+
+    def interrupted(self, task_id, apply, event, *args, **kwargs):
+        if event == "rework":
+            raise KeyboardInterrupt
+        return update(self, task_id, apply, event, *args, **kwargs)
+
+    monkeypatch.setattr(TaskStore, "update_task", interrupted)
+    with contextlib.suppress(KeyboardInterrupt, json.JSONDecodeError):  # `main` turns it into an exit code
+        rework(capsys)
+    assert finished["store"].read_claim(TASK) is None

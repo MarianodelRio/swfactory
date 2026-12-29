@@ -7158,7 +7158,7 @@
               "nargs": null,
               "const": null,
               "default": null,
-              "type": null,
+              "type": "task_id",
               "choices": null,
               "required": true,
               "help": "task id, e.g. CHG-0001-01",

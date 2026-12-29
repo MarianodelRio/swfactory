@@ -325,3 +325,12 @@ def test_audit_cli_wiring(capsys):
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out
     assert "findings" in out["data"]
+
+
+def test_empty_evidence_is_not_shared_between_providers():
+    from swfactory.app import improve
+
+    first, second = improve.empty_evidence(), improve.empty_evidence()
+    first["tool_calls"]["x"] = 1
+    first["repeated_failing_commands"].append("y")
+    assert second == improve.empty_evidence()

@@ -264,7 +264,7 @@ def _repo(root: Path) -> dict[str, Any]:
         port = (raw.get("board") or {}).get("port") if isinstance(raw.get("board"), dict) else None
         if isinstance(port, int) and port != config.DEFAULTS["board"]["port"]:
             info["board_port"] = port
-    info["tasks"] = _task_counts()
+    info["tasks"] = _task_counts(root)
     info["template_drift"] = _template_drift(root)
     return info
 
@@ -301,12 +301,12 @@ def _config_keys(raw: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def _task_counts() -> dict[str, int]:
+def _task_counts(root: Path) -> dict[str, int]:
     """Recorded tasks per state, read straight from the state files (no rebuilds, no sync). Only
     known states are named; any other value counts as "other"."""
     counts: dict[str, int] = {}
     try:
-        files = sorted(paths.state_dir().glob("CHG-*.json"))
+        files = sorted(paths.state_dir(root).glob("CHG-*.json"))
     except FactoryError:
         return counts
     for file in files:

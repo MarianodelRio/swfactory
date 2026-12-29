@@ -571,3 +571,11 @@ def test_the_checkout_root_is_found_from_the_package_wherever_report_lives():
     root = Path(__file__).resolve().parent.parent
     assert report.checkout_root() == root
     assert (root / "pyproject.toml").is_file()
+
+
+def test_task_counts_read_the_root_they_are_given(project: Any, tmp_path: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    (project.root / ".factory" / "state").mkdir(parents=True)
+    (project.root / ".factory" / "state" / "CHG-1.1.json").write_text(json.dumps({"state": "done"}))
+    monkeypatch.chdir(tmp_path)  # elsewhere: the process folder is not the repository
+    assert report._task_counts(project.root) == {"done": 1}

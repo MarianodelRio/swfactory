@@ -323,7 +323,7 @@ class Codex(AgentProvider):
         return home / ".codex"
 
     def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
-        return (home / ".codex" / "sessions").is_dir()
+        return any(root.is_dir() for root in _limit_roots(home, accounts or {}))
 
     def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
         options = ["-m", model] if model else []
