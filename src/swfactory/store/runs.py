@@ -169,18 +169,36 @@ def drop_prompt(root: Path, run_id: str) -> None:
     _prompt_path(root, run_id).unlink(missing_ok=True)
 
 
+def _mcp_path(root: Path, run_id: str) -> Path:
+    return _dir(root) / f"{_path(root, run_id).stem}.mcp.json"
+
+
+def put_mcp_config(root: Path, run_id: str, config_json: str) -> Path:
+    """Write Claude's `--mcp-config` JSON to a private 0600 side file under the run's state."""
+    path = _mcp_path(root, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    system.write_atomic(path, config_json)
+    return path
+
+
+def drop_mcp_config(root: Path, run_id: str) -> None:
+    _mcp_path(root, run_id).unlink(missing_ok=True)
+
+
 def sweep_prompts(root: Path) -> None:
     """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
     cutoff = time.time() - CREATED_GRACE_SECONDS
-    for path in _dir(root).glob("*.prompt"):
-        try:
-            if path.stat().st_mtime > cutoff:
+    for pattern in ("*.prompt", "*.mcp.json"):
+        for path in _dir(root).glob(pattern):
+            try:
+                if path.stat().st_mtime > cutoff:
+                    continue
+                run_id = path.name.removesuffix(".prompt").removesuffix(".mcp.json")
+                run = read(root, run_id)
+                if run is None or liveness(run) == "finished":
+                    path.unlink(missing_ok=True)
+            except (OSError, FactoryError):
                 continue
-            run = read(root, path.stem)
-            if run is None or liveness(run) == "finished":
-                path.unlink(missing_ok=True)
-        except (OSError, FactoryError):
-            continue
 
 
 def abandon(root: Path, run_id: str) -> None:
@@ -195,6 +213,7 @@ def abandon(root: Path, run_id: str) -> None:
 
     update(root, run_id, apply)
     drop_prompt(root, run_id)
+    drop_mcp_config(root, run_id)
 
 
 def read(root: Path, run_id: str) -> Run | None:

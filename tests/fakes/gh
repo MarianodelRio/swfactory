@@ -155,7 +155,11 @@ def main(argv, cwd):
         path = argv[1]
         if "/alerts" in path:
             ref = path.split("ref=", 1)[1].split("&", 1)[0] if "ref=" in path else ""
-            return 0, json.dumps(data.get("alerts", {}).get(ref, [])) + "\n", ""
+            items = data.get("alerts", {}).get(ref, [])
+            if "--paginate" in argv:
+                chunks = [json.dumps(items[i : i + 100]) for i in range(0, len(items), 100)] or ["[]"]
+                return 0, "\n".join(chunks) + "\n", ""
+            return 0, json.dumps(items[:100]) + "\n", ""
         if path.endswith("/default-setup"):
             return 0, json.dumps(data.get("default_setup", {"state": "not-configured"})) + "\n", ""
         if "/analyses" in path:

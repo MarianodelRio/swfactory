@@ -392,8 +392,10 @@ def pre_tool_use(payload: dict[str, Any], *, launched: bool = False,
     command = args.get("CommandLine") if isinstance(args, dict) else None
     if not isinstance(command, str) or not command.strip():
         return {}
-    bypass = launched and _leaves_sandbox(command, os.name == "nt" if windows is None else windows)
-    if DESIGN_DECISION.search(command):
+    is_windows = os.name == "nt" if windows is None else windows
+    words = _simple_words(command, is_windows)
+    bypass = launched and _leaves_sandbox(command, is_windows)
+    if DESIGN_DECISION.search(command) or (words and DESIGN_DECISION.search(" ".join(words))):
         answer: dict[str, Any] = {"decision": "force_ask", "reason": FORCE_ASK_REASON}
     elif bypass:
         answer = {"decision": "ask", "reason": BYPASS_REASON}
@@ -450,11 +452,13 @@ class Antigravity(AgentProvider):
         return options + (settings if isinstance(settings, list) else [])
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
-                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
+                    mcp_file: str | Path | None = None) -> list[str]:
         return [*self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
-                    cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
+                    cwd: str, settings: Settings = None, mcp: Mcp = "all",
+                    mcp_file: str | Path | None = None) -> list[str]:
         return ["--conversation", session_id, *self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def prompt_note(self, role: str) -> str | None:
