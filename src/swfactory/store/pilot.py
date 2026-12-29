@@ -17,6 +17,7 @@ from typing import Any
 from swfactory.core import clock, system
 from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
 from swfactory.domain.pilot import MODES, automatic
+from swfactory.store import config
 
 SCHEMA_VERSION = 1
 DEFAULT_QUOTA_THRESHOLD = 90
@@ -84,6 +85,9 @@ def _normalize(loaded: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     quota = state.get("quota_threshold", DEFAULT_QUOTA_THRESHOLD)
     if type(quota) is not int or not 1 <= quota <= 100:
         state["quota_threshold"] = DEFAULT_QUOTA_THRESHOLD
+    for key in ("lead", "reviewer"):
+        if state.get(key) not in config.AGENT_NAMES:
+            state[key] = None
     if type(state.get("revision")) is not int:
         state["revision"] = 0
     if not isinstance(state.get("tries"), dict):
@@ -156,6 +160,11 @@ def update(state_dir: Path, fn: Callable[[dict[str, Any]], dict[str, Any]], *,
         payload = mask_secrets(json.dumps(updated, indent=2, ensure_ascii=False)) + "\n"
         system.write_atomic(path, payload)
         return updated
+
+
+def set_agents(state_dir: Path, lead: str | None, reviewer: str | None) -> dict[str, Any]:
+    """Save the agents chosen on this computer; None means the repository's `[agents]`."""
+    return update(state_dir, lambda state: {**state, "lead": lead, "reviewer": reviewer})
 
 
 def clean_line(value: Any, limit: int = LINE_MAX_CHARS) -> str | None:

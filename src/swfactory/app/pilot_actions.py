@@ -7,7 +7,6 @@ Never imports approval, unblock, recover, cleanup, finish, reply, or mark_merged
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from swfactory.app import (
@@ -31,7 +30,6 @@ def execute_action(
     action: str,
     task_id: str,
     ctx: Context,
-    pilot_state: Mapping[str, Any],
 ) -> tuple[dict[str, Any], list[str]]:
     """Run one Pilot action through the exact same app functions used by the CLI/board."""
     pilot_ctx = Context(ctx.main_checkout, TaskStore(ctx.store.root, {"via": "pilot"}))
@@ -41,11 +39,9 @@ def execute_action(
         pilot_ctx.use_base(ctx.known_base() or "")
 
     if action == "start":
-        lead = pilot_state.get("lead") or None
-        reviewer = pilot_state.get("reviewer") or None
-        reviewers.launch_choices(lead, reviewer, pilot_ctx)
+        reviewers.launch_choices(None, None, pilot_ctx)  # a bad choice claims nothing
         _, warnings = task_claim.claim(task_id, pilot_ctx)
-        data, more = _launch(task_id, lead, reviewer, pilot_ctx)
+        data, more = _launch(task_id, None, pilot_ctx)
         return data, warnings + more
     if action == "resume":
         return task_resume.resume(task_id, pilot_ctx, relaunch=False)
@@ -54,12 +50,11 @@ def execute_action(
     if action == "ci_fix":
         record = pilot_ctx.store.read_task(task_id)
         previous = task_cards.last_attempt(record)
-        lead_agent = previous.get("agent") or pilot_state.get("lead") or None
-        explicit_reviewer = pilot_state.get("reviewer") or None
-        reviewers.launch_choices(lead_agent, explicit_reviewer, pilot_ctx, previous=previous)
+        lead_agent = previous.get("agent")
+        reviewers.launch_choices(lead_agent, None, pilot_ctx, previous=previous)
         data, warnings = task_recover.rework(task_id, "", pilot_ctx, ci=True)
         try:
-            launched, more = _launch(task_id, lead_agent, explicit_reviewer, pilot_ctx)
+            launched, more = _launch(task_id, lead_agent, pilot_ctx)
         except FactoryError as exc:
             if exc.code == "lead_not_started":
                 _give_back_ci_fix(task_id, pilot_ctx)  # no agent ever saw the failure
@@ -72,11 +67,10 @@ def execute_action(
 _LAUNCH_AS_IS = frozenset({"launch_unconfirmed", "already_launched", "task_claimed", "invalid_transition"})
 
 
-def _launch(task_id: str, lead: str | None, reviewer: str | None,
-            ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def _launch(task_id: str, lead: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Launch the lead of a task just claimed or reworked; `lead_not_started` when it is left without one."""
     try:
-        return task_launch.launch(task_id, lead, reviewer, ctx)
+        return task_launch.launch(task_id, lead, None, ctx)
     except FactoryError as exc:
         if exc.code in _LAUNCH_AS_IS:
             raise

@@ -12,6 +12,7 @@ from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain.records import ReviewRun
 from swfactory.store import config
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 
@@ -47,6 +48,8 @@ def _why(agent: str | None, source: str | None, configured: str | None, *, at_re
     if source == "chosen":
         where = "chosen at review" if at_review else "chosen at launch"
         return f"{where}; config says {cfg_name}" if cfg_name and configured != agent else where
+    if source == "machine":
+        return "chosen for this computer in ⚙ Config"
     if source == "previous":
         return (f"kept from previous attempt; config says {cfg_name}"
                 if cfg_name and configured != agent else "kept from previous attempt")
@@ -92,18 +95,25 @@ def review_agent(record: State | None, cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def launch_choices(agent: str | None, reviewer: str | None, ctx: Context,
-                   previous: dict[str, Any] | None = None) -> tuple[dict[str, str | None], list[str]]:
+                   previous: dict[str, Any] | None = None, *,
+                   task: bool = True) -> tuple[dict[str, str | None], list[str]]:
     """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
-    each; a provider not given comes from `previous` or `[agents]`, and the reviewer's else is the lead's.
+    each; a provider not given comes from `previous`, then this computer's choice (⚙ Config; for a `task` only,
+    not a design or an analysis), then `[agents]`, and the reviewer's else is the lead's.
     Raises the usage error `launch` would give; the board checks this before claiming, so a bad choice claims
     nothing."""
     cfg = task_context.task_config(ctx)
-    agent = agent or cfg["agents"]["lead"] or None
+    machine = store_pilot.read(ctx.store.root) if task else {}
+    agent = agent or machine.get("lead") or cfg["agents"]["lead"] or None
     if not agent:
         raise FactoryError("agent_missing",
                            f"name the lead agent (--agent {'|'.join(config.AGENT_NAMES)}) or set agents.lead",
                            EXIT_USAGE)
-    reviewer, reviewer_source = resolve_reviewer(reviewer, previous=previous, cfg=cfg, lead=agent)
+    reviewer_source: str | None
+    if not reviewer and not (previous or {}).get("reviewer") and machine.get("reviewer"):
+        reviewer, reviewer_source = machine["reviewer"], "machine"
+    else:
+        reviewer, reviewer_source = resolve_reviewer(reviewer, previous=previous, cfg=cfg, lead=agent)
     assert reviewer is not None
     in_orca = task_context.orca_in_use(ctx)
     model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home(), in_orca)
