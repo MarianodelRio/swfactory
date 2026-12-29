@@ -73,7 +73,7 @@ class TaskFacts:
     broken_link: bool = False
     blocked_reason: str | None = None
     blocked_suggestion: str | None = None
-    revising: bool = False
+    designer_busy: bool = False
     limit_name: str | None = None
     limit_until: str | None = None
     limit_resets_at: str | None = None
@@ -451,7 +451,7 @@ def _rule_blocked(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     if f.state != "blocked":
         return None
     if f.blocked_reason == task_states.DESIGN_CHANGE_REQUESTED:
-        who: Who = "agent" if f.revising else "person"
+        who: Who = "agent" if f.designer_busy else "person"
         return _make(
             "design_change_requested", who,
             say("Waiting for the design change."),

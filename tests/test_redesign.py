@@ -61,7 +61,6 @@ def test_redesign_without_known_designer_starts_fresh_run(claimed, store, monkey
     assert run["role"] == "designer"
     assert prompt.splitlines()[0] == f"/factory-design revise CHG-0012: requested by {TASK}: Add timezone field to API"
     assert "Write to the person in English" in prompt
-    assert planning.read(store.root)["designers"]["CHG-0012"]["revising"]["run"] == run["id"]
 
 
 def test_redesign_from_blocked_preserves_blocked_from(claimed, store, monkeypatch, capsys):

@@ -880,3 +880,26 @@ def test_os_ci_summary_aggregates_shards(
 
     monkeypatch.setattr(dev, "_gh", fake_gh)
     assert dev._os_ci_summary("abc123", tmp_path) == (expected_macos, expected_windows)
+
+
+def test_check_runs_the_review_steps_on_the_touched_tests(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/7-widget")
+    dev_env.repo.commit("src/swfactory/app/widget.py", "X = 1\n", "widget", cwd=wt)
+    dev_env.repo.commit("tests/test_widget.py", "def test_x():\n    pass\n", "test", cwd=wt)
+    (wt / "tests" / "test_skills.py").write_text("", encoding="utf-8")
+    skill = wt / "src/swfactory/templates/skills/factory-x/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("x\n", encoding="utf-8")  # uncommitted: still a change
+
+    res = dev_env.run("check", str(wt))
+    assert res.returncode == 0, res.stderr
+    calls = dev_env.uv_calls()
+    assert [c[:3] for c in calls[:3]] == [["run", "ruff", "check"], ["run", "mypy", "src"],
+                                          ["run", "python", ".github/scripts/pr_checks.py"]]
+    tests = [a for a in calls[3] if a.startswith("tests/")]
+    assert tests == ["tests/test_skills.py", "tests/test_widget.py"]  # only test files that exist
+    assert calls[4][-2:] == ["-m", "unit"]
+    assert "ok   unit tier" in res.stdout
+
+    dev_env.run("check", str(wt), "--no-unit")
+    assert not any("unit" in c for c in dev_env.uv_calls()[5:])

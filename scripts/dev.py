@@ -13,6 +13,7 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean]
     uv run scripts/dev.py wait [<pr>...] [--main]
     uv run scripts/dev.py status
+    uv run scripts/dev.py check <worktree> [--no-unit]
     uv run scripts/dev.py changelog [--write]
     uv run scripts/dev.py link
     uv run scripts/dev.py moved --from A.py[,B.py] --to C.py[,D.py] [--base origin/main] [--rename old:new,...]
@@ -1329,6 +1330,78 @@ def cmd_moved(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+# Which test files cover a changed file that has no test of its own name.
+CHECK_ALWAYS = ("tests/test_structure.py",)
+CHECK_BY_PREFIX = (
+    ("src/swfactory/templates/skills/", ("tests/test_skills.py", "tests/test_templates.py")),
+    ("src/swfactory/templates/roles/", ("tests/test_skills.py", "tests/test_templates.py")),
+    ("src/swfactory/templates/board/", ("tests/test_board_page.py", "tests/test_board_i18n.py")),
+    ("src/swfactory/cli/", ("tests/test_cli.py", "tests/test_interface_golden.py")),
+    ("scripts/dev", ("tests/test_dev_script.py", "tests/test_dev_script_kit.py")),
+    (".agents/skills/", ("tests/test_dev_skills.py",)),
+)
+CHECK_ENV = {"SWFACTORY_ORCA": "/nonexistent/orca"}
+
+
+def _changed_files(wt_path: Path) -> list[str]:
+    """Files the worktree changes against origin/main: committed, staged, unstaged and untracked."""
+    committed = _git("diff", "--name-only", "origin/main...HEAD", cwd=wt_path, check=False).stdout.split()
+    status = _git("status", "--porcelain", "--untracked-files=all", cwd=wt_path, check=False).stdout
+    local = [line[3:].split(" -> ")[-1] for line in status.splitlines() if len(line) > 3]
+    return sorted(set(committed) | set(local))
+
+
+def _tests_for(wt_path: Path, changed: list[str]) -> list[str]:
+    """The test files to run for `changed`: changed tests, tests named after changed modules, and the
+    fixed groups of CHECK_BY_PREFIX; only those that exist."""
+    wanted: set[str] = set(CHECK_ALWAYS)
+    tests_dir = wt_path / "tests"
+    for rel in changed:
+        path = Path(rel)
+        if rel.startswith("tests/test_") and rel.endswith(".py"):
+            wanted.add(rel)
+        elif rel.startswith("src/swfactory/") and path.suffix == ".py" and path.stem != "__init__":
+            wanted.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem}.py"))
+            wanted.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem}_*.py"))
+        for prefix, tests in CHECK_BY_PREFIX:
+            if rel.startswith(prefix):
+                wanted.update(tests)
+    return sorted(t for t in wanted if (wt_path / t).is_file())
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run what a reviewer runs on a worker's change: ruff, mypy, template marks, the touched tests and
+    the unit tier; print one line per step and fail if any fails."""
+    wt_path = Path(args.worktree).resolve()
+    changed = _changed_files(wt_path)
+    tests = _tests_for(wt_path, changed)
+    pytest = ["run", "pytest", "-q", "-o", "addopts=", "-n", "3"]
+    steps: list[tuple[str, list[str]]] = [
+        ("ruff", ["run", "ruff", "check", "."]),
+        ("mypy", ["run", "mypy", "src"]),
+        ("marks", ["run", "python", ".github/scripts/pr_checks.py", "marks", "origin/main"]),
+        (f"tests ({len(tests)} files)", [*pytest, *tests]),
+    ]
+    if not args.no_unit:
+        steps.append(("unit tier", [*pytest, "-m", "unit"]))
+    print(f"{len(changed)} changed files; tests: {' '.join(t.removeprefix('tests/') for t in tests)}")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"} | CHECK_ENV  # the worktree's own .venv
+    failed = 0
+    for name, uv_args in steps:
+        started = time.monotonic()
+        done = subprocess.run([*_tool_cmd("uv", "DEV_UV"), *uv_args], cwd=wt_path, env=env,
+                              capture_output=True, text=True, check=False)
+        lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+        summary = [line for line in done.stdout.splitlines() if line.strip()] or lines
+        last = summary[-1] if summary else ""
+        mark = "ok  " if done.returncode == 0 else "FAIL"
+        print(f"{mark} {name}: {last[:150]} ({time.monotonic() - started:.0f} s)")
+        if done.returncode != 0:
+            failed += 1
+            print("\n".join(f"     {line}" for line in lines[-20:]), file=sys.stderr)
+    return 1 if failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dev.py", description="Maintainer helper for swfactory.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1382,6 +1455,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="Show open PRs, worktrees, and main CI")
     p_status.set_defaults(func=cmd_status)
+
+    p_check = sub.add_parser("check", help="Run ruff, mypy, marks, the touched tests and the unit tier on a worktree")
+    p_check.add_argument("worktree", help="Path to the worker worktree")
+    p_check.add_argument("--no-unit", action="store_true", help="Skip the unit tier")
+    p_check.set_defaults(func=cmd_check)
 
     p_changelog = sub.add_parser("changelog", help="Join changes/*.md fragments into CHANGELOG.md")
     p_changelog.add_argument("--write", action="store_true", help="Write CHANGELOG.md and delete fragments")
