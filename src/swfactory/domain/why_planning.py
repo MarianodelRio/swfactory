@@ -100,6 +100,68 @@ def _designer_why(
     return attention_why(designer, _DESIGNER, "designer")
 
 
+def _designer_progress(designer: RunFact | None, *, expect_running: bool) -> Why | None:
+    if designer is not None and designer.liveness == "alive":
+        if designer.state == "idle" and not designer.subagent_running:
+            return make_why(
+                "designer_idle", "person",
+                say("The designer waits for you."),
+                say("Open its terminal."),
+                since=designer.last_event_at,
+                refs=[{"type": "run", "id": designer.id}],
+            )
+        return make_why(
+            "designing", "agent",
+            say("The design is being written."),
+            say("Then you approve it."),
+            since=designer.created_at,
+            refs=[{"type": "run", "id": designer.id}],
+        )
+    if expect_running:
+        return make_why(
+            "designer_closed", "person",
+            say("Not finished and no designer is running."),
+            say("Start a new designer."),
+        )
+    return None
+
+
+def _explain_change_tasks(tasks: tuple[tuple[str, Why], ...]) -> Why:
+    need = [(tid, w) for tid, w in tasks if w["who"] == "person" and w["code"] not in _PASSIVE]
+    if need:
+        return make_why(
+            "tasks_need_you", "person",
+            say("{count} task(s) need you.", count=len(need)),
+            say("{task}: {next}", task=need[0][0],
+                next={"text": need[0][1]["next"], "msg": need[0][1]["next_msg"]}),
+            refs=[{"type": "task", "id": tid} for tid, _ in need],
+        )
+    moving = [(tid, w) for tid, w in tasks
+              if w["code"] != "waiting_dependency"
+              and (w["who"] in ("agent", "factory", "ci") or w["code"] == "usage_limit")]
+    if moving:
+        return make_why(
+            "tasks_moving", moving[0][1]["who"],
+            say("{count} task(s) in progress.", count=len(moving)),
+            say("{task}: {next}", task=moving[0][0],
+                next={"text": moving[0][1]["next"], "msg": moving[0][1]["next_msg"]}),
+            refs=[{"type": "task", "id": tid} for tid, _ in moving],
+        )
+    if any(w["code"] == "ready_to_start" for _, w in tasks):
+        return make_why(
+            "tasks_waiting", "person",
+            say("Approved; tasks ready to start."),
+            say("Start them, or let the pilot start them."),
+        )
+    if tasks:
+        return make_why(
+            "tasks_waiting", "person",
+            say("Approved; no task started."),
+            say("Send tasks to To do."),
+        )
+    return make_why("unknown", "nobody", say("No reason recorded."), say("Run status."))
+
+
 def explain_change(f: ChangeFacts, at: str) -> Why:
     """First matching explanation for a change."""
     if f.phase == "rejected":
@@ -151,61 +213,9 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             say("Approve, request changes or reject."),
             command=f"swfactory design approve {f.id}",
         )
-    if f.phase == "in_design" and f.designer is not None and f.designer.liveness == "alive":
-        if f.designer.state == "idle" and not f.designer.subagent_running:
-            return make_why(
-                "designer_idle", "person",
-                say("The designer waits for you."),
-                say("Open its terminal."),
-                since=f.designer.last_event_at,
-                refs=[{"type": "run", "id": f.designer.id}],
-            )
-        return make_why(
-            "designing", "agent",
-            say("The design is being written."),
-            say("Then you approve it."),
-            since=f.designer.created_at,
-            refs=[{"type": "run", "id": f.designer.id}],
-        )
-    if f.phase == "in_design":
-        return make_why(
-            "designer_closed", "person",
-            say("Not finished and no designer is running."),
-            say("Start a new designer."),
-        )
-    need = [(tid, w) for tid, w in f.tasks if w["who"] == "person" and w["code"] not in _PASSIVE]
-    if need:
-        return make_why(
-            "tasks_need_you", "person",
-            say("{count} task(s) need you.", count=len(need)),
-            say("{task}: {next}", task=need[0][0],
-                next={"text": need[0][1]["next"], "msg": need[0][1]["next_msg"]}),
-            refs=[{"type": "task", "id": tid} for tid, _ in need],
-        )
-    moving = [(tid, w) for tid, w in f.tasks
-              if w["code"] != "waiting_dependency"
-              and (w["who"] in ("agent", "factory", "ci") or w["code"] == "usage_limit")]
-    if moving:
-        return make_why(
-            "tasks_moving", moving[0][1]["who"],
-            say("{count} task(s) in progress.", count=len(moving)),
-            say("{task}: {next}", task=moving[0][0],
-                next={"text": moving[0][1]["next"], "msg": moving[0][1]["next_msg"]}),
-            refs=[{"type": "task", "id": tid} for tid, _ in moving],
-        )
-    if any(w["code"] == "ready_to_start" for _, w in f.tasks):
-        return make_why(
-            "tasks_waiting", "person",
-            say("Approved; tasks ready to start."),
-            say("Start them, or let the pilot start them."),
-        )
-    if f.tasks:
-        return make_why(
-            "tasks_waiting", "person",
-            say("Approved; no task started."),
-            say("Send tasks to To do."),
-        )
-    return make_why("unknown", "nobody", say("No reason recorded."), say("Run status."))
+    if f.phase == "in_design" and (p_why := _designer_progress(f.designer, expect_running=True)):
+        return p_why
+    return _explain_change_tasks(f.tasks)
 
 
 def explain_idea(f: IdeaFacts, at: str) -> Why:
@@ -226,26 +236,6 @@ def explain_idea(f: IdeaFacts, at: str) -> Why:
         at=at,
     ):
         return d_why
-    if f.designer is not None and f.designer.liveness == "alive":
-        if f.designer.state == "idle" and not f.designer.subagent_running:
-            return make_why(
-                "designer_idle", "person",
-                say("The designer waits for you."),
-                say("Open its terminal."),
-                since=f.designer.last_event_at,
-                refs=[{"type": "run", "id": f.designer.id}],
-            )
-        return make_why(
-            "designing", "agent",
-            say("The design is being written."),
-            say("Then you approve it."),
-            since=f.designer.created_at,
-            refs=[{"type": "run", "id": f.designer.id}],
-        )
-    if f.state == "designing":
-        return make_why(
-            "designer_closed", "person",
-            say("Not finished and no designer is running."),
-            say("Start a new designer."),
-        )
+    if p_why := _designer_progress(f.designer, expect_running=f.state == "designing"):
+        return p_why
     return make_why("unknown", "nobody", say("No reason recorded."), say("Run status."))
