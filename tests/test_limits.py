@@ -330,6 +330,20 @@ def test_usage_limit_detected_in_a_codex_rollout(working, home, capsys):
     assert (limit["provider"], limit["window"]) == ("codex", "weekly")
 
 
+def test_usage_limit_detected_in_codex_home_env(working, home, tmp_path, monkeypatch, capsys):
+    custom = tmp_path / "custom-codex"
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    folder = custom / "sessions" / "2026" / "12" / "30"
+    folder.mkdir(parents=True, exist_ok=True)
+    write(folder / "rollout-custom.jsonl", [
+        {"type": "session_meta", "payload": {"id": "custom-1", "cwd": str(workspace(working)), "source": "cli"}},
+        {"timestamp": iso(datetime.now(UTC)), "type": "event_msg",
+         "payload": {"type": "agent_message", "message": "You've hit your weekly limit · resets Dec 30, 9am"}},
+    ])
+    limit = show(capsys)["record"]["limit"]
+    assert (limit["provider"], limit["window"]) == ("codex", "weekly")
+
+
 def test_usage_limit_detected_only_for_this_workspace_and_attempt(working, home, tmp_path, capsys):
     codex_rollout(home, tmp_path, {"type": "error", "message": "You've hit your 5-hour limit · resets 9pm"})
     lead_transcript(home, working, limit_error(ago(days=1)))  # before this attempt started

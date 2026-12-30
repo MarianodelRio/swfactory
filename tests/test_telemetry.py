@@ -66,6 +66,22 @@ def test_partial_sqlite_falls_back_per_session_in_read_only_mode(tmp_path):
     assert not list(path.parent.glob("*-journal"))
 
 
+def test_sqlite_usage_found_in_codex_home_env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    custom = tmp_path / "custom-codex"
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    store = TaskStore(tmp_path / "state")
+    seed(store, TASK, Path("/work/task"), agent="codex")
+    write(custom / "sessions/2026/10/28/rollout-parent.jsonl", (FIXTURES / "codex-parent.jsonl").read_text())
+    db_path = custom / "state_5.sqlite"
+    with sqlite3.connect(db_path) as db:
+        db.execute("CREATE TABLE threads (id TEXT, tokens_used INTEGER)")
+        db.execute("INSERT INTO threads VALUES ('parent', 300)")
+    c = extract(home, store)["evidence"]["codex"]
+    assert c["tokens"]["total_tokens"] == 300
+    assert {s["session"]: s["source"] for s in c["usage_by_session"]} == {"parent": "sqlite"}
+
+
 def test_missing_sqlite_row_and_usage_are_visible(tmp_path):
     home, store, _ = setup(tmp_path)
     child = home / ".codex/sessions/2026/10/28/rollout-child.jsonl"

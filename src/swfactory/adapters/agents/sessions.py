@@ -17,7 +17,7 @@ from typing import Any
 from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import base
 from swfactory.adapters.agents import claude as claude_adapter
-from swfactory.adapters.telemetry import BAD, jsonl
+from swfactory.adapters.agents.base import BAD, jsonl
 from swfactory.core.output import redact_secrets
 from swfactory.domain.records import RunRecord, TaskSession
 

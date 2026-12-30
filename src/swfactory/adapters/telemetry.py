@@ -7,16 +7,15 @@ import re
 import shlex
 import sqlite3
 from collections import Counter
-from collections.abc import Iterator
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from swfactory.adapters.agents.base import BAD, TOKEN_FIELDS, jsonl
+from swfactory.adapters.agents.codex import codex_homes
 from swfactory.core.output import redact_secrets
 
-TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
-                "output_tokens", "reasoning_output_tokens", "total_tokens")
 EXEC_NAMES = {"exec", "shell", "exec_command", "functions.exec", "functions.exec_command"}
 REPEATED_LIMIT = 20
 # One branch per quote, with disjoint alternatives inside: overlapping ones backtrack exponentially.
@@ -25,25 +24,6 @@ JS_COMMAND = re.compile(
     re.DOTALL)
 _EXIT_CODE_RE = re.compile(r"(?m)^(?:Process exited with code|Exit code:)\s*(-?\d+)\s*$")
 _RUNNING_RE = re.compile(r"^(?:Script|Process) running\b")
-
-
-BAD: Any = object()  # what `jsonl` yields for a line that is not JSON
-
-
-def jsonl(path: Path) -> Iterator[Any]:
-    """The values of a JSON-lines file, one line at a time (BAD for a malformed one). The file is opened
-    now, so an unreadable one raises OSError here; undecodable bytes are replaced."""
-    handle = path.open(encoding="utf-8", errors="replace")
-
-    def lines() -> Iterator[Any]:
-        with handle:
-            for line in handle:
-                try:
-                    yield json.loads(line)
-                except ValueError:
-                    yield BAD
-
-    return lines()
 
 
 def command(payload: dict[str, Any]) -> str | None:
@@ -127,16 +107,25 @@ def _is_own_usage_event(row: dict[str, Any], event: dict[str, Any]) -> bool:
 
 
 def _sqlite_usage(home: Path, ids: set[str]) -> dict[str, dict[str, float]]:
-    path = home / ".codex/state_5.sqlite"
-    if not path.is_file() or not ids:
+    if not ids:
         return {}
-    try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            placeholders = ",".join("?" for _ in ids)
-            rows = db.execute(f"SELECT id, tokens_used FROM threads WHERE id IN ({placeholders})", list(ids)).fetchall()
-    except sqlite3.Error:
-        return {}
-    return {str(sid): {"total_tokens": float(value)} for sid, value in rows if _is_nonneg_number(value)}
+    usage: dict[str, dict[str, float]] = {}
+    placeholders = ",".join("?" for _ in ids)
+    id_list = list(ids)
+    for base in codex_homes(home):
+        path = base / "state_5.sqlite"
+        if not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                query = f"SELECT id, tokens_used FROM threads WHERE id IN ({placeholders})"
+                rows = db.execute(query, id_list).fetchall()
+        except sqlite3.Error:
+            continue
+        for sid, value in rows:
+            if _is_nonneg_number(value):
+                usage.setdefault(str(sid), {"total_tokens": float(value)})
+    return usage
 
 
 def _parse_codex_rollouts(

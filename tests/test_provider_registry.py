@@ -223,7 +223,8 @@ def test_base_discovery_and_limit_defaults_are_nothing(tmp_path: Path) -> None:
     assert base.limit_window("You've hit your weekly limit", now, None) is None
 
 
-def test_provider_discovery_homes(tmp_path: Path) -> None:
+def test_provider_discovery_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     home = tmp_path / "home"
     assert get("claude").home_dir(home) == home / ".claude"
     assert get("codex").home_dir(home) == home / ".codex"
@@ -237,6 +238,10 @@ def test_provider_discovery_homes(tmp_path: Path) -> None:
     (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
     for name in ("claude", "codex", "antigravity"):
         assert get(name).has_sessions(home) is True
+
+    custom = tmp_path / "custom-codex"
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    assert get("codex").home_dir(home) == custom
 
 
 def test_provider_limit_window_and_antigravity_sessions(tmp_path: Path) -> None:
@@ -375,3 +380,73 @@ def test_codex_has_sessions_in_an_account_home(tmp_path):
     (tmp_path / "acc" / "sessions").mkdir(parents=True)
     assert get("codex").has_sessions(tmp_path / "home", accounts) is True
     assert get("codex").has_sessions(tmp_path / "home") is False
+
+
+def test_codex_homes_union_and_dedupe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from swfactory.adapters.agents.codex import codex_homes
+
+    home = tmp_path / "home"
+    default = home / ".codex"
+    custom = tmp_path / "custom-codex"
+    acc = tmp_path / "acc-codex"
+    accounts = {"codex": {"accounts": [{"home": str(acc)}, {"home": str(custom)}]}}
+
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    assert codex_homes(home, {}) == [default]
+    assert codex_homes(home, {"codex": {"accounts": [{"home": str(acc)}]}}) == [default, acc]
+
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    assert codex_homes(home, accounts) == [default, custom, acc]
+
+    monkeypatch.setenv("CODEX_HOME", str(default))
+    assert codex_homes(home, {"codex": {"accounts": [{"home": str(default)}]}}) == [default]
+
+    default.mkdir(parents=True)
+    link = tmp_path / "link-codex"
+    try:
+        link.symlink_to(default, target_is_directory=True)
+    except OSError:
+        return
+    monkeypatch.setenv("CODEX_HOME", str(link))
+    assert codex_homes(home, {}) == [default]
+
+
+def test_custom_codex_home_is_indexed_and_listed_in_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from swfactory.adapters.agents.codex import _index_cache, build_index, sessions
+
+    _index_cache.clear()
+    custom = tmp_path / "custom-codex"
+    workspace = tmp_path / "repo"
+    rollout = custom / "sessions" / "2026" / "12" / "30" / "rollout-parent.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text(
+        json.dumps({"type": "session_meta", "payload": {"id": "parent", "cwd": str(workspace), "source": "cli"}})
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    assert [row["id"] for row in build_index(tmp_path / "home")] == ["parent"]
+    assert [row["id"] for row in sessions(tmp_path / "home", workspace)] == ["parent"]
+
+
+def test_codex_homes_reads_the_host_accounts_once_a_minute(tmp_path, monkeypatch):
+    from swfactory.adapters import hosts
+    from swfactory.adapters.agents import codex
+
+    asked = []
+    account = tmp_path / "account"
+    monkeypatch.setattr(hosts, "accounts",
+                        lambda: asked.append(1) or {"codex": {"accounts": [{"id": "a", "home": str(account)}]}})
+    clock = [100.0]
+    monkeypatch.setattr(codex.time, "monotonic", lambda: clock[0])
+    monkeypatch.delenv("CODEX_HOME")
+    assert codex.codex_homes(tmp_path) == [tmp_path / ".codex", account]
+    assert codex.codex_homes(tmp_path) == [tmp_path / ".codex", account]
+    assert len(asked) == 1  # a board refresh asks for every task: one subprocess, not one per task
+    clock[0] += codex.ACCOUNT_SECONDS + 1
+    codex.codex_homes(tmp_path)
+    assert len(asked) == 2
+    assert codex.codex_homes(tmp_path, {}) == [tmp_path / ".codex"]  # accounts already read: no host call
+    assert len(asked) == 2

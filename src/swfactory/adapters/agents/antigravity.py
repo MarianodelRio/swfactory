@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters.agents.base import (
+    BAD,
     HOOK_TIMEOUT,
     SHARED_DIR,
     AgentProvider,
@@ -22,10 +23,10 @@ from swfactory.adapters.agents.base import (
     Settings,
     TrustError,
     is_number,
+    jsonl,
     jsonl_entries,
     text_limit_window,
 )
-from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core import clock, system
 from swfactory.core.output import EXIT_USAGE, FactoryError
 

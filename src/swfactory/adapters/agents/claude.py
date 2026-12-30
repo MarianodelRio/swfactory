@@ -24,11 +24,11 @@ from swfactory.adapters.agents.base import (
     content_text,
     env_dir,
     is_number,
+    jsonl,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
 )
-from swfactory.adapters.telemetry import jsonl
 from swfactory.core import system
 from swfactory.core.clock import iso
 from swfactory.domain.records import RunRecord, TaskSession
