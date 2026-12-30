@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 WAIT_SECONDS = 5.0  # how long a poll after an action waits for a running refresh before serving the last board
@@ -136,7 +136,7 @@ class Snapshot:
                 data = self._compute()
                 shown = data
             except Exception as exc:  # keep the last good board and say why it is old
-                err = mask_secrets(f"{type(exc).__name__}: {exc}")
+                err = redact_secrets(f"{type(exc).__name__}: {exc}")
                 if self._on_error is not None:
                     self._on_error(err)
                 data = self._data or {}

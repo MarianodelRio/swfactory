@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 from swfactory.adapters.git import NETWORK_TIMEOUT as NETWORK_TIMEOUT
 from swfactory.core import system
-from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, redact_secrets
 
 
 def _gh_done(args: list[str], cwd: Path, timeout: float | None) -> subprocess.CompletedProcess[str]:
@@ -103,7 +103,7 @@ def _gha_job_id(url: str) -> str | None:
 
 def _trim_ci_log(raw: str) -> str:
     cleaned = _TS_PREFIX_RE.sub("", _ANSI_RE.sub("", raw))
-    masked = mask_secrets(cleaned)
+    masked = redact_secrets(cleaned)
     tail = "\n".join(masked.splitlines()[-CI_LOG_MAX_LINES:])
     return tail[-CI_LOG_MAX_CHARS:] if len(tail) > CI_LOG_MAX_CHARS else tail
 
@@ -203,10 +203,10 @@ def _alert(raw: dict[str, Any]) -> dict[str, Any]:
     instance = raw.get("most_recent_instance") or {}
     where = instance.get("location") or {}
     text = (instance.get("message") or {}).get("text") or rule.get("description") or ""
-    return {"number": raw.get("number"), "rule": mask_secrets(str(rule.get("id") or "")),
+    return {"number": raw.get("number"), "rule": redact_secrets(str(rule.get("id") or "")),
             "severity": str(rule.get("security_severity_level") or rule.get("severity") or "").lower(),
-            "path": mask_secrets(str(where.get("path") or "")), "line": where.get("start_line"),
-            "url": str(raw.get("html_url") or ""), "message": mask_secrets(str(text))[:200]}
+            "path": redact_secrets(str(where.get("path") or "")), "line": where.get("start_line"),
+            "url": str(raw.get("html_url") or ""), "message": redact_secrets(str(text))[:200]}
 
 
 def _place(alert: dict[str, Any]) -> tuple[Any, ...]:

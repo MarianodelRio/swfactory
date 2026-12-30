@@ -2,7 +2,7 @@
 the to-do list of tasks to start. Kept in `<state_dir>/planning.json`, written only here.
 
 Every write is atomic (temp file + replace), happens under an exclusive lock with the whole
-read-modify-write inside it, and goes through `mask_secrets`. Unknown keys are kept on rewrite.
+read-modify-write inside it, and goes through `redact_secrets`. Unknown keys are kept on rewrite.
 
 Raises FactoryError with these codes:
 - planning_corrupted (EXIT_ERROR): `planning.json` is unreadable or not a JSON object.

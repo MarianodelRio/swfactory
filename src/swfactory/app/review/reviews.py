@@ -37,7 +37,7 @@ from swfactory.core.output import (
     EXIT_PRECONDITION,
     EXIT_USAGE,
     FactoryError,
-    mask_secrets,
+    redact_secrets,
 )
 from swfactory.domain import design_model, proof, review_policy, task_states, verification
 from swfactory.domain.design_parse import parse_design
@@ -401,7 +401,7 @@ def complete_from_source(task_id: str, run_id: str, source: str, ctx: Context) -
 def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
     report = _review_report(path)
-    report = json.loads(mask_secrets(json.dumps(report)))
+    report = json.loads(redact_secrets(json.dumps(report)))
     run = _find(record, run_id)
     cwd = task_context.workspace_path(record)
     if run["type"] != REVIEW:
@@ -579,7 +579,7 @@ def deliver(root: Path, agent: runs.Run) -> str:
     except (FactoryError, OSError, ValueError, KeyError) as exc:
         reason = exc.message if isinstance(exc, FactoryError) else f"{type(exc).__name__}: {exc}"
         with contextlib.suppress(FactoryError, OSError):
-            _set(store, task_id, run_id, {"delivery": {"file": stamp, "error": mask_secrets(reason), "at": now()}})
+            _set(store, task_id, run_id, {"delivery": {"file": stamp, "error": redact_secrets(reason), "at": now()}})
         return "invalid"
     return "delivered"
 

@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 from swfactory.app.init import facts
 from swfactory.app.init.detect import NODE_RUNNERS
 from swfactory.core import system
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 from swfactory.domain import verification
 from swfactory.store import config
 
@@ -275,9 +275,9 @@ def report(tasks: list[dict[str, Any]], root: Path,
                 command = how
                 commands.setdefault((command, ""), []).append(ac)
             if problem := check(command, root, cwd, scopes):
-                message = mask_secrets(f"{task['id']}: {ac} {problem.message}")
+                message = redact_secrets(f"{task['id']}: {ac} {problem.message}")
                 findings.append({"task": str(task["id"]), "ac": str(ac), "code": problem.code,
-                                 "command": mask_secrets(command), "message": message, "file": problem.file,
+                                 "command": redact_secrets(command), "message": message, "file": problem.file,
                                  "expected": problem.expected})
                 if not problem.expected:
                     warnings.append(message)

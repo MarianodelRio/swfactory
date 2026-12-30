@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
 from swfactory.core.languages import BoardMsg, Said, say
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 
 Who = Literal["person", "agent", "factory", "ci", "nobody"]
 RefType = Literal["task", "change", "pr", "run", "provider", "file", "category", "why_code"]
@@ -55,7 +55,7 @@ class RunFact:
 
 
 def clean_param(value: Any, limit: int = PARAM_MAX_CHARS) -> str:
-    masked = mask_secrets(str(value or ""))
+    masked = redact_secrets(str(value or ""))
     line = " ".join(masked.split())
     if len(line) <= limit:
         return line

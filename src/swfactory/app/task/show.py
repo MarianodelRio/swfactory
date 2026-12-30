@@ -30,7 +30,7 @@ from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.app.task import status as task_status
 from swfactory.app.task import views as task_views
 from swfactory.app.task_context import Context
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, redact_secrets
 from swfactory.domain import design_parse, task_states
 from swfactory.store import locks, workspace_numbers
 from swfactory.store.state import State, empty_state
@@ -52,8 +52,8 @@ def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
     sections = {}
     if path.is_file():
         found = design_parse.task_sections(path.read_text(encoding="utf-8"), task)
-        sections = {title: mask_secrets(body) for title, body in found.items()}
-    return {"brief": mask_secrets(task["brief"]).strip() if task.get("brief") else None,
+        sections = {title: redact_secrets(body) for title, body in found.items()}
+    return {"brief": redact_secrets(task["brief"]).strip() if task.get("brief") else None,
             "design_sections": sections, "design_path": task["design_path"]}
 
 

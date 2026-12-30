@@ -15,7 +15,7 @@ from swfactory.app import task_context
 from swfactory.app.agents import spawn
 from swfactory.app.review import status as review_status
 from swfactory.app.task_context import Context
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 from swfactory.domain import design_model, proof
 from swfactory.domain.records import ReviewReport, ReviewRun
 from swfactory.store import paths
@@ -38,7 +38,7 @@ def write_masked(path: Path, text: str) -> None:
     """Masked and in one step: a reader never finds half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-    partial.write_text(mask_secrets(text), encoding="utf-8")
+    partial.write_text(redact_secrets(text), encoding="utf-8")
     os.replace(partial, path)
 
 
@@ -54,7 +54,7 @@ def snapshot_design(task_id: str, text: str, ctx: Context) -> str:
 def launch_prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None,
                    cwd: Path, ctx: Context) -> str:
     """The prompt to launch; one over PROMPT_LIMIT goes to a file and a pointer is launched."""
-    prompt = mask_secrets(_prompt(task, run, previous, cwd, ctx))
+    prompt = redact_secrets(_prompt(task, run, previous, cwd, ctx))
     if len(prompt.encode("utf-8")) <= PROMPT_LIMIT:
         return prompt
     path = evidence_path(task["id"], f"review-{run['id']}.md", ctx)

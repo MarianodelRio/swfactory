@@ -50,7 +50,7 @@ from swfactory.core.output import (
     EXIT_ERROR,
     EXIT_PRECONDITION,
     FactoryError,
-    mask_secrets,
+    redact_secrets,
 )
 from swfactory.domain import records
 from swfactory.store import config, runs, workspace_numbers
@@ -142,7 +142,7 @@ class Supervisor:
 
     def out(self, text: str) -> None:
         try:
-            sys.stdout.write(mask_secrets(text))
+            sys.stdout.write(redact_secrets(text))
             sys.stdout.flush()
         except (OSError, ValueError):  # the terminal is already gone
             pass
@@ -414,7 +414,7 @@ class Supervisor:
             ask.error = exc.code
             self.reason = "launch_failed"
             self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", agent_state="ended",
-                       error=mask_secrets(exc.message))
+                       error=redact_secrets(exc.message))
             self.ended = True
             if reply:
                 def failed(current: runs.Run) -> None:
@@ -556,7 +556,7 @@ class Supervisor:
     def run_setup(self, run: runs.Run) -> bool:
         hook = cast(records.RunSetup, run["setup"])
         command, env = self.fresh_setup(hook)
-        self.out(f"[swfactory] setup: {mask_secrets(command)}\n")
+        self.out(f"[swfactory] setup: {redact_secrets(command)}\n")
         code: int | None = None
         main = threading.current_thread() is threading.main_thread()  # only it may set a signal handler
         previous = signal.signal(signal.SIGINT, lambda *_: self.terminated.set()) if main else None
@@ -577,7 +577,7 @@ class Supervisor:
                         code = 128
             reader.join(5)
         except OSError as exc:
-            self.out(f"[swfactory] the setup hook could not be started: {mask_secrets(str(exc))}\n")
+            self.out(f"[swfactory] the setup hook could not be started: {redact_secrets(str(exc))}\n")
             code = 127
         finally:
             if main:
@@ -624,7 +624,7 @@ class Supervisor:
                 self.spawn(first_argv())
             except FactoryError as exc:
                 self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
-                           error=mask_secrets(exc.message))
+                           error=redact_secrets(exc.message))
                 raise
         try:
             self.loop()

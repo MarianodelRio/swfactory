@@ -14,7 +14,7 @@ from typing import Any, TypeGuard
 
 from swfactory.adapters import transcripts
 from swfactory.core import clock, system
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 from swfactory.domain.records import RunRecord, TaskSession
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
@@ -89,7 +89,7 @@ def clean_text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
     """Mask secrets, collapse whitespace, and truncate to `limit`."""
     if not isinstance(value, str) or not value.strip():
         return None
-    text = " ".join(mask_secrets(value).split())
+    text = " ".join(redact_secrets(value).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 

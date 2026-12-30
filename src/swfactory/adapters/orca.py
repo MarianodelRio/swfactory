@@ -26,7 +26,7 @@ from typing import Any, TypeGuard
 from swfactory.adapters import terminals, workspace_host
 from swfactory.core import system
 from swfactory.core.clock import iso
-from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, redact_secrets
 
 TIMEOUT = 120
 ACCOUNTS_TIMEOUT = 10.0
@@ -519,7 +519,7 @@ def update_card(path: Path, task_id: str, title: str, state: str, detail: str | 
     if not ready():
         return []  # without Orca there is no card to update
     status, fixed, unread = CARDS[state]
-    comment = mask_secrets(fixed or detail or "")
+    comment = redact_secrets(fixed or detail or "")
     shown = task_id.removeprefix("CHG-") if "." in task_id else task_id  # `12.1`; ids before 2.0 in full
     full = ["--display-name", f"{shown} · {title}", "--workspace-status", status,
             "--comment", comment, *(["--unread"] if unread else [])]

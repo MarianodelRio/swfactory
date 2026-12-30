@@ -9,7 +9,7 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 
 from swfactory.board import timeline
-from swfactory.core.output import is_secret_file, mask_secrets
+from swfactory.core.output import is_secret_file, redact_secrets
 from swfactory.store.state import TaskStore
 
 TOKENS = [
@@ -24,11 +24,11 @@ KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PR
 
 @pytest.mark.parametrize("secret", TOKENS)
 def test_tokens_are_masked(secret):
-    assert secret not in mask_secrets(f"value {secret} here")
+    assert secret not in redact_secrets(f"value {secret} here")
 
 
 def test_private_key_and_assignments_are_masked():
-    masked = mask_secrets(f"{KEY}\npassword=hunter2 api_key: abc123 token = t0k")
+    masked = redact_secrets(f"{KEY}\npassword=hunter2 api_key: abc123 token = t0k")
     assert "b3BlbnNzaC1rZXk" not in masked
     assert "hunter2" not in masked and "abc123" not in masked and "t0k" not in masked
     assert "password=[redacted]" in masked
@@ -36,12 +36,12 @@ def test_private_key_and_assignments_are_masked():
 
 def test_masking_keeps_json_valid():
     text = json.dumps({"a": "password=hunter2", "b": ["token: x", "ghp_" + "z" * 36]})
-    assert json.loads(mask_secrets(text))["a"] == "password=[redacted]"
+    assert json.loads(redact_secrets(text))["a"] == "password=[redacted]"
 
 
 def test_normal_text_is_untouched():
     text = "Add recurrence model; tests in tests/test_recurrence.py pass (sk-learn is fine)"
-    assert mask_secrets(text) == text
+    assert redact_secrets(text) == text
 
 
 @pytest.mark.parametrize(("name", "secret"), [(".env", True), (".env.local", True), ("server.pem", True),
@@ -81,7 +81,7 @@ def test_cards_are_masked(claimed, fake_orca, capsys):  # noqa: F811
 @pytest.mark.parametrize("text", ["DB_PASSWORD=hunter2", "API_TOKEN: abc123", "export GH-TOKEN=abc123",
                                   "client_secret = s3cr3t"])
 def test_prefixed_secret_names_are_masked(text):
-    masked = mask_secrets(text)
+    masked = redact_secrets(text)
     assert "[redacted]" in masked and not any(v in masked for v in ("hunter2", "abc123", "s3cr3t"))
 
 
@@ -103,17 +103,17 @@ def test_prefixed_secret_names_are_masked(text):
     ("ASIA" + "ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOP"),
 ])
 def test_more_secret_shapes_are_masked(text, secret):
-    assert secret not in mask_secrets(text)
+    assert secret not in redact_secrets(text)
 
 
 def test_masked_json_stays_valid_and_ordinary_text_stays():
     inner = json.dumps({"password": "two words", "url": "https://u:p4ss@h/x"})
     text = json.dumps({"a": inner, "b": {"token": "t k", "cmd": "x --token abc"}, "c": "http://host:8080/p@q"})
-    masked = json.loads(mask_secrets(text))
+    masked = json.loads(redact_secrets(text))
     assert "two words" not in masked["a"] and "p4ss" not in masked["a"] and json.loads(masked["a"])
     assert masked["b"]["token"] == "[redacted]" and "abc" not in masked["b"]["cmd"]
     assert masked["c"] == "http://host:8080/p@q"
-    assert mask_secrets("basic configuration of the token-file flag") == "basic configuration of the token-file flag"
+    assert redact_secrets("basic configuration of the token-file flag") == "basic configuration of the token-file flag"
 
 
 def test_text_evidence_is_masked_and_links_are_resolved(claimed, capsys, tmp_path):  # noqa: F811
@@ -152,7 +152,7 @@ def test_error_messages_are_masked_when_printed(capsys):
 ])
 def test_masking_json_with_non_string_secret_values_stays_valid(payload):
     for text in (json.dumps(payload), json.dumps(payload, indent=2), json.dumps({"inner": json.dumps(payload)})):
-        masked = mask_secrets(text)
+        masked = redact_secrets(text)
         parsed = json.loads(masked)
         if "inner" in parsed:
             json.loads(parsed["inner"])
@@ -163,7 +163,7 @@ def test_masking_nested_secrets_inside_json_containers():
         "api_key": {"token": "s3cr3t", "count": 2},
         "credentials": [{"password": "p1"}, {"password": None}],
     }
-    parsed = json.loads(mask_secrets(json.dumps(payload)))
+    parsed = json.loads(redact_secrets(json.dumps(payload)))
     assert parsed["api_key"]["token"] == "[redacted]"
     assert parsed["api_key"]["count"] == 2
     assert parsed["credentials"][0]["password"] == "[redacted]"
@@ -172,9 +172,9 @@ def test_masking_nested_secrets_inside_json_containers():
 
 
 def test_a_number_under_a_secret_name_is_masked_and_null_or_booleans_are_kept():
-    parsed = json.loads(mask_secrets(json.dumps({"password": 1234, "token": None, "secret": True})))
+    parsed = json.loads(redact_secrets(json.dumps({"password": 1234, "token": None, "secret": True})))
     assert parsed == {"password": "[redacted]", "token": None, "secret": True}
-    inner = json.loads(json.loads(mask_secrets(json.dumps({"inner": json.dumps({"password": 1234})})))["inner"])
+    inner = json.loads(json.loads(redact_secrets(json.dumps({"inner": json.dumps({"password": 1234})})))["inner"])
     assert inner == {"password": "[redacted]"}
 
 
@@ -195,8 +195,8 @@ def test_a_number_under_a_secret_name_is_masked_and_null_or_booleans_are_kept():
     ("password='a\"b c'", "b c"),
 ])
 def test_further_secret_shapes_are_masked(text, secret):
-    assert secret not in mask_secrets(text)
-    assert secret not in json.loads(mask_secrets(json.dumps({"a": text, "b": 1})))["a"]
+    assert secret not in redact_secrets(text)
+    assert secret not in json.loads(redact_secrets(json.dumps({"a": text, "b": 1})))["a"]
 
 
 @pytest.mark.parametrize("text", [
@@ -206,11 +206,11 @@ def test_further_secret_shapes_are_masked(text, secret):
     "the primary_key = id column",
 ])
 def test_lookalikes_are_untouched(text):
-    assert mask_secrets(text) == text
+    assert redact_secrets(text) == text
 
 
 def test_a_url_password_does_not_take_the_query():
-    assert mask_secrets("https://u:pw@host?mail=a@b.com") == "https://u:[redacted]@host?mail=a@b.com"
+    assert redact_secrets("https://u:pw@host?mail=a@b.com") == "https://u:[redacted]@host?mail=a@b.com"
 
 
 ENDINGS = ["password:", "Password: ", "token=", "secret:", "api_key =", 'token: "', "password='", 'password="x',
@@ -227,14 +227,14 @@ def test_one_line_json_stays_json(ending):
                         {"a": {"m": value}, "next": follower}, {value: follower, "z": 1}):
             for separators in (None, (",", ":")):
                 text = json.dumps(payload, separators=separators)
-                assert json.loads(mask_secrets(text)).keys() and mask_secrets(text).count("\n") == 0, text
-                nested = json.loads(mask_secrets(json.dumps({"inner": text})))["inner"]
+                assert json.loads(redact_secrets(text)).keys() and redact_secrets(text).count("\n") == 0, text
+                nested = json.loads(redact_secrets(json.dumps({"inner": text})))["inner"]
                 json.loads(nested)
 
 
 def test_a_value_ending_like_a_secret_name_keeps_the_next_field():
     payload = {"message": "Password:", "next": "x", "note": "the token=", "n": 1}
-    assert json.loads(mask_secrets(json.dumps(payload))) == payload
+    assert json.loads(redact_secrets(json.dumps(payload))) == payload
 
 
 def test_a_note_ending_like_a_secret_name_stays_in_the_timeline(tmp_path):
@@ -267,10 +267,10 @@ def test_all_secret_patterns_masked_when_mixed():
         ("DB_PASSWORD=assign_secret_val", "assign_secret_val"),
     ]
     mixed = " ".join(text for text, _ in examples)
-    masked = mask_secrets(mixed)
+    masked = redact_secrets(mixed)
     for _, secret in examples:
         assert secret not in masked
-    assert json.loads(mask_secrets(json.dumps({"log": mixed})))["log"] == masked
+    assert json.loads(redact_secrets(json.dumps({"log": mixed})))["log"] == masked
 
 
 @pytest.mark.parametrize(("text", "expected_unchanged"), [
@@ -285,7 +285,7 @@ def test_pathological_inputs_finish_without_backtracking(text, expected_unchange
     import time
 
     t0 = time.monotonic()
-    masked = mask_secrets(text)
+    masked = redact_secrets(text)
     elapsed = time.monotonic() - t0
     assert elapsed < 5.0
     if expected_unchanged:

@@ -37,7 +37,7 @@ from swfactory.board import starts as board_starts
 from swfactory.board import usage, watch
 from swfactory.core import system
 from swfactory.core.languages import say
-from swfactory.core.output import FactoryError, capture_errors, mask_secrets
+from swfactory.core.output import FactoryError, capture_errors, redact_secrets
 from swfactory.domain import card as domain_card
 from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states, verification
@@ -535,7 +535,7 @@ def _details(task: dict[str, Any], record: State | None) -> dict[str, Any]:
         "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
                             "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
                             "findings": [{"severity": f.get("severity"), "file": f.get("file"),
-                                          "problem": mask_secrets(str(f.get("problem", "")))}
+                                          "problem": redact_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
                            for r in rec.get("reviews", [])],
         "required_reviews": ["review"] if task.get("review") else [],
@@ -545,7 +545,7 @@ def _details(task: dict[str, Any], record: State | None) -> dict[str, Any]:
         "attempts": len(rec.get("attempts") or []),
         "started_at": attempt.get("started_at"),
         "blocked_suggestion": rec.get("blocked_suggestion"),
-        "blocked_detail": mask_secrets(str(rec["blocked_detail"])) if rec.get("blocked_detail") else None,
+        "blocked_detail": redact_secrets(str(rec["blocked_detail"])) if rec.get("blocked_detail") else None,
     }
 
 

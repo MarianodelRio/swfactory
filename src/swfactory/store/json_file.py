@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from swfactory.core import system
-from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_ERROR, FactoryError, redact_secrets
 
 _T = TypeVar("_T")
 
@@ -39,7 +39,7 @@ def read(
 
 def write(path: Path, data: Mapping[str, Any]) -> None:
     """Write `data` as masked, indented JSON atomically."""
-    system.write_atomic(path, mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
+    system.write_atomic(path, redact_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
 def update(

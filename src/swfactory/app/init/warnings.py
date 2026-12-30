@@ -14,7 +14,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.app.init import facts, trust
 from swfactory.app.init import skills as init_skills
 from swfactory.core import languages, system
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 from swfactory.store import config
 
 
@@ -275,5 +275,5 @@ WORKAROUNDS = (
 
 
 def obsolete(loaded: dict[str, Any]) -> list[dict[str, str]]:
-    return [{"id": w.id, "since": w.since, "evidence": mask_secrets(evidence), "advice": w.advice}
+    return [{"id": w.id, "since": w.since, "evidence": redact_secrets(evidence), "advice": w.advice}
             for w in WORKAROUNDS if (evidence := w.detect(loaded))]

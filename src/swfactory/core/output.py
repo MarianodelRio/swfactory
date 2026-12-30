@@ -325,7 +325,7 @@ def _can_start_assignment(text: str, idx: int, word: str) -> bool:
     return ch in (_FOLLOW_SECRET if word == "secret" else _FOLLOW_NORMAL) or ch.isspace()
 
 
-def mask_secrets(text: str) -> str:
+def redact_secrets(text: str) -> str:
     if "-----BEGIN " in text and "PRIVATE KEY" in text:
         text = PRIVATE_KEY.sub(MASK, text)
     for literals, pattern in _TOKEN_PATTERNS:

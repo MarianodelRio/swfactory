@@ -18,7 +18,7 @@ from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import base
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.telemetry import BAD, jsonl
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 from swfactory.domain.records import RunRecord, TaskSession
 
 REPEATED_LIMIT = 20
@@ -75,7 +75,7 @@ def _note_errors(command: str, text: Any, errors: dict[str, Counter[str]],
 
 
 def _prompt(text: str) -> str:
-    return " ".join(mask_secrets(text).split())[:PROMPT_CHARS]
+    return " ".join(redact_secrets(text).split())[:PROMPT_CHARS]
 
 
 def _events(path: Path, skip: int = 0) -> Iterator[dict[str, Any]]:
@@ -149,7 +149,7 @@ def parse_antigravity_run(run: RunRecord, path: Path, tally: Tally, tokens: dict
             tally.tool_calls[name] += 1
             subagents += name == "invoke_subagent"
             line = call["args"].get("CommandLine") if isinstance(call.get("args"), dict) else None
-            calls.append(mask_secrets(line) if name == "run_command" and isinstance(line, str) else None)
+            calls.append(redact_secrets(line) if name == "run_command" and isinstance(line, str) else None)
     pending += unanswered()
     if path.name != "transcript_full.jsonl" and cut:
         gaps.append(f"no transcript_full.jsonl beside the transcript of run {run.get('id')}; "
@@ -402,7 +402,7 @@ def _accumulate_assistant(event: dict[str, Any], tally: Tally, fallback: dict[st
             tally.seen_tools.add(tool_key)
         tally.tool_calls[name] += 1
         if name == "Bash" and tool_id and isinstance(block_input, dict) and block_input.get("command"):
-            tally.pending[f"{family}:{tool_id}"] = mask_secrets(str(block_input["command"]))
+            tally.pending[f"{family}:{tool_id}"] = redact_secrets(str(block_input["command"]))
 
 
 def _accumulate_user_result(event: dict[str, Any], tally: Tally, family: str) -> None:

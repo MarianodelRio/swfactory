@@ -1,6 +1,6 @@
 """Task state files in `.factory/state/`: the only code that writes them.
 
-Everything written goes through `mask_secrets`.
+Everything written goes through `redact_secrets`.
 Per task: `<task>.json` (current state, replaced atomically), `<task>.events.jsonl` (append-only
 history; each event carries the resulting state, so a corrupted JSON is rebuilt from the last
 readable event, and `by`, who triggered it), `<task>.lock` (the claim) and `.<task>.mutex`, the file
@@ -34,7 +34,7 @@ from swfactory.core.output import (
     EXIT_PRECONDITION,
     EXIT_USAGE,
     FactoryError,
-    mask_secrets,
+    redact_secrets,
 )
 from swfactory.domain.task_states import State as State
 
@@ -154,7 +154,7 @@ class TaskStore:
             if not self._ends_with_newline(self._events(task_id)):
                 log.write("\n")  # a crash left half a line: keep it apart from this event
             line = {"at": now(), "event": event, "by": self.actor, "state": updated}
-            log.write(mask_secrets(json.dumps(line)) + "\n")
+            log.write(redact_secrets(json.dumps(line)) + "\n")
             log.flush()
             os.fsync(log.fileno())
             self._write_json(task_id, updated)
@@ -228,7 +228,7 @@ class TaskStore:
         """Create the claim with its content in one step: a hard link fails if the claim exists."""
         claim = self._claim(task_id)
         self.root.mkdir(parents=True, exist_ok=True)
-        tmp = system.temp_file(self.root, mask_secrets(json.dumps({"attempt": attempt, "at": now()})))
+        tmp = system.temp_file(self.root, redact_secrets(json.dumps({"attempt": attempt, "at": now()})))
         try:
             os.link(tmp, claim)
         except FileExistsError as exc:
@@ -272,7 +272,7 @@ class TaskStore:
             if not self._claim(task_id).exists():
                 raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
                                    next=f"swfactory task show {task_id}")
-            system.write_atomic(self._claim(task_id), mask_secrets(json.dumps({"attempt": attempt, "at": now()})))
+            system.write_atomic(self._claim(task_id), redact_secrets(json.dumps({"attempt": attempt, "at": now()})))
 
     def _load(self, task_id: str) -> State:
         try:
@@ -286,7 +286,7 @@ class TaskStore:
             return self.rebuild_from_events(task_id)
 
     def _write_json(self, task_id: str, state: State) -> None:
-        system.write_atomic(self._json(task_id), mask_secrets(json.dumps(state, indent=2, ensure_ascii=False)) + "\n")
+        system.write_atomic(self._json(task_id), redact_secrets(json.dumps(state, indent=2, ensure_ascii=False)) + "\n")
 
     @contextlib.contextmanager
     def _locked(self, task_id: str) -> Iterator[Any]:

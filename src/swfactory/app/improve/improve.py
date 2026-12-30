@@ -34,7 +34,7 @@ from swfactory.adapters.agents import sessions
 from swfactory.app import task_context
 from swfactory.app.init import skills as init_skills
 from swfactory.core import clock, system
-from swfactory.core.output import EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.store import config, runs
 from swfactory.store.state import State, TaskStore
 
@@ -157,7 +157,7 @@ def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime |
     if span[0] is not None and main is not None:
         result["repo"] = _repo_sessions(main, home, index, folders, span[0], span[1],
                                         [run for group in task_runs.values() for run in group])
-    safe: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
+    safe: dict[str, Any] = json.loads(redact_secrets(json.dumps(result)))
     return safe
 
 
@@ -533,7 +533,7 @@ def _rules(root: Path, bases: list[str]) -> list[dict[str, Any]]:
         seen.add(key)
         for number, line in enumerate(text.splitlines(), 1):
             if RULE_LINE.search(line):
-                rules.append({"file": rel, "line": number, "text": mask_secrets(line.strip())[:RULE_MAX_CHARS]})
+                rules.append({"file": rel, "line": number, "text": redact_secrets(line.strip())[:RULE_MAX_CHARS]})
     return rules
 
 

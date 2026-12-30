@@ -35,7 +35,7 @@ from typing import Any, NamedTuple
 from swfactory.adapters import git
 from swfactory.app.init import facts
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, redact_secrets
 from swfactory.store import paths, workspace_numbers
 
 ARCHIVE_TIMEOUT = 120  # seconds, as Orca gives its archive hook
@@ -227,7 +227,7 @@ def run_hook(command: str, cwd: Path, env: dict[str, str], timeout: float) -> Ho
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace", **system.own_group())
     except OSError as exc:
-        return HookResult(127, mask_secrets(f"the hook could not be started: {exc}"))
+        return HookResult(127, redact_secrets(f"the hook could not be started: {exc}"))
     try:
         output, _ = process.communicate(timeout=timeout)
         code: int | None = process.returncode
@@ -238,4 +238,4 @@ def run_hook(command: str, cwd: Path, env: dict[str, str], timeout: float) -> Ho
     except BaseException:
         system.kill_tree(process)
         raise
-    return HookResult(code, mask_secrets(output or "")[-OUTPUT_CHARS:])
+    return HookResult(code, redact_secrets(output or "")[-OUTPUT_CHARS:])

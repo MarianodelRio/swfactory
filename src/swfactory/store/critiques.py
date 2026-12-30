@@ -4,7 +4,7 @@ A critique is the design critic's pass over a design. The designer records when 
 it found, tied to the digest of the exact `design.md` it read, so approving can warn when the
 review is still running, left open blockers, or saw another version. The record is local state
 (not in the change folder: it must not change the design nor its digest); every string goes
-through `mask_secrets`. The warning wording lives in `design.critique_warnings`.
+through `redact_secrets`. The warning wording lives in `design.critique_warnings`.
 
 Raises FactoryError with these codes:
 - critique_not_started (EXIT_PRECONDITION): `result` for a change with no round, or an unknown round.
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import cast
 
 from swfactory.core import clock, system
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.domain.records import CritiqueRecord, CritiqueRound, CritiqueVerdict
 from swfactory.store import runs
 
@@ -43,7 +43,7 @@ def read(root: Path, change: str) -> CritiqueRecord | None:
 
 
 def _write(root: Path, record: CritiqueRecord) -> None:
-    masked = json.loads(mask_secrets(json.dumps(record, ensure_ascii=False)))
+    masked = json.loads(redact_secrets(json.dumps(record, ensure_ascii=False)))
     system.write_atomic(_path(root, record["change"]), json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -119,5 +119,5 @@ def result(root: Path, change: str, round_id: str | None, verdict: str, blockers
             "notes": (notes or "").strip()[:TEXT_LIMIT * 3] or None,
         }
         _write(root, record)
-    masked: CritiqueRound = json.loads(mask_secrets(json.dumps(round_)))
+    masked: CritiqueRound = json.loads(redact_secrets(json.dumps(round_)))
     return masked

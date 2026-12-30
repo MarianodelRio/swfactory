@@ -3,7 +3,7 @@
 Not `swfactory doctor`: that analyzes a repository for `/factory-init` and is not safe to paste.
 Here every field is on an allowlist (built by name below, never by copying a source), every string
 has the home folder, the repository root, the user and host names replaced and goes through
-`mask_secrets`, and a final `redacted` summary counts what was replaced. Remote URLs, repository
+`redact_secrets`, and a final `redacted` summary counts what was replaced. Remote URLs, repository
 names, config values and task content are never read into the report.
 
 Nothing here changes anything: no sync, no fetch, no state writes. The probes are bounded
@@ -35,7 +35,7 @@ from swfactory.app.init import skills as init_skills
 from swfactory.app.init import trust
 from swfactory.app.init import warnings as init_warnings
 from swfactory.core import system
-from swfactory.core.output import MASK, FactoryError, mask_secrets
+from swfactory.core.output import MASK, FactoryError, redact_secrets
 from swfactory.store import config, paths
 from swfactory.store.state import TASK_STATES
 
@@ -389,7 +389,7 @@ class Redactor:
             value, count = pattern.subn("<user>", value)
             self.counts["names"] += count
         before = value.count(MASK)
-        value = mask_secrets(value)
+        value = redact_secrets(value)
         self.counts["secrets"] += value.count(MASK) - before
         return value
 

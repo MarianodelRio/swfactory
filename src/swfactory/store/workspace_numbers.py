@@ -1,7 +1,7 @@
 """Per-task workspace numbers, port blocks, unique IDs, and resolved `[workspace.env]`.
 
 Only this module writes `.factory/state/workspaces.json`. Every write is atomic under an
-exclusive file lock and goes through `mask_secrets`.
+exclusive file lock and goes through `redact_secrets`.
 """
 
 from __future__ import annotations

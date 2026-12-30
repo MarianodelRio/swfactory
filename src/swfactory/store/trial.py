@@ -1,7 +1,7 @@
 """The last `init --trial` in `<state>/init-trial.json`: the only module that writes it.
 
 It keeps a digest of what was tried and how each part ended, never a command's output; every
-string goes through `mask_secrets`.
+string goes through `redact_secrets`.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core import clock, system
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 
 SCHEMA_VERSION = 1
 
@@ -24,7 +24,7 @@ def write(state_dir: Path, digest: str, setup: str, ready: str | None, checks: d
     record = {"schema_version": SCHEMA_VERSION, "at": clock.now(),
               "digest": digest, "setup": setup, "ready": ready,
               "checks": [{"name": name, "status": status} for name, status in checks.items()]}
-    system.write_atomic(_path(state_dir), mask_secrets(json.dumps(record, indent=2, ensure_ascii=False)) + "\n")
+    system.write_atomic(_path(state_dir), redact_secrets(json.dumps(record, indent=2, ensure_ascii=False)) + "\n")
 
 
 def read(state_dir: Path) -> dict[str, Any] | None:

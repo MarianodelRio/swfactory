@@ -34,7 +34,7 @@ from swfactory.core.output import (
     FAILURE_LINES,
     FactoryError,
     is_secret_file,
-    mask_secrets,
+    redact_secrets,
 )
 from swfactory.domain import task_states, verification
 from swfactory.domain.records import AcceptanceStatus, ChecksStatus, PlanEntry, VerificationResult
@@ -121,7 +121,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
     if light is None and to_run:
         task_execution.require_ready(
-            cfg, cwd, lambda report: [mask_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
+            cfg, cwd, lambda report: [redact_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
     executions: list[dict[str, Any]] = list(light["executions"]) if light is not None else []
     failures: list[dict[str, Any]] = list(light["failures"]) if light is not None else []
     folder = (light["folder"] if light is not None
@@ -163,8 +163,9 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                     for number, entry, cmd in slot_run:
                         assert folder is not None
                         log = folder / f"quick-{number}.txt"
-                        log.write_text(mask_secrets(f"command: {cmd}\nnot run: skipped because a light check failed\n"),
-                                       encoding="utf-8")
+                        log.write_text(
+                            redact_secrets(f"command: {cmd}\nnot run: skipped because a light check failed\n"),
+                            encoding="utf-8")
                         keep = True
                         failures.append({"id": entry["id"], "evidence": str(log), "reason": "not run"})
                         executions.append({"id": entry["id"], "command": cmd, "status": "not_run",
@@ -262,7 +263,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     def evidence_of_ready(report: str) -> list[str]:
         output = task_execution.evidence_dir(task_id, ctx) / "ready.txt"
-        output.write_text(mask_secrets(report), encoding="utf-8")
+        output.write_text(redact_secrets(report), encoding="utf-8")
         return [f"evidence: {output}"]
 
     selected = None if only is None else _selected(only, entries)
@@ -392,7 +393,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                 assert evidence_dir is not None
                 output = evidence_dir / f"execution-{number}.txt"
                 output.write_text(
-                    mask_secrets(f"command: {entry['command']}\nnot run: skipped because a light check failed\n"),
+                    redact_secrets(f"command: {entry['command']}\nnot run: skipped because a light check failed\n"),
                     encoding="utf-8",
                 )
                 base_entry = {k: v for k, v in entry.items() if k != "quick"}
@@ -404,7 +405,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                 assert evidence_dir is not None
                 output = evidence_dir / f"execution-{number}.txt"
                 output.write_text(
-                    mask_secrets(f"command: {entry['quick']}\nnot run: skipped because a light check failed\n"),
+                    redact_secrets(f"command: {entry['quick']}\nnot run: skipped because a light check failed\n"),
                     encoding="utf-8",
                 )
                 evidence_rel = output.relative_to(ctx.store.root).as_posix()
@@ -427,7 +428,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     for number, entry in to_defer:
         assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
-        output.write_text(mask_secrets(f"command: {entry['command']}\nnot run: left to the PR's CI (ci = true)\n"),
+        output.write_text(redact_secrets(f"command: {entry['command']}\nnot run: left to the PR's CI (ci = true)\n"),
                           encoding="utf-8")
         deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
                                  "evidence": output.relative_to(ctx.store.root).as_posix()}
@@ -606,7 +607,7 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     cwd = task_context.workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     if suffix.lower() in TEXT_EVIDENCE:
-        target.write_text(mask_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+        target.write_text(redact_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
     else:
         shutil.copyfile(evidence, target)
     relative = target.relative_to(ctx.store.root).as_posix()
@@ -651,7 +652,7 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
         return state
 
     ctx.store.update_task(task_id, apply, "refresh_manual")
-    data = {"task": task_id, "acceptance": {ac: json.loads(mask_secrets(json.dumps(refreshed)))}}
+    data = {"task": task_id, "acceptance": {ac: json.loads(redact_secrets(json.dumps(refreshed)))}}
     return data, [task_execution.UNCOMMITTED_VERIFY] if dirty else []
 
 

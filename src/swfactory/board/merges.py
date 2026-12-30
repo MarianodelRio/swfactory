@@ -11,7 +11,7 @@ from swfactory.app.task import catalog as task_catalog
 from swfactory.app.task import merges as task_merges
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, redact_secrets
 from swfactory.store.state import State, iso
 
 MERGE_WORKERS = 3  # `gh` calls at once
@@ -53,7 +53,7 @@ def check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
     try:
         found = task_merges.check_pull_request(task_id, ctx)
     except FactoryError as exc:
-        _merge_checks[key] = (time.monotonic(), iso(time.time()), mask_secrets(exc.message))
+        _merge_checks[key] = (time.monotonic(), iso(time.time()), redact_secrets(exc.message))
         _merge_error_codes[key] = exc.code
         raise
     _merge_checks[key] = (time.monotonic(), iso(time.time()), None)

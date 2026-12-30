@@ -22,7 +22,7 @@ MOVES = {"output": "core.output", "task_states": "domain.lifecycle", "board.atte
 def test_imports_keep_the_bound_names_so_the_code_using_them_is_untouched() -> None:
     source = (
         "from swfactory import config, output, task_states as ts\n"
-        "from swfactory.output import FactoryError, mask_secrets  # kept comment\n"
+        "from swfactory.output import FactoryError, redact_secrets  # kept comment\n"
         "import swfactory.output\n"
         "from swfactory.board import attention, cache\n"
         "\n"
@@ -34,7 +34,7 @@ def test_imports_keep_the_bound_names_so_the_code_using_them_is_untouched() -> N
         "from swfactory import config\n"
         "from swfactory.core import output\n"
         "from swfactory.domain import lifecycle as ts\n"
-        "from swfactory.core.output import FactoryError, mask_secrets\n"
+        "from swfactory.core.output import FactoryError, redact_secrets\n"
         "import swfactory.core.output\n"
         "from swfactory.board import lines as attention, cache\n"
         "\n"

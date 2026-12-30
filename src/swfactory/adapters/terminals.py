@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core import system
-from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, redact_secrets
 
 WINDOWS_TERMINAL_WINDOW = "swfactory"
 OSASCRIPT_TIMEOUT = 20.0
@@ -141,7 +141,7 @@ def command_line(argv: list[str]) -> str:
 
 
 def failed(message: str) -> FactoryError:
-    return FactoryError("terminal_failed", mask_secrets(message), EXIT_UNAVAILABLE)
+    return FactoryError("terminal_failed", redact_secrets(message), EXIT_UNAVAILABLE)
 
 
 # --- Windows ---------------------------------------------------------------------------------

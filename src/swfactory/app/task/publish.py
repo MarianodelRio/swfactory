@@ -27,7 +27,7 @@ from swfactory.app.task import verify as task_verify
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import Said, say
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
 from swfactory.store import locks
@@ -136,7 +136,7 @@ def _open_pr(
                        if left_checks else None)
         body = pr_body.build(task, record, lang, deferred=ci_deferred)
         pr = github.pr_for_branch(branch, ctx.main_checkout) or github.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
+            base, branch, f"{task_id}: {task['title']}", redact_secrets(body),
             ctx.main_checkout,
         )
         return cast(PullRequest, pr), []

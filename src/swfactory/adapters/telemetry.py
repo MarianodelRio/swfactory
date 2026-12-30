@@ -13,7 +13,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 
 TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
                 "output_tokens", "reasoning_output_tokens", "total_tokens")
@@ -56,16 +56,16 @@ def command(payload: dict[str, Any]) -> str | None:
     if isinstance(args, dict):
         value = args.get("command", args.get("cmd"))
         if isinstance(value, str) and value:
-            return mask_secrets(value)
+            return redact_secrets(value)
         if isinstance(value, list) and value and all(isinstance(s, str) for s in value):
-            return mask_secrets(shlex.join(value))
+            return redact_secrets(shlex.join(value))
     for field in ("arguments", "input"):
         script = payload.get(field)
         if isinstance(script, str):
             matches = list(JS_COMMAND.finditer(script))
             if len(matches) == 1 and script.count("tools.exec_command(") == 1:
                 quoted = matches[0]["dq"] if matches[0]["dq"] is not None else matches[0]["sq"]
-                return mask_secrets(quoted.replace('\\"', '"').replace("\\'", "'"))
+                return redact_secrets(quoted.replace('\\"', '"').replace("\\'", "'"))
     return None
 
 

@@ -13,7 +13,7 @@ from swfactory.app import activity
 from swfactory.app.design import design
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, redact_secrets
 from swfactory.domain import design_model, design_parse
 from swfactory.store import designs, runs
 
@@ -35,8 +35,8 @@ def intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
         path = ctx.main_checkout / task["design"]
         text = _summary(design_model.normalize(designs.read_design(path))) if path.is_file() else None
         source = "goal" if text else None
-    return {"intro": mask_secrets(text) if text else None, "intro_source": source,
-            "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
+    return {"intro": redact_secrets(text) if text else None, "intro_source": source,
+            "scope": [redact_secrets(str(g)) for g in task.get("scope") or []],
             "needs": [str(d) for d in task.get("depends_on") or []]}
 
 
@@ -52,7 +52,7 @@ def _read_change_meta(folder: Path) -> dict[str, Any]:
     return {
         "text": text if awaiting else None,
         "digest": meta.digest,
-        "title": mask_secrets(title.group(1).strip()) if title else None,
+        "title": redact_secrets(title.group(1).strip()) if title else None,
         "summary": _summary(text) if text else None,
         "approval": meta.approval,
         "has_design": text is not None,
@@ -96,7 +96,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
             except FactoryError as exc:
                 if errors is None:
                     raise
-                errors.append(mask_secrets(exc.message))
+                errors.append(redact_secrets(exc.message))
                 continue
             updates[change_id] = (stamp, meta)
         if meta["awaiting"]:
@@ -140,7 +140,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
                 if parsed is not None:  # else a design being written: show it, with how many problems remain
                     criteria = len(parsed["acceptance_criteria"])
                     all_proposed = [{"id": str(t["id"]),
-                                     "title": mask_secrets(str(t["title"])) if t.get("title") is not None else None,
+                                     "title": redact_secrets(str(t["title"])) if t.get("title") is not None else None,
                                      "depends_on": t.get("depends_on", []),
                                      "complexity": t.get("complexity")} for t in parsed["tasks"]]
                 draft_updates[change_id] = (design_stamp, others, copy.deepcopy(checks),
@@ -181,7 +181,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
 def _rejection(data: dict[str, Any]) -> dict[str, Any]:
     """When, how and why a change was rejected, masked, for the page's Rejected section."""
     return {"at": data.get("rejected_at"), "method": data.get("method"),
-            "reason": mask_secrets(str(data.get("reason") or ""))}
+            "reason": redact_secrets(str(data.get("reason") or ""))}
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
@@ -193,7 +193,7 @@ def _idea_title(designer: Any, folder_name: str) -> str:
     line = " ".join(chosen.split()) if isinstance(chosen, str) else ""
     if not line:
         return _folder_title(folder_name)
-    return mask_secrets(line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…")
+    return redact_secrets(line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…")
 
 
 def _folder_title(name: str) -> str:
@@ -211,7 +211,7 @@ def _summary(text: str) -> str | None:
         plain = " ".join(line.strip().lstrip("-* ").strip() for line in paragraph.splitlines() if line.strip())
         plain = re.sub(r"[`*_]", "", plain).strip()
         if plain:
-            return mask_secrets(plain if len(plain) <= SUMMARY_CHARS else plain[:SUMMARY_CHARS - 1].rstrip() + "…")
+            return redact_secrets(plain if len(plain) <= SUMMARY_CHARS else plain[:SUMMARY_CHARS - 1].rstrip() + "…")
     return None
 
 
