@@ -82,6 +82,10 @@ def test_rework_ci_writes_masked_log_and_records_ci_fix(finished, fake_gh, capsy
     assert data["ci_fix"]["checks"] == ["test (ubuntu)", "lint"]
     assert data["ci_fix"]["round"] == 1
     assert data["ci_fix"]["head"]
+    assert Path(data["ci_fix"]["log_path"]).is_absolute()
+    assert Path(data["ci_fix"]["log_path"]).is_file()
+    assert "swfactory task launch" not in data["next_step"]
+    assert "task's lead" in data["next_step"]
 
     record = finished["store"].read_task(TASK)
     assert record["state"] == "in_progress"
@@ -209,6 +213,7 @@ def test_rework_ci_preserves_in_session_liveness(finished, fake_gh, monkeypatch,
 
     code, out = cli(capsys, "task", "rework", TASK, "--ci")
     assert code == 0, out
+    assert "fix the failing checks in this session" in out["data"]["next_step"]
     record = store.read_task(TASK)
     assert record["attempts"][-1]["run"] == run_id
 
@@ -247,7 +252,7 @@ def test_job_id_regex_only_accepts_digits():
     assert swgithub._gha_job_id(EXTERNAL_URL) is None
 
 
-def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
+def test_pilot_ci_fix_waits_for_busy_lead_and_wakes_idle_lead(
     finished, fake_gh, fake_orca, monkeypatch, tmp_path, capsys,  # noqa: F811
 ):
     import threading
@@ -268,7 +273,7 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     run_id = finished["store"].read_task(TASK)["attempts"][-1]["run"]
     runs.update(ctx.store.root, run_id, lambda r: r.update(
-        agent_state="working", terminal={"opener": "orca", "ref": "term_busy"}))
+        agent_state="working", session_id="sess-1", terminal={"opener": "orca", "ref": "term_busy"}))
 
     launched: list[str] = []
     monkeypatch.setattr(task_launch, "launch", lambda tid, *_a, **_k: (launched.append(tid) or {"run": "new"}, []))
@@ -283,7 +288,11 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
         with store_pilot.engine_lock(ctx.store.root):
             engine.tick()
         assert launched == []
+        assert launcher.requests == []
         assert runs.liveness_of(ctx.store.root, run_id) == "alive"
+        busy_card = collect.collect(make_ctx(), home, fetch_usage=False)["tasks"][0]["card"]
+        assert (busy_card["state"], busy_card["notify"]) == ("Working", False)
+        assert busy_card["cause"] == "The lead fixes the CI."
 
         runs.update(ctx.store.root, run_id, lambda r: r.update(agent_state="idle"))
         snapshot.invalidate()
@@ -291,7 +300,68 @@ def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
             engine.tick()
         snapshot.close()
 
+    assert launched == []
+    reply_reqs = [req for req in launcher.requests if req["command"] == "reply"]
+    assert len(reply_reqs) == 1
+    assert "test" in reply_reqs[0]["prompt"]
+    record = finished["store"].read_task(TASK)
+    assert record["ci_fix"]["log"] in reply_reqs[0]["prompt"]
+    assert not any(req["command"] == "stop" for req in launcher.requests)
+    assert runs.liveness_of(ctx.store.root, run_id) == "alive"
+    assert not any(c[:4] == ["terminal", "close", "--terminal", "term_busy"] for c in fake_orca.calls())
+    assert record["state"] == "in_progress"
+    assert record["ci_fix"]["checks"] == ["test"]
+    assert record["attempts"][-1]["run"] == run_id
+
+    # Lead finishes with another red CI and is idle: ci_fix already used -> no retry, card is Stopped.
+    _finish_again(finished)
+    runs.update(ctx.store.root, run_id, lambda r: r.update(agent_state="idle"))
+    snapshot2 = board_cache.Snapshot(lambda: collect.collect(make_ctx(), home, fetch_usage=False))
+    engine2 = board_pilot.PilotEngine(finished["repo"].root, ctx.store.root, snapshot2,
+                                      threading.Lock(), threading.Event(),
+                                      board_jobs.Jobs(finished["repo"].root, ctx.store.root))
+    with FakeLauncher(ctx.store.root, run_id) as launcher2:
+        with store_pilot.engine_lock(ctx.store.root):
+            engine2.tick()
+        second_card = collect.collect(make_ctx(), home, fetch_usage=False)["tasks"][0]["card"]
+        snapshot2.close()
+    assert launcher2.requests == []
+    assert launched == []
+    assert (second_card["state"], second_card["notify"]) == ("Stopped", True)
+
+
+def test_pilot_ci_fix_relaunches_dead_lead_once(
+    finished, fake_gh, monkeypatch, tmp_path, capsys,  # noqa: F811
+):
+    import threading
+
+    from swfactory.app.task import launch as task_launch
+    from swfactory.board import cache as board_cache
+    from swfactory.board import jobs as board_jobs
+    from swfactory.board import pilot as board_pilot
+    from swfactory.store import pilot as store_pilot
+
+    _publish_pr(capsys)
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail", "link": JOB1_URL, "workflow": "CI"}])
+    fake_gh.set_job_log("11111", "AssertionError: boom\n")
+
+    ctx = make_ctx()
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
+    run_id = finished["store"].read_task(TASK)["attempts"][-1]["run"]
+    runs.update(ctx.store.root, run_id, lambda r: r.update(status="finished"))
+
+    launched: list[str] = []
+    monkeypatch.setattr(task_launch, "launch", lambda tid, *_a, **_k: (launched.append(tid) or {"run": "new"}, []))
+
+    home = tmp_path / "home"
+    home.mkdir()
+    snapshot = board_cache.Snapshot(lambda: collect.collect(make_ctx(), home, fetch_usage=False))
+    engine = board_pilot.PilotEngine(finished["repo"].root, ctx.store.root, snapshot,
+                                     threading.Lock(), threading.Event(),
+                                     board_jobs.Jobs(finished["repo"].root, ctx.store.root))
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick()
+    snapshot.close()
+
     assert launched == [TASK]
-    assert any(req["command"] == "stop" for req in launcher.requests)
-    assert runs.liveness_of(ctx.store.root, run_id) == "finished"
-    assert any(c[:4] == ["terminal", "close", "--terminal", "term_busy"] for c in fake_orca.calls())
+    assert finished["store"].read_task(TASK)["ci_fix"]["checks"] == ["test"]

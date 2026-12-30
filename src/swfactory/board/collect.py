@@ -258,9 +258,12 @@ def _explain_rows(ctx: Context, repo: RepoSnapshot, rows: list[dict[str, Any]], 
             repo.catalog[tid], repo.records[tid], ctx,
             repo=repo, at=now_at, ask_ci=False, ask_base=False, facts_cache=facts_cache, task_extras=task_extras,
         )
+        engine_fixes = row["ci_fix_mode"] != "off" and not row["ci_fix"]
         row["card"] = domain_card.card(
             row["why"], mode, "task", merge_requested=row["merge_requested"],
-            engine_fixes_ci=row["ci_fix_mode"] != "off" and not row["ci_fix"])
+            engine_fixes_ci=engine_fixes,
+            lead_fixes_ci=task_cards.lead_fixes_ci(tid, repo.records[tid], row["why"]["code"],
+                                                   repo.run_index, engine_fixes))
 
 
 def _changes(ctx: Context, repo: RepoSnapshot, rows: list[dict[str, Any]], design_errors: list[str], mode: str,

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -51,15 +51,15 @@ def _close_terminals(task_runs: Sequence[runs.Run], seen: set[tuple[str, str]] |
             spawn.close(run)
 
 
-def retire_idle_agents(root: Path, task_id: str) -> list[runs.Run]:
+def retire_idle_agents(root: Path, task_id: str, exclude: Collection[str] = ()) -> list[runs.Run]:
     """Stop every idle agent of `task_id` and close its terminal, one at a time under a lock.
-    Never stops the caller's own run (`SWFACTORY_RUN`). Returns the runs that were stopped."""
+    Never stops the caller's own run (`SWFACTORY_RUN`) or runs in `exclude`. Returns the runs that were stopped."""
     own_run = _own_run_id()
     retired: list[runs.Run] = []
     seen: set[tuple[str, str]] = set()
     with system.exclusive_lock(root / ".retire.mutex"):
         for run in runs.list_runs(root, {"kind": "task", "id": task_id}):
-            if run["id"] == own_run or not runs.is_idle(run):
+            if run["id"] == own_run or run["id"] in exclude or not runs.is_idle(run):
                 continue
             if run_control.stop(root, run["id"]):
                 _close_terminals([run], seen)

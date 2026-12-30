@@ -36,7 +36,7 @@ from swfactory.adapters.agents.base import (
 )
 from swfactory.core import system
 from swfactory.core.clock import iso
-from swfactory.domain.records import TaskSession
+from swfactory.domain.records import RunRecord, TaskSession
 
 ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
@@ -420,6 +420,12 @@ class Codex(AgentProvider):
         cached = used.get("cached_input_tokens", 0)
         return {"new": max(0, used.get("input_tokens", 0) - cached), "cached": cached,
                 "written": used.get("cache_write_input_tokens", 0), "output": used.get("output_tokens", 0)}
+
+    def helper_files(self, run: RunRecord, path: Path) -> tuple[list[Path], list[str]]:
+        """Codex child rollouts are not counted: their cumulative counters may include the parent's usage."""
+        found = run.get("subagents")
+        recorded = [e for e in found if isinstance(e, dict)] if isinstance(found, list) else []
+        return [], ["a Codex helper's tokens are not counted"] * len(recorded)
 
     def trust_files(self, account_homes: list[str]) -> list[Path]:
         homes = [env_dir("CODEX_HOME") or Path.home() / ".codex", *(Path(h) for h in account_homes if h)]

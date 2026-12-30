@@ -3,6 +3,7 @@ launcher supervises the fake agent, status sees it alive, stop ends it, and the 
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import TASK, cli
@@ -10,6 +11,7 @@ from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_st
 
 from swfactory.adapters.agents import commands as agents
 from swfactory.app.agents import run_control, spawn
+from swfactory.core import system
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
 
@@ -43,7 +45,15 @@ def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, m
         assert not (state / "runs" / f"{run_id}.prompt").exists()
         _, shown = cli(capsys, "status")
         assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["liveness"] == "alive"
+        # The launcher keeps its lock file locked: a caller that cannot see its PID (an agent's sandbox with its
+        # own PID namespace) still finds it alive.
+        alive = Path(run["wrapper"]["alive"])
+        assert alive == runs.alive_path(state, run_id) and system.lock_held(alive) is True
+        with monkeypatch.context() as sandbox:
+            sandbox.setattr(system, "process_start", lambda pid: None)
+            assert runs.liveness(runs.read(state, run_id)) == "alive"
         assert run_control.stop(state, run_id) is True
+        wait_for(lambda: system.lock_held(alive) is False, 15, "the launcher to release its lock as it exits")
         assert runs.read(state, run_id)["end_reason"] == "stopped"
         _, shown = cli(capsys, "status")
         assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["state"] == "interrupted"

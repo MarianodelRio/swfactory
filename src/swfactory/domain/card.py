@@ -154,7 +154,7 @@ def _awaited(why: Why) -> str:
 
 
 def card(why: Why, mode: str, kind: Kind, *, merge_requested: bool = False,
-         engine_fixes_ci: bool = False) -> Card:
+         engine_fixes_ci: bool = False, lead_fixes_ci: bool = False) -> Card:
     """The card of a task, change or idea that reads `why`, in `mode` (`copilot` or `autopilot`)."""
     code, autopilot = why["code"], mode == "autopilot"
     row = _BY_KIND.get((kind, code)) or TABLE[code]
@@ -163,6 +163,8 @@ def card(why: Why, mode: str, kind: Kind, *, merge_requested: bool = False,
     cause: Said | None = None
     if row.button == "merge" and (autopilot or merge_requested):
         row, cause = Row("Merging"), say("The factory merges it when CI and reviews pass.")
+    elif code in ("ci_failed", "changes_requested") and lead_fixes_ci:
+        row, cause = _WORKING, say("The lead fixes the CI.")
     elif code == "ci_failed" and autopilot and engine_fixes_ci:
         row, cause = _WORKING, say("Autopilot fixes the CI.")
     elif row.state == STOPPED or code in ("usage_limit", "designer_limit", "change_rejected", "ci_unreadable"):

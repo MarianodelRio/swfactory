@@ -54,7 +54,7 @@ def test_status_summary_and_task_details(working, store, capsys):
     assert task["agent"] == "claude"
     assert task["liveness"] == "alive"
     assert task["last_checkpoint"]["next"] == "tests"
-    assert task["acceptance"] == {"verified": 0, "total": 2}
+    assert task["acceptance"] == {"verified": 0, "deferred": 0, "total": 2}
     assert task["next_step"] == "tests"
     assert task_in(data, "CHG-0012-02")["reason"] == "waiting for CHG-0012-01 to be done"
 

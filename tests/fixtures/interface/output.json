@@ -1234,7 +1234,7 @@
     },
     "json": {
       "exit": 0,
-      "stdout": "{\"ok\": true, \"data\": {\"status\": \"pass\", \"ran\": [\"unit\"], \"reused\": [], \"failed\": [], \"seconds\": 1.2, \"acceptance\": {\"verified\": 1, \"total\": 1, \"pending\": []}}, \"warnings\": []}\n"
+      "stdout": "{\"ok\": true, \"data\": {\"status\": \"pass\", \"ran\": [\"unit\"], \"reused\": [], \"failed\": [], \"seconds\": 1.2, \"acceptance\": {\"verified\": 1, \"deferred\": 0, \"total\": 1, \"pending\": []}}, \"warnings\": []}\n"
     },
     "json_full": {
       "exit": 0,

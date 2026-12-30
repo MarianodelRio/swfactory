@@ -144,11 +144,16 @@ function taskDrawer(task) {
   if (!task) return null;
   const change = changeOf(task.change) || {};
   const cause = causeText(task);
+  const critColor = (s) => s === "verified" ? "var(--green)" : s === "failed" ? "var(--red)" : s === "deferred" ? "var(--blue)" : "var(--n8)";
+  const critMark = (s) => s === "verified" ? "✓" : s === "failed" ? "✕" : s === "deferred" ? "◔" : "○";
+  const critTitle = (s) => s === "verified" ? tr("Verified") : s === "deferred" ? tr("Checked by the PR's CI") : cap(trEnum(s));
+  const critHeading = (a) => a && a.deferred
+    ? tr("Acceptance criteria · {verified}/{total} · {deferred} in CI", { verified: a.verified, total: a.total, deferred: a.deferred })
+    : tr("Acceptance criteria · {verified}/{total}", { verified: a.verified, total: a.total });
   const crits = (task.criteria || []).map((c) => h("div", { class: "crit" },
-    h("span", { style: `color:${c.status === "verified" ? "var(--green)" : c.status === "failed" ? "var(--red)" : "var(--n8)"}` },
-      c.status === "verified" ? "✓" : c.status === "failed" ? "✕" : "○"),
+    h("span", { style: `color:${critColor(c.status)}` }, critMark(c.status)),
     h("span", { class: "mono faint" }, c.id),
-    h("span", { class: "how", title: c.status === "verified" ? tr("Verified") : cap(trEnum(c.status)) }, howText(c.how))));
+    h("span", { class: "how", title: critTitle(c.status) }, howText(c.how))));
   return h("div", { class: "d-in" },
     h("div", { class: "d-top" }, h("span", { class: "mono" }, task.id), "·",
       h("button", { class: "link", onclick: () => openChange(task.change, task.id) }, change.title || task.change),
@@ -172,8 +177,8 @@ function taskDrawer(task) {
     phone ? null : nextBox(task),
     agentsSection(task),
     tokensSection(task),
-    task.criteria && task.criteria.length ? (phone ? lazy("crit:" + task.id, tr("Acceptance criteria · {verified}/{total}", { verified: task.acceptance.verified, total: task.acceptance.total }), () => crits)
-      : h("div", { class: "sec" }, h("h3", {}, tr("Acceptance criteria · {verified}/{total}", { verified: task.acceptance.verified, total: task.acceptance.total })), crits)) : null,
+    task.criteria && task.criteria.length ? (phone ? lazy("crit:" + task.id, critHeading(task.acceptance), () => crits)
+      : h("div", { class: "sec" }, h("h3", {}, critHeading(task.acceptance)), crits)) : null,
     !phone && task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, tr("Review diagnosis")),
       h("div", { class: "callout" }, h("div", {}, tr("{failed}/{limit} failed review rounds", { failed: task.review_diagnosis.failed_rounds, limit: task.review_diagnosis.limit })),
         h("div", { class: "dim" }, task.review_diagnosis.explanation))) : null,

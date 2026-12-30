@@ -7,6 +7,7 @@
   "A board action failed: {detail}": "Falló una acción del tablero: {detail}",
   "About": "Acerca de",
   "Acceptance criteria · {verified}/{total}": "Criterios de aceptación · {verified}/{total}",
+  "Acceptance criteria · {verified}/{total} · {deferred} in CI": "Criterios de aceptación · {verified}/{total} · {deferred} en CI",
   "Activity": "Actividad",
   "Add idea": "Añadir idea",
   "Agent": "Agente",
@@ -85,6 +86,7 @@
     "one": "Comprobación: {names}",
     "other": "Comprobaciones: {names}"
   },
+  "Checked by the PR's CI": "Comprobado por el CI del PR",
   "Checks wait their turn: {position} in line.": "Las comprobaciones esperan su turno: puesto {position}.",
   "Checks, review, finish.": "Comprobaciones, revisión, terminar.",
   "Claude Code has no local quota command; shown only when Orca is running": "Claude Code no tiene comando local de cuota; se muestra solo cuando Orca está en ejecución",
@@ -458,6 +460,7 @@
   "The designer waits for you.": "El diseñador te espera.",
   "The designer waits for your permission.": "El diseñador espera tu permiso.",
   "The factory merges it when CI and reviews pass.": "La fábrica la fusiona cuando pasen el CI y las revisiones.",
+  "The lead fixes the CI.": "El agente principal arregla el CI.",
   "The local branch {branch} was kept: {reason}": "Se conservó la rama local {branch}: {reason}",
   "The merge failed: conflicts in {files}.": "La fusión falló: conflictos en {files}.",
   "The merge failed: {reason}.": "La fusión falló: {reason}.",

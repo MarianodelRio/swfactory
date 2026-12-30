@@ -19,7 +19,6 @@ import socket
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory.core import system
 from swfactory.core.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -65,11 +64,9 @@ def control(run: runs.Run, command: str, prompt: str | None = None, timeout: flo
     ({"ok", "error", "run"}); `extra` are more keys of the request. The record must hold the control token
     (read it with `runs.read`)."""
     info, wrapper = run.get("control"), run.get("wrapper")
-    unreachable = FactoryError("run_unreachable", f"{run['id']} has no live launcher to talk to",
-                               EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
-    if (not info or not info.get("port")
-            or (wrapper and wrapper.get("pid") and not system.process_alive(wrapper["pid"], wrapper.get("start")))):
-        raise unreachable
+    if not info or not info.get("port") or (wrapper and wrapper.get("pid") and not runs.wrapper_alive(run)):
+        raise FactoryError("run_unreachable", f"{run['id']} has no live launcher to talk to",
+                           EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
     request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt, **extra}) + "\n"
     try:
         with socket.create_connection(("127.0.0.1", int(info["port"])), timeout=timeout) as connection:
@@ -78,7 +75,8 @@ def control(run: runs.Run, command: str, prompt: str | None = None, timeout: flo
             line = connection.makefile("rb").readline(1 << 20)
         answer: dict[str, Any] = json.loads(line)
     except (OSError, ValueError) as exc:
-        raise unreachable from exc
+        raise FactoryError("run_unreachable", f"{run['id']} is unreachable from here",
+                           EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}") from exc
     return answer
 
 

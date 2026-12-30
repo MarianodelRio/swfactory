@@ -127,9 +127,12 @@ def _status_read(ctx: Context, observe: bool, synced: list[str]) -> tuple[dict[s
                               scanning=scanning),
         )
         row["merge_requested"] = task["id"] in pilot_state["merge_requests"]
+        engine_fixes = cfg["git"]["ci_fix"] != "off" and not (record and record.get("ci_fix"))
         row["card"] = domain_card.card(
             row["why"], mode, "task", merge_requested=row["merge_requested"],
-            engine_fixes_ci=cfg["git"]["ci_fix"] != "off" and not (record and record.get("ci_fix")))
+            engine_fixes_ci=engine_fixes,
+            lead_fixes_ci=task_cards.lead_fixes_ci(task["id"], record, row["why"]["code"],
+                                                   run_index, engine_fixes))
         rows.append(row)
 
     counts: dict[str, int] = {}
@@ -177,7 +180,9 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=task_views.minutes_since(
             (checkpoint.get("at") if checkpoint else None) or attempt.get("started_at")),
-        acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
+        acceptance={"verified": task_cards.verified_count(record),
+                    "deferred": task_cards.deferred_count(record),
+                    "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")}
                  for r in (record.get("reviews", []) if record else [])],
         review_status=statuses or {},

@@ -182,6 +182,7 @@ class RunSubject(TypedDict):
 class RunProcess(TypedDict):
     pid: int
     start: str | None
+    alive: NotRequired[str]  # the file the launcher keeps locked while it lives (read on POSIX only)
 
 
 class RunControl(TypedDict):
