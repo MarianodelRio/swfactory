@@ -205,6 +205,17 @@ def put_long_prompt(root: Path, run_id: str, text: str) -> Path:
     return path.resolve()
 
 
+def deliverable_prompt(root: Path, run_id: str, prompt: str) -> str:
+    """`prompt` as the launcher can pass it on the command line: one over `PROMPT_LIMIT` goes to a side file
+    and a pointer to it is passed instead. Live restarts and replies go over the launcher's socket, capped at
+    `REPLY_LIMIT`, so they need no spill."""
+    if len(prompt.encode("utf-8")) <= PROMPT_LIMIT:
+        return prompt
+    path = put_long_prompt(root, run_id, prompt)
+    return (f"Your full instructions for this run ({run_id}) are in {path}. "
+            "Read that whole file before doing anything else and follow it exactly.")
+
+
 def take_prompt(root: Path, run_id: str) -> str | None:
     """The prompt left by `put_prompt`, which is deleted by reading it; None if there is none."""
     path = _prompt_path(root, run_id)

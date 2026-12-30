@@ -351,15 +351,8 @@ class Supervisor:
         assert self.child is not None
         run = self._read_run()
         state = run.get("agent_state")
-        extra: dict[str, Any] = {}
-        transcript = run.get("transcript_path")
-        if isinstance(transcript, str) and transcript.strip():
-            try:
-                counts = tokens.file_tokens(self.provider, Path(transcript))
-                if counts is not None:
-                    extra["tokens"] = counts
-            except (OSError, FactoryError):
-                pass
+        counts = tokens.session_tokens(self.provider, run.get("transcript_path"))
+        extra = {"tokens": counts} if counts else {}
         self.patch(status="finished", ended_at=runs.now(), end_reason=reason, **exit_fields(self.child.returncode),
                    agent_state=state if state in ("error", "limited") else "ended", **extra)
 
@@ -683,11 +676,7 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
         # The real prompt is in a side file the opener left (the record's copy is masked). It is read,
         # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
         prompt = runs.take_prompt(root, run_id) or run["prompt"]
-        # Live restarts and replies go over the launcher's socket (capped at REPLY_LIMIT), so they need no spill.
-        if len(prompt.encode("utf-8")) > runs.PROMPT_LIMIT:
-            path = runs.put_long_prompt(root, run_id, prompt).resolve()
-            prompt = (f"Your full instructions for this run ({run_id}) are in {path}. "
-                      "Read that whole file before doing anything else and follow it exactly.")
+        prompt = runs.deliverable_prompt(root, run_id, prompt)
         hooks = _hook_settings(run["provider"], root, run["cwd"])
         mcp = run.get("mcp", "all")
         mcp_file = _mcp_file(root, run_id, run["provider"], mcp, run["cwd"])
