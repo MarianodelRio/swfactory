@@ -171,7 +171,11 @@ def test_provider_helper_files(tmp_path: Path) -> None:
         [sub],
         ["a helper's session was not found"],
     )
-    assert get("codex").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])
+    assert get("codex").helper_files({"subagents": [{"id": "a1"}]}, transcript) == (
+        [],
+        ["a Codex helper's tokens are not counted"],
+    )
+    assert get("codex").helper_files({"subagents": []}, transcript) == ([], [])
     assert get("antigravity").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])
 
 def test_base_trust_defaults_are_nothing(tmp_path: Path) -> None:
