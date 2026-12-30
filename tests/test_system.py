@@ -155,6 +155,20 @@ def test_locks_follow_host_os_when_windows_flag_is_patched(tmp_path, monkeypatch
             assert acquired is True
 
 
+@pytest.mark.integration
+def test_process_calls_follow_host_os_when_windows_flag_is_patched(monkeypatch):
+    # The same rule as the locks: signals and process probes use the real system's APIs.
+    monkeypatch.setattr(system, "WINDOWS", os.name != "nt")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], **system.own_group())
+    try:
+        assert system.process_start(child.pid) is not None
+        system.kill_tree(child)
+        assert child.wait(timeout=10) is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
 def test_replace_retries_while_windows_says_the_file_is_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "WINDOWS", True)
     monkeypatch.setattr(system, "RETRY_SECONDS", 0)
