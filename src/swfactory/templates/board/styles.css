@@ -467,18 +467,22 @@
     .onboard { grid-template-columns: minmax(0, 1fr); }
   }
   /* Phone (<= 600 px): the same board, moved and simplified: one column, a bottom sheet, 44 px targets, 16 px inputs. */
-  body.phone header { gap: 6px; padding: 0 10px; height: 48px; }
-  body.phone .brand .sep, body.phone .brand b, body.phone .search-bar, body.phone .spacer,
+  body.phone header { gap: 6px; padding: 0 8px; height: 48px; }
+  body.phone .search-bar, body.phone .spacer,
   body.phone .desk, body.phone .page .seg, body.phone details.tech, body.phone .trow.static { display: none; }
   body.phone .col[data-col="done"] { display: none; }
-  body.phone #repo { display: none; } body.phone .brand { flex: 1; } body.phone nav { gap: 6px; }
-  body.phone .tab { min-height: 44px; padding: 0 8px; }
+  body.phone nav { gap: 6px; }
+  body.phone .tab { min-height: 44px; padding: 0 6px; }
   body.phone main { padding: 14px 12px 40px; } body.phone .page { gap: 20px; }
   body.phone .banner { margin: 10px 12px 0; }
   body.phone .columns { grid-template-columns: minmax(0, 1fr); overflow: visible; }
   body.phone .btn, body.phone .btn.sm, body.phone .btn.icon { min-height: 44px; height: auto; padding: 0 14px; }
   body.phone .btn.icon { width: 44px; padding: 0; }
   body.phone .mode-pill { min-height: 38px; padding: 0 10px; }
+  body.phone .mode-label {  /* the header fits 390 px: the dot's colour is the mode; its name stays for screen readers */
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body.phone .brand { display: none; }
+  body.phone .hdr-right { gap: 4px; }
   body.phone .field, body.phone input, body.phone select, body.phone textarea { font-size: 16px; min-height: 44px; }
   body.phone .fold, body.phone details > summary { min-height: 44px; display: flex; align-items: center; }
   body.phone .link { min-height: 44px; }
