@@ -34,11 +34,11 @@ swfactory focuses on what happens between your approval and the merge:
 | | swfactory |
 |---|---|
 | Design before code | `design.md` with context, scope, acceptance criteria (each with how it is checked) and tasks |
-| Human approval | Recorded only from your explicit message naming the change; editing the design afterwards invalidates it |
+| Human approval | Recorded only from your explicit message naming the change or the board's **Approve** click; editing the design afterwards invalidates it |
 | Isolated work | One workspace, branch and lead agent per task, several tasks in parallel |
 | Proof | The project's checks and every acceptance criterion run and recorded as evidence on the final commit |
 | Review | One independent review of conformance and quality, optionally by a different agent than the builder |
-| Control room | A live board: turn ideas into designs, approve, start tasks with the agents you choose, see what needs you, request changes; plus recovery of interrupted tasks |
+| Control room | A live board: turn ideas into designs, approve, send to To do, start and merge tasks, and see what each task needs; answers go in the agent terminal, recovery from chat or the CLI |
 | Memory | Decisions, agreements and pitfalls kept in `AGENTS.md` and `docs/`, checked mechanically |
 | Self-improvement | `/factory-improve` reads past task sessions to propose evidence-backed changes to the method |
 

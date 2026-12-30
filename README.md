@@ -25,7 +25,7 @@ by task in their own branches, test it, review each other's work and open a pull
 evidence for every acceptance criterion.
 
 - **Autonomy you choose.** In **Copilot** you start each task and ask to merge it; in **Autopilot** the
-  factory starts tasks, resumes them after a usage limit and merges them on its own.
+  factory starts tasks, resumes them after a usage limit, fixes a red CI once and merges them on its own.
 - **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
   Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex or
@@ -35,7 +35,7 @@ evidence for every acceptance criterion.
 
 ## Getting started
 
-You need Python 3.11+, Git 2.31+, [uv](https://docs.astral.sh/uv/), and
+You need Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it), Git 2.31+, and
 at least one agent: [Claude Code](https://claude.com/claude-code),
 [Codex](https://developers.openai.com/codex) or [Antigravity](https://antigravity.google/).
 [`gh`](https://cli.github.com/) is optional, to open pull requests.
@@ -49,8 +49,8 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
 2. **Prepare the repository.** In a session of your agent at its root, run `/factory-init`.
    It shows one plan and applies it after you confirm.
 3. **Open the board** with `/factory-board`, write an idea in Planning and press **Design**.
-   Approve the design, press **Start** on a task, and merge its pull request when it is
-   **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
+   Approve the design, press **Send to To do**, press **Start** on a task in Development, and
+   merge its pull request when it is **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
 
 The board runs only on your machine (`127.0.0.1`). You can also do every step in the terminal with
 the skills.

@@ -72,7 +72,7 @@ remote moved too, it only warns: pull it yourself.
 
 ## Answering an agent that asks
 
-A lead or a designer whose card says it asks (or that is idle) can be answered without going to its terminal:
+A lead or a designer whose card says **Stopped** with a question (or that is idle) can be answered without going to its terminal:
 
 ```bash
 printf '%s' "use the second option" | swfactory agent reply <run> --stdin
@@ -80,13 +80,13 @@ printf '%s' "use the second option" | swfactory agent reply <run> --stdin
 
 The text is read from stdin, never from an argument. The agent stops and resumes the same conversation, in the
 same terminal, with your text as its next message (told as *your* answer, not an approval); the run's
-`restarts` goes up by one. The run id is on its card and in `swfactory agent status`. Add `--kind changes` to
+`restarts` goes up by one. The run id comes from `swfactory agent status`. Add `--kind changes` to
 ask for changes instead of answering, and `--expect-event-at <last_event_at>` (from the run's record) to
 refuse if the agent moved on since you read its question.
 
 It is refused, and nothing is stopped, when: the agent is working or starting (`agent_busy`; leave a note
 instead), it waits for a permission, a usage limit or an error (`needs_terminal`: use its terminal, or
-Resume), the run is a reviewer (`role_not_replyable`), the agent moved on (`reply_stale`), its session is
+`swfactory task resume`), the run is a reviewer (`role_not_replyable`), the agent moved on (`reply_stale`), its session is
 unknown (`session_unknown`), the text is empty, over 4000 characters or has control characters
 (`usage_error`), the agent's program is a Windows `.cmd` that cannot take the text (`reply_unsafe`), or the
 agent started before this existed (`reply_unsupported`). If its terminal was closed but its session is known,
@@ -120,9 +120,9 @@ On a subscription plan, agents stop when the usage limit is reached, with their 
 open. swfactory reads the end of their Claude Code, Codex or Antigravity transcripts, and whoever looks first
 (the board, `/factory-status`, `swfactory task show --full`, a lead waiting for a review) marks the task
 **blocked** (`usage_limit`) with the provider and when it resets. If you type in the agent's
-terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own.
+terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own, except in Autopilot.
 
-There are two ways to resume, from the [board](board.md) or the CLI:
+There are two ways to resume, from chat or the CLI:
 
 - **In the same session**, after the reset (or once usage is below 100 %):
   `swfactory task resume <task>`. The task unblocks and the stopped lead and reviewers are told to
@@ -181,7 +181,7 @@ It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (ev
 the window; naive timestamps are UTC unless an offset is given, and `--json` echoes the resolved UTC
 `window`), `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
 event), or `--all` (every recorded task and its full event span). You can also launch `/factory-improve`
-directly from the board's **Analyze** button. Besides each task's lifecycle,
+directly from the board's **Analyze** button inside ⚙ Config. Besides each task's lifecycle,
 extract gives the `repo` block (the Claude, Codex and Antigravity sessions of the main checkout: first
 prompt, skills used, Factory files edited), the Claude, Codex and
 Antigravity sessions of each task with their `role` and `attribution` (`registered`, `run_record`,
@@ -298,6 +298,7 @@ and renaming or removing one is a major change. Consumers must accept unknown `c
 | `ci_unreadable` | `person` | `gh` could not read the pull request's CI; the card gives the reason |
 | `scanning_blocked` | `person` | New code scanning alerts block the merge |
 | `scanning_pending` | `ci` | Code scanning has not finished yet |
+| `merge_failed` | `person` | Merging the pull request failed; the card gives the reason |
 | `not_published` | `person` | Finished locally, not published yet |
 | `pushed_no_pr` | `person` | Branch pushed without a pull request |
 | `merge_unchecked` | `person` | Cannot check GitHub for the merge |

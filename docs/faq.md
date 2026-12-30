@@ -13,19 +13,20 @@ switching, provider usage in the board header, and its model catalog.
 ## Is there a UI, or is it all terminal?
 
 Both. The live board (`/factory-board`) opens in Orca or any browser on your machine, on
-`127.0.0.1` only. From it you turn ideas into designs, approve them, start tasks with the agents
-you choose, see what an agent asks and open its terminal, reject a design, see what needs you, request
-changes, and unblock, recover or clean up a task. See [the board](guide/board.md).
+`127.0.0.1` only. From it you turn ideas into designs, approve them, send tasks to To do, start
+and merge them, and see what each task needs. Answers go in the agent's terminal (or via
+`swfactory agent reply`); recovery, changes, rejecting and cleanup go from chat or the CLI. See
+[the board](guide/board.md).
 
 ## Can it run unattended?
 
 Partly. Once you approve a design and start its tasks, each agent builds, verifies and gets its
-work reviewed on its own, and several tasks run in parallel. With **Autopilot** on, the board also
-starts To do tasks, resumes after usage limits, retries a clear CI failure once and merges finished
-pull requests when CI and reviews pass. Still, it always stops at the gates that are yours: a design
-starts only after your explicit approval, sensitive files need your approval, and a blocked or asking
-agent waits for your answer. See [Copilot and Autopilot](guide/pilot.md) and
-[safety rules](guide/safety.md).
+work reviewed on its own, and several tasks run in parallel. With **Autopilot** on (it starts paused
+when the board starts until you press **Resume**), the board also starts To do tasks, resumes after
+usage limits, retries a clear CI failure once and merges finished pull requests when CI and reviews
+pass. Still, it always stops at the gates that are yours: a design starts only after your explicit
+approval, sensitive files need your approval, and a blocked or asking agent waits for your answer.
+See [Copilot and Autopilot](guide/pilot.md) and [safety rules](guide/safety.md).
 
 ## Does it send my code anywhere?
 
@@ -52,6 +53,7 @@ take extra turns. That is the trade for evidence; small changes can skip it with
 
 Claude Code, Codex and Antigravity, in any combination: for example, Codex builds a task and Claude reviews it
 (`/factory-build CHG-1.1 with codex, review claude`). "gemini", "antigravity" and "agy" all name Antigravity.
+You can also set which agent implements and which reviews on this computer in the board's **⚙ Config**.
 
 ## How is it different from Spec Kit, OpenSpec or Superpowers?
 

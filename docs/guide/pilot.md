@@ -24,9 +24,9 @@ At most one thing at a time, checking every 30 seconds:
    with the failing log, once per task (`[git] ci_fix = "once"`, the default; `"off"` turns it off), when
    there is a free slot and quota. If CI fails again, the task waits for you.
 4. **Starts** (Autopilot) the next To do task, in your order, when its dependencies are done, fewer tasks
-   than "up to N at once" are running, and the agent's usage is below the quota threshold (90 % by
-   default). Tasks that are blocked or wait for you still count as running, so new work does not pile
-   up while old work waits for you.
+   than **Tasks at once** (up to N at once) are running, and the agent's usage is below **Don't start above**
+   (90 % by default, both in ⚙ Config). Tasks that are blocked or wait for you still count as running, so new
+   work does not pile up while old work waits for you.
 
 ## Asking to merge
 
@@ -43,21 +43,21 @@ start a designer, or start anything that is not in To do. It never forces a push
 or review gates. When a task needs a human decision, its card says so, as always.
 
 If an action fails, it is tried again after 1, 5 and 15 minutes. Then the task is set aside and its
-card says "The pilot could not start it: …" until you act, with the button it had before.
+card shows **Stopped** with the reason (e.g. "The pilot could not start it: …") until you act.
 `swfactory pilot retry <task>` clears that task's hold; a merge you asked for is
-dropped, so ask again. Pressing Continue clears all of them; changing the mode keeps set-aside tasks
+dropped, so ask again. Pressing **Resume** clears all of them; changing the mode keeps set-aside tasks
 visible. For a merge, the tries and the hold stay while the task only moves between the steps of
 merging (CI running, review of what came in, ready to merge…); they end when something else happens to
 it, such as a failed CI or requested changes.
 
 ## Turning it on and off
 
-Use the **Execution mode** button in the board's header or the CLI:
+Use the mode pill (and the **Pause / Resume** button beside it) in the board's header, or the CLI:
 
 ```
-swfactory pilot mode autopilot --confirm [--max N]  # starts the board in the background
+swfactory pilot mode autopilot --confirm [--max N]  # starts the board (Autopilot starts paused until you resume)
 swfactory pilot pause                            # nothing new starts or merges; running agents keep working
-swfactory pilot continue                         # on again (starts the board if it is stopped)
+swfactory pilot continue                         # on again (starts the board if stopped; if it starts it, Autopilot starts paused)
 swfactory pilot mode copilot                     # back to you
 swfactory pilot status                           # what it is doing, what comes next, its last decisions
 ```
@@ -67,9 +67,9 @@ The engine lives in the board's process: **if the board is stopped, nothing happ
 `swfactory board stop` stops both.
 
 Autopilot needs to know which agent starts the tasks: choose it in the board's ⚙ Config (this computer), or set
-`[agents] lead` in `.factory/config.toml`. "Up to N
-at once" comes from `[pilot] max_running`, which `/factory-init` proposes from your machine; `--max`
-changes it for this machine only.
+`[agents] lead` in `.factory/config.toml`. **Tasks at once** comes from `[pilot] max_running`, which
+`/factory-init` proposes from your machine; `--max` or ⚙ Config changes it for this machine only, as
+does **Don't start above** (the quota threshold).
 
 ## Where to see what it did
 

@@ -175,8 +175,9 @@ In an agent terminal at the root of your repository:
    ([Building a task](build.md)).
 5. **Follow it** with `/factory-status` or `/factory-board` ([Following the work](status.md),
    [The board](board.md)).
-6. **Review and merge the PR** once the task is `to_merge`; swfactory notices the merge and the
-   task becomes `done`.
+6. **Review and merge the PR** once the task is `to_merge` (**Merge** on the board,
+   `swfactory task merge <task>`, or on GitHub; [Autopilot](pilot.md) merges it on its own when CI
+   and reviews pass); swfactory notices the merge and the task becomes `done`.
 
 The [life of a change](concepts.md#the-life-of-a-change) shows the whole flow in one diagram.
 

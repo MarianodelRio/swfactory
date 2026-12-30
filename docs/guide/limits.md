@@ -22,9 +22,9 @@ What swfactory cannot do, and the assumptions it works under.
   are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
   that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read); without it, Claude and GPT names are
   completed to their provider's id scheme and any other name is passed as you wrote it.
-- **One task per workspace and one lead per task.** `/factory-build` launches several tasks at once,
+- **One task per workspace and one lead per task.** In Copilot, `/factory-build` launches several tasks at once,
   but nothing chains them: a task that depends on another starts when you launch it, once the
-  other is merged.
+  other is merged (Autopilot starts dependent tasks once their dependencies are done).
 - **Local Orca only.** When Orca is used, remote Orca hosts are refused.
 - **MCP server filtering (`[agents] mcp`).** Only Claude Code supports per-session MCP server
   filtering (`--strict-mcp-config --mcp-config`). Codex and Antigravity have no equivalent flag and
@@ -34,7 +34,7 @@ What swfactory cannot do, and the assumptions it works under.
 
 - Tested for real only on Ubuntu (agy 1.5.32). Windows and macOS are covered by automatic tests only.
 - Its usage-limit detection follows the message people report; it has not been seen for real.
-- Without Orca, the board reads Antigravity's quota from `agy usage --json` (the Gemini group's 5-hour and weekly windows, in a background cache so a slow or missing `agy` never blocks the board); Claude and Codex have no standalone quota source on the board yet and show as `not available`.
+- Without Orca, the board reads Antigravity's quota from `agy usage --json` (the Gemini group's 5-hour and weekly windows, in a background cache so a slow or missing `agy` never blocks the board); Claude and Codex have no standalone quota source on the board yet and say that quota is shown only when Orca is running.
 - On Windows, if you have your own title command for `agy`, the board cannot show that it waits for a
   permission.
 - `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
