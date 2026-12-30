@@ -43,7 +43,7 @@ from typing import Any, cast
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import commands as agents
 from swfactory.app import workspaces
-from swfactory.app.agents import run_control
+from swfactory.app.agents import run_control, tokens
 from swfactory.core import system
 from swfactory.core.output import (
     EXIT_CONFLICT,
@@ -351,8 +351,17 @@ class Supervisor:
         assert self.child is not None
         run = self._read_run()
         state = run.get("agent_state")
+        extra: dict[str, Any] = {}
+        transcript = run.get("transcript_path")
+        if isinstance(transcript, str) and transcript.strip():
+            try:
+                counts = tokens.file_tokens(self.provider, Path(transcript))
+                if counts is not None:
+                    extra["tokens"] = counts
+            except (OSError, FactoryError):
+                pass
         self.patch(status="finished", ended_at=runs.now(), end_reason=reason, **exit_fields(self.child.returncode),
-                   agent_state=state if state in ("error", "limited") else "ended")
+                   agent_state=state if state in ("error", "limited") else "ended", **extra)
 
     def terminal_alive(self) -> bool:
         if sys.platform == "win32" or not self.interactive:

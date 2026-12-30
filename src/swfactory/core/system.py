@@ -25,10 +25,10 @@ from typing import Any
 
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
+# Behaviour tests may emulate on the other platform (command parsing, retries). A call to an API that
+# exists only on one system (locks, signals, process probes) checks `sys.platform` instead: mypy narrows
+# on it, and a test that patches `WINDOWS` cannot send the call to an API that is not there.
 WINDOWS = sys.platform == "win32"
-# The file-lock primitive (msvcrt or fcntl) exists only on its own system: it follows the system really
-# running, which tests that patch `WINDOWS` to emulate the other one cannot change.
-_NATIVE_WINDOWS_LOCKS = WINDOWS
 # Characters that cmd.exe interprets inside the arguments of a .cmd/.bat file.
 BATCH_UNSAFE = set('\r\n"%^&|<>!')
 RETRY_SECONDS = 0.02
@@ -72,7 +72,7 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     is only a lock: nothing reads it, so Windows' mandatory byte locks get in nobody's way."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        if _NATIVE_WINDOWS_LOCKS:
+        if sys.platform == "win32":
             while True:
                 try:
                     _win_lock(handle)
@@ -98,7 +98,7 @@ def try_lock(path: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         held = True
-        if _NATIVE_WINDOWS_LOCKS:
+        if sys.platform == "win32":
             try:
                 _win_lock(handle)
             except OSError:
@@ -312,7 +312,7 @@ def process_start(pid: int) -> str | None:
     if memo is not None and pid in memo:
         return memo[pid]
     try:
-        if WINDOWS:
+        if sys.platform == "win32":
             start = _windows_process_start(pid)
         elif sys.platform.startswith("linux"):
             start = _linux_process_start(pid)
@@ -375,7 +375,7 @@ def kernel32() -> Any:
 
 
 def _windows_process_start(pid: int) -> str | None:
-    if not WINDOWS:
+    if sys.platform != "win32":
         return None
     import ctypes
     from ctypes import wintypes
@@ -448,7 +448,7 @@ def own_group() -> dict[str, Any]:
 
 def kill_tree(process: subprocess.Popen[Any]) -> None:
     """Kill a child started with `own_group` and every process it started."""
-    if WINDOWS:
+    if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
         process.kill()
     else:
