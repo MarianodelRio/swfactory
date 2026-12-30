@@ -1,6 +1,7 @@
 """Managed reviews retain results independently of terminal and task liveness."""
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -477,4 +478,23 @@ def test_single_task_change_is_not_an_integration_review(ctx, capsys):
     assert main(["task", "show", TASK, "--full", "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)["data"]
     assert shown["review_integration"] is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock probe")
+def test_reviewer_condition_not_stalled_when_alive_lock_is_held_and_pid_invisible(tmp_path, monkeypatch):
+    from swfactory.core import system
+
+    run = runs.create(tmp_path, {"kind": "task", "id": TASK}, "reviewer", "claude", "p", str(tmp_path), "t")
+    runs.update(tmp_path, run["id"], lambda r: r.update(
+        status="running",
+        agent_state="working",
+        last_event_at="2020-01-01T00:00:00Z",
+        wrapper={"pid": 999999, "start": "1", "alive": str(runs.alive_path(tmp_path, run["id"]))},
+    ))
+    monkeypatch.setattr(system, "process_start", lambda pid: None)
+    review_run = {"id": "rev-1", "agent_run": run["id"]}
+    with system.try_lock(runs.alive_path(tmp_path, run["id"])) as acquired:
+        assert acquired is True
+        assert os.path.exists(runs.alive_path(tmp_path, run["id"]))
+        assert review_status.reviewer_condition(tmp_path, review_run) is None
 
