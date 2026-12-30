@@ -8,7 +8,13 @@
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
 - `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.
-- Every value written to `.factory/state/` goes through `redact_secrets` (`core/output.py`).
+- Every value written to `.factory/state/` goes through `redact_secrets` (`core/output.py`), except the
+  private `runs/<id>.prompt` side file (deleted as soon as the launcher reads it) and the run's random
+  control token.
+- Platform code (`core/system.py`): calls to OS-only APIs must check `sys.platform` directly (so `mypy`
+  narrows on them); use `system.WINDOWS` only for behaviour that tests may emulate on another platform.
+  When touching platform-specific code, run `uv run mypy --platform win32 src` and
+  `uv run mypy --platform darwin src`.
 
 ## Tests
 
@@ -18,10 +24,13 @@
 - `tests/test_structure.py` enforces repository boundaries with `ast`: process-spawning allow-list
   (`PROCESS_ALLOWLIST`, `FORMAT_ONLY`) and `git`/`gh`/`orca` command literals (`CLI_LITERAL_ALLOWLIST`),
   layer direction (`LAYERS` from `core` = 0 to `entry` = 8: imports only point downward or sideways, no
-  upward edges), no new import cycles or cross-module private accesses (shrink-only allow-lists), no new
+  upward edges, checked by `test_every_module_has_a_layer`), `test_pilot_safety_boundaries` (pinning
+  `app/pilot/pilot.py` imports and actions), no new import cycles or cross-module private accesses (shrink-only allow-lists), no new
   provider literals outside `adapters/agents/` (`ALLOWED_PROVIDER_LITERALS`), and a per-file line-count
   ratchet (`DEFAULT_SRC_MAX_LINES = 800`, `DEFAULT_TEST_MAX_LINES = 1000`, shrink-only `SIZE_LIMITS`).
   Regenerate shrink-only allow-lists with `uv run python tests/test_structure.py --write`.
+- `tests/test_prompt_snapshots.py` pins rendered reviewer prompts and short agent messages; regenerate its
+  fixtures with `uv run python tests/test_prompt_snapshots.py --write`.
 
 ## How to add an agent provider
 
@@ -48,7 +57,7 @@
 ## How to add a workspace host
 
 1. Subclass `WorkspaceHost` (`src/swfactory/adapters/workspace_host.py`), setting a unique non-empty `name` and overriding
-   `usable()` plus only the host methods (`register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`) it
+   `usable()` plus only the host methods (`register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`, `accounts()`) it
    supports.
 2. Register an instance in `HOSTS` in `src/swfactory/adapters/hosts.py`.
 3. Run `tests/test_hosts.py` and `tests/test_host_contract.py` so the registry and base defaults satisfy the contract.
@@ -65,7 +74,7 @@
    `output="exit_code"` or `"silent"` when the command does not emit data.
 4. Register top-level `Command` / `Group` entries in `REGISTRY` in `src/swfactory/cli/registry.py`
    (or inside the parent `Group.commands`); the position in `REGISTRY` sets the `--help` order.
-5. Add a wiring call in `tests/test_interface_golden.py` (`WIRING_CALLS`, plus `SHAPED_EXTRA` if it
+5. Add a wiring call in `tests/test_interface_golden.py` (`WIRING_CALLS`, plus `EXTRA_SHAPED` if it
    has custom output) and regenerate `tests/fixtures/interface/*.json` with
    `uv run python tests/test_interface_golden.py --write`.
 
@@ -87,9 +96,9 @@
   and GitHub skip the move (`git config blame.ignoreRevsFile .git-blame-ignore-revs` for local use).
 - Commit messages on a branch: English, imperative; they end up in the squash commit's body.
   Agent-written commits end with `Assisted-by: <tool> (<model>)`.
-- CI on pull requests also checks that every changed skill or role template bumps its `@N` mark
-  (a file under a skill's folder counts as that skill's `SKILL.md`) and that the package builds with
-  every template.
+- CI on pull requests also checks that every changed skill, role or prompt template bumps its `@N` mark
+  (`templates/prompts/*.md` carry `factory-template: prompts/<name>@N` marks, and a file under a skill's
+  folder counts as that skill's `SKILL.md`) and that the package builds with every template.
 - Releases go through a `release/X.Y.Z` pull request; the tag `vX.Y.Z` is pushed only after it is
   merged and never without the person's explicit OK (`docs/releasing.md`).
 

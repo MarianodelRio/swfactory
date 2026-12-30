@@ -12,7 +12,8 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - `src/swfactory/` — the CLI (`cli/`), the board server (`board/`), and their logic grouped by layer
   (`core/`, `domain/`, `adapters/`, `store/`, `app/`, `supervisor/`, `board/`, `cli/`; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
-  file templates (`design/`, `docs/`) installed into other repos by `/factory-init`, and the board
+  file templates (`design/`, `docs/`), and Codex rules (`codex/`) installed into other repos by
+  `/factory-init`, internal prompt templates (`prompts/`, not installed by `/factory-init`), and the board
   page (`board/page.html`, `styles.css`, `js/*.js`, and `i18n/*.json`, joined by `board/template.py`) that
   `board/server.py` serves.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
@@ -33,7 +34,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Critical rules
 
 - Change `.factory/state/` only through the `swfactory` CLI — never hand-edit task state.
-- Every write goes through `redact_secrets`; never log or print raw session/task content unmasked.
+- Every write goes through `redact_secrets` (except the private `runs/<id>.prompt` side file, deleted when the launcher reads it, and the run's control token); never log or print raw session/task content unmasked.
 - `adapters/git.py`/`adapters/github.py`/`adapters/orca.py` are the only modules that run `git`/`gh`/`orca`, and `adapters/terminals.py`
   the only one that runs terminal programs (wt, gnome-terminal, osascript, xdotool...); always with argument
   lists, never a shell string, and `orca`/`gh` always with `--json`.
@@ -41,7 +42,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
   only one that writes `.factory/state/runs/`; `adapters/agents/` only builds their command lines and hook settings.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.
-- A skill or role template change bumps its `@N` `factory-template` mark (CI checks it).
+- A skill, role or prompt template change bumps its `@N` `factory-template` mark (CI checks it).
 - Never push a version tag without the maintainer's explicit OK (see `docs/releasing.md`).
 
 ## Maintaining

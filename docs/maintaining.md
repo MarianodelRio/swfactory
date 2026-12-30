@@ -53,7 +53,7 @@ everyone.
 - The local run is the tests of the touched modules, with `SWFACTORY_ORCA=/nonexistent/orca uv run pytest -q -o addopts= -m unit` as an optional fast local safety net when touching shared modules; the full suite runs in CI. CI on Linux gates
   the merge. macOS and Windows must be green on `main` before a release, and a red one is fixed
   right away.
-- A change to a skill or role template bumps its `@N` mark (CI checks it). If two pull requests
+- A change to a skill, role or prompt template bumps its `@N` mark (CI checks it). If two pull requests
   bump the same template, the second one to land takes the next number.
 - A user-visible change adds a fragment under `changes/`: `<issue>.<added|changed|fixed|removed>.md`,
   one line each. The release joins them into `CHANGELOG.md` (`uv run scripts/dev.py changelog`).
@@ -124,7 +124,8 @@ where worktrees go. Nothing personal goes into the repository.
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests or `main`), `status`, `changelog`, `link`:
+  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests or `main`), `status`, `check`,
+  `changelog`, `link`:
   - `read <worktree> [--lines N]` — print the last N non-empty lines from the worker's Orca terminal.
   - `rebase <worktree>` — rebase a worker's uncommitted work onto `origin/main` (auto-merging `i18n/*.json` keys).
   - `clean <worktree> [--force]` — close the saved Orca terminal, remove the worktree, and delete its merged branch.

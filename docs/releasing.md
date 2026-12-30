@@ -15,7 +15,7 @@ tagging, not after.
    `pyproject.toml` and the newest `CHANGELOG.md` section on the same version, and entries under
    `## [Unreleased]` (first join the `changes/` fragments: `uv run scripts/dev.py changelog --write`).
 2. **Choose the version** from those entries: major if one breaks the public interface (below),
-   minor for additions or behavior changes, patch for fixes only. Every changed skill or role
+   minor for additions or behavior changes, patch for fixes only. Every changed skill, role or prompt
    template has its `@N` bumped; if skills or roles changed, the section tells people to run
    `/factory-init` after upgrading.
 3. **Release pull request** from a `release/X.Y.Z` branch: set the version in `pyproject.toml`,
@@ -35,7 +35,7 @@ re-create the tag. If PyPI already has the version, release a new patch version 
 
 Versions follow semantic versioning. The public interface is the `swfactory` commands and their
 `--json` output, the files under `.factory/` (`schema_version`) and the skills' names and
-triggers. A change to a skill or role template also bumps the `@N` in its `factory-template` mark.
+triggers. A change to a skill, role or prompt template also bumps the `@N` in its `factory-template` mark.
 
 ## One-time setup
 
