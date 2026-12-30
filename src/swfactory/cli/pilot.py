@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from swfactory.cli.spec import Command, Group, Result, arg, task_context, task_id
+
+if TYPE_CHECKING:
+    from swfactory.app.task_context import Context
 from swfactory.core.output import Compact
 from swfactory.domain.pilot import DEFAULT_QUOTA_THRESHOLD
 from swfactory.store import paths
@@ -68,8 +71,10 @@ def pilot_mode(args: argparse.Namespace) -> Result:
     )
     if args.mode == "autopilot":
         board = daemon.start(paths.main_checkout(), ctx.store.root, None)
-        data = {**data, "board": board,
+        data = {**data, "board": board, "paused": _paused(ctx),
                 "message": "Autopilot is on: it starts, resumes, fixes CI and merges tasks while the board runs."}
+        if data["paused"]:
+            data["message"] = "Autopilot is on and starts paused with the board: " + RESUME_HINT
     else:
         data = {**data, "message": "Copilot: you start tasks and ask to merge."}
     return data, warnings
@@ -93,9 +98,21 @@ def pilot_continue(args: argparse.Namespace) -> Result:
     ctx = task_context()
     data, warnings = app_pilot.set_paused(ctx, False, changed_by="cli")
     if data.get("mode", "copilot") != "copilot":
-        data = {**data, "board": daemon.start(paths.main_checkout(), ctx.store.root, None),
-                "message": "Pilot continues."}
+        board = daemon.start(paths.main_checkout(), ctx.store.root, None)
+        paused = _paused(ctx)  # a board that has just started pauses Autopilot (#511)
+        data = {**data, "board": board, "paused": paused,
+                "message": "The board started and Autopilot starts paused: " + RESUME_HINT if paused
+                else "Pilot continues."}
     return data, warnings
+
+
+RESUME_HINT = "press Resume on the board or run `swfactory pilot continue`."
+
+
+def _paused(ctx: Context) -> bool:
+    from swfactory.store import pilot as store_pilot
+
+    return bool(store_pilot.load(ctx.store.root)[0]["paused"])
 
 
 def pilot_retry(args: argparse.Namespace) -> Result:

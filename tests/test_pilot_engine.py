@@ -15,6 +15,7 @@ from conftest import CHANGE, DESIGN, TASK, cli, set_home
 
 from swfactory.app import task_context
 from swfactory.app.design import planning
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task import claim as task_claim
 from swfactory.app.task import landing
 from swfactory.app.task import launch as task_launch
@@ -610,10 +611,13 @@ def test_cli_pilot_commands_and_status_integration(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     started_boards: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        board_daemon, "start",
-        lambda m, s, p: started_boards.append((m, s, p)) or {"running": True, "started": True, "port": 8765},
-    )
+
+    def start(m: Any, s: Any, p: Any) -> dict[str, Any]:  # like the real board: starting it pauses Autopilot
+        started_boards.append((m, s, p))
+        app_pilot.pause_on_board_start(task_context.Context(m, TaskStore(s)))
+        return {"running": True, "started": True, "port": 8765}
+
+    monkeypatch.setattr(board_daemon, "start", start)
 
     # Copilot: swfactory status --json has NO pilot key
     code, st = cli(capsys, "status")
@@ -623,7 +627,8 @@ def test_cli_pilot_commands_and_status_integration(
     code, err = cli(capsys, "pilot", "mode", "autopilot")
     assert code == EXIT_PRECONDITION and err["error"]["code"] == "confirm_required"
     code, auto_res = cli(capsys, "pilot", "mode", "autopilot", "--confirm")
-    assert code == 0 and auto_res["data"]["mode"] == "autopilot"
+    assert code == 0 and auto_res["data"]["mode"] == "autopilot" and auto_res["data"]["paused"] is True
+    assert "starts paused" in auto_res["data"]["message"]
     assert len(started_boards) == 1
     started_boards.clear()
 
@@ -653,7 +658,11 @@ def test_cli_pilot_commands_and_status_integration(
 
     # pause & continue
     assert cli(capsys, "pilot", "pause")[1]["data"]["paused"] is True
-    assert cli(capsys, "pilot", "continue")[1]["data"]["paused"] is False
+    code, cont = cli(capsys, "pilot", "continue")  # it started the board again, which paused Autopilot again
+    assert cont["data"]["paused"] is True and "starts paused" in cont["data"]["message"]
+    monkeypatch.setattr(board_daemon, "start", lambda m, s, p: {"running": True, "started": False})
+    code, cont = cli(capsys, "pilot", "continue")  # with the board running, continue continues
+    assert cont["data"]["paused"] is False and cont["data"]["message"] == "Pilot continues."
 
     # pilot status --json
     code, ps = cli(capsys, "pilot", "status")
