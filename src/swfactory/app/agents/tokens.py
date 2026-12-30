@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
+from swfactory.core.output import FactoryError
 from swfactory.store import runs
 
 KINDS = ("new", "cached", "written", "output")
@@ -47,6 +48,16 @@ def file_tokens(provider: str, path: Path) -> dict[str, int] | None:
             _cache.clear()
         _cache[key] = (stamp, result)
     return result
+
+
+def session_tokens(provider: str, transcript: object) -> dict[str, int] | None:
+    """The tokens of a run's session file (its `transcript_path`), or None; never raises."""
+    if not isinstance(transcript, str) or not transcript.strip():
+        return None
+    try:
+        return file_tokens(provider, Path(transcript))
+    except (OSError, FactoryError):
+        return None
 
 
 def for_task(state_dir: Path, task_id: str) -> dict[str, Any]:
