@@ -63,8 +63,8 @@ def control(run: runs.Run, command: str, prompt: str | None = None, timeout: flo
     """Send `command` ("status", "stop", "restart", "reply") to the launcher of `run` and return its answer
     ({"ok", "error", "run"}); `extra` are more keys of the request. The record must hold the control token
     (read it with `runs.read`)."""
-    info = run.get("control")
-    if not info or not info.get("port") or runs.liveness(run) == "finished":
+    info, wrapper = run.get("control"), run.get("wrapper")
+    if not info or not info.get("port") or (wrapper and wrapper.get("pid") and not runs.wrapper_alive(run)):
         raise FactoryError("run_unreachable", f"{run['id']} has no live launcher to talk to",
                            EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
     request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt, **extra}) + "\n"
