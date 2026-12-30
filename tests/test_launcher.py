@@ -611,3 +611,44 @@ def test_finish_records_tokens_from_transcript_and_skips_missing(tmp_path, monke
     sup_err.child = SimpleNamespace(returncode=0)
     sup_err.finish("exited")
     assert runs.read(state, err_run["id"])["status"] == "finished"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock probe")
+def test_stop_returns_false_for_run_alive_by_lock_when_socket_unreachable(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    runs.update(state, run["id"], lambda r: r.update(
+        status="running",
+        wrapper={"pid": 999999, "start": "1", "alive": str(runs.alive_path(state, run["id"]))},
+        control={"port": 1, "token": "tok"},
+    ))
+    monkeypatch.setattr(system, "process_start", lambda pid: None)
+    with system.try_lock(runs.alive_path(state, run["id"])) as acquired:
+        assert acquired is True
+        assert run_control.stop(state, run["id"]) is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock probe")
+def test_control_tries_socket_when_alive_by_lock_and_pid_invisible(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    runs.update(state, run["id"], lambda r: r.update(
+        status="running",
+        wrapper={"pid": 999999, "start": "1", "alive": str(runs.alive_path(state, run["id"]))},
+        control={"port": 1, "token": "tok"},
+    ))
+    monkeypatch.setattr(system, "process_start", lambda pid: None)
+    attempted = []
+
+    def fake_connect(*_args, **_kwargs):
+        attempted.append(True)
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(run_control.socket, "create_connection", fake_connect)
+    with system.try_lock(runs.alive_path(state, run["id"])) as acquired:
+        assert acquired is True
+        with pytest.raises(FactoryError) as exc:
+            run_control.control(runs.read(state, run["id"]), "status")
+    assert attempted == [True]
+    assert exc.value.code == "run_unreachable"
+    assert "unreachable from here" in exc.value.message

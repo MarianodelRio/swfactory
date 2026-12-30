@@ -506,3 +506,63 @@ def test_create_records_unmasked_prompt_digest_and_swfactory_version(tmp_path):
     # Overwriting prompt with an excerpt (as replies/redesigns do) keeps the launch prompt_digest
     runs.update(tmp_path, run["id"], lambda r: r.update(prompt="short excerpt"))
     assert runs.read(tmp_path, run["id"])["prompt_digest"] == expected_digest
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock probe")
+def test_liveness_uses_alive_lock_when_pid_is_invisible(tmp_path, monkeypatch):
+    run = create(tmp_path)
+    alive = runs.alive_path(tmp_path, run["id"])
+    runs.update(tmp_path, run["id"], lambda r: r.update(
+        status="running", wrapper={"pid": 999999, "start": "1", "alive": str(alive)}))
+    alive.parent.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl, pathlib, sys; "
+         "f = pathlib.Path(sys.argv[1]).open('a+b'); "
+         "fcntl.flock(f, fcntl.LOCK_EX); "
+         "print('ready', flush=True); "
+         "sys.stdin.readline()",
+         str(alive)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "ready"
+        monkeypatch.setattr(system, "process_start", lambda pid: None)
+        loaded = runs.read(tmp_path, run["id"])
+        assert runs.liveness(loaded) == "alive"
+    finally:
+        holder.kill()
+        holder.wait()
+    assert runs.liveness(runs.read(tmp_path, run["id"])) == "finished"
+
+
+def test_liveness_without_alive_file_keeps_pid_behavior(tmp_path):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(
+        status="running", wrapper={"pid": os.getpid(), "start": system.process_start(os.getpid())},
+    ))
+    assert not runs.alive_path(tmp_path, run["id"]).exists()
+    assert runs.liveness(runs.read(tmp_path, run["id"])) == "alive"
+    runs.update(tmp_path, run["id"], lambda r: r.update(wrapper={"pid": os.getpid(), "start": "wrong"}))
+    assert runs.liveness(runs.read(tmp_path, run["id"])) == "finished"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock probe")
+def test_sweep_prompts_cleans_finished_alive_files_and_keeps_live_ones(tmp_path):
+    live = create(tmp_path)
+    done = create(tmp_path)
+    live_alive = runs.alive_path(tmp_path, live["id"])
+    runs.update(tmp_path, live["id"], lambda r: r.update(
+        status="running", wrapper={"pid": 999999, "start": "1", "alive": str(live_alive)}))
+    runs.update(tmp_path, done["id"], lambda r: r.update(status="finished"))
+    done_alive = runs.alive_path(tmp_path, done["id"])
+    old = 1_000_000_000.0
+    with system.try_lock(live_alive) as acquired:
+        assert acquired is True
+        done_alive.write_bytes(b"")
+        os.utime(live_alive, (old, old))
+        os.utime(done_alive, (old, old))
+        runs.sweep_prompts(tmp_path)
+        assert live_alive.exists()
+        assert not done_alive.exists()
