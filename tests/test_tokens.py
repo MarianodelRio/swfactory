@@ -127,3 +127,17 @@ def test_an_unchanged_file_is_not_read_again(tmp_path: Path, monkeypatch) -> Non
     claude_session(path, 55555, 6, 7, 8)  # a different size: read again
     assert tokens.file_tokens("claude", path)["new"] == 55555
     assert len(reads) == 2
+
+
+def test_for_task_uses_stored_tokens_when_session_is_deleted(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    gone = tmp_path / "gone.jsonl"
+    r1 = run_of(state, "lead", "claude", gone)
+    r2 = run_of(state, "lead", "claude", gone)  # resumed lead pointing to the same deleted path
+    stored = {"new": 12, "cached": 340, "written": 56, "output": 78}
+    runs.update(state, r1, lambda r: r.update(tokens=stored))
+    runs.update(state, r2, lambda r: r.update(tokens=stored))
+
+    found = tokens.for_task(state, "CHG-1.1")
+    assert found["roles"]["lead"] == {"tokens": stored, "sessions": 1, "unknown": []}
+    assert found["total"] == {"tokens": stored, "sessions": 1, "unknown": []}

@@ -260,6 +260,9 @@ class RunRecord(TypedDict):
     error_kind: NotRequired[Literal["account"]]
     opened_at: NotRequired[str | None]
     last_reply_at: NotRequired[str]
+    prompt_digest: NotRequired[str | None]
+    swfactory_version: NotRequired[str | None]
+    tokens: NotRequired[dict[str, int]]
 
 
 # ---------------------------------------------------------------------------

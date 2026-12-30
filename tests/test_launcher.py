@@ -556,3 +556,36 @@ def test_a_restart_counts_from_the_record_as_it_is_when_it_is_written(tmp_path, 
         monkeypatch.setattr(supervisor, name, lambda *a, **k: None, raising=False)
     supervisor.resume(launcher.Request("restart"), "go on")
     assert runs.read(state, run["id"])["restarts"] == 6
+
+
+def test_finish_records_tokens_from_transcript_and_skips_missing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from swfactory.app.agents import tokens
+
+    state = tmp_path / "state"
+    fixture = Path(__file__).parent / "fixtures" / "telemetry" / "codex-parent.jsonl"
+    run = make_run(state, tmp_path, provider="codex")
+    runs.update(state, run["id"], lambda r: r.update(transcript_path=str(fixture)))
+    sup = launcher.Supervisor(state, runs.read(state, run["id"]), grace=0)
+    sup.child = SimpleNamespace(returncode=0)
+    sup.finish("exited")
+    finished = runs.read(state, run["id"])
+    assert finished["tokens"] == tokens.file_tokens("codex", fixture)
+
+    # A missing transcript or OSError/FactoryError must never fail finish
+    missing_run = make_run(state, tmp_path, provider="claude")
+    runs.update(state, missing_run["id"], lambda r: r.update(transcript_path=str(tmp_path / "missing.jsonl")))
+    sup_missing = launcher.Supervisor(state, runs.read(state, missing_run["id"]), grace=0)
+    sup_missing.child = SimpleNamespace(returncode=0)
+    sup_missing.finish("exited")
+    done_missing = runs.read(state, missing_run["id"])
+    assert done_missing["status"] == "finished" and "tokens" not in done_missing
+
+    err_run = make_run(state, tmp_path, provider="claude")
+    runs.update(state, err_run["id"], lambda r: r.update(transcript_path=str(fixture)))
+    monkeypatch.setattr(tokens, "file_tokens", lambda *_a: (_ for _ in ()).throw(OSError("boom")))
+    sup_err = launcher.Supervisor(state, runs.read(state, err_run["id"]), grace=0)
+    sup_err.child = SimpleNamespace(returncode=0)
+    sup_err.finish("exited")
+    assert runs.read(state, err_run["id"])["status"] == "finished"
