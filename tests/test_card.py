@@ -94,6 +94,16 @@ def test_autopilot_that_will_fix_the_ci_is_working_not_stopped() -> None:
     assert card("ci_failed", "copilot", engine_fixes_ci=True)["state"] == "Stopped"
 
 
+def test_lead_fixing_ci_is_working_with_lead_cause_in_both_modes() -> None:
+    for mode in MODES:
+        found = card("ci_failed", mode, lead_fixes_ci=True, engine_fixes_ci=True)
+        assert (found["state"], found["notify"]) == ("Working", False)
+        assert found["cause"] == "The lead fixes the CI."
+        reworking = card("changes_requested", mode, lead_fixes_ci=True)
+        assert (reworking["state"], reworking["notify"]) == ("Working", False)
+        assert reworking["cause"] == "The lead fixes the CI."
+
+
 @pytest.mark.parametrize("code, state", [
     ("usage_limit", "Waits for Claude 14:00"), ("design_change_requested", "Designing"),
     ("reviewer_ended", "Reviewing"), ("checks_failed", "Working")])

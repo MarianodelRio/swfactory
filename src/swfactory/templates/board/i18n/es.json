@@ -458,6 +458,7 @@
   "The designer waits for you.": "El diseñador te espera.",
   "The designer waits for your permission.": "El diseñador espera tu permiso.",
   "The factory merges it when CI and reviews pass.": "La fábrica la fusiona cuando pasen el CI y las revisiones.",
+  "The lead fixes the CI.": "El agente principal arregla el CI.",
   "The local branch {branch} was kept: {reason}": "Se conservó la rama local {branch}: {reason}",
   "The merge failed: conflicts in {files}.": "La fusión falló: conflictos en {files}.",
   "The merge failed: {reason}.": "La fusión falló: {reason}.",
