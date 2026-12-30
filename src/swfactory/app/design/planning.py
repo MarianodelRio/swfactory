@@ -334,6 +334,8 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
     root = ctx.store.root
     if (run := _designer_run(root, change)) is not None:  # say who asks, so the designer follows approved-edits
         asked = f"{change} is approved; {task_id}'s lead asks for this change: {text}"
+        if problem := run_control.check_text(asked):
+            raise FactoryError("usage_error", problem, EXIT_USAGE)
         return _ask_designer(ctx, change, run, asked), []
     where = task_context.opener(ctx)
     chosen, warnings = reviewers.launch_choices(None, None, ctx, task=False)

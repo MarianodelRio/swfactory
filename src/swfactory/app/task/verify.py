@@ -17,7 +17,8 @@ import shutil
 import statistics
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -68,15 +69,10 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     _require_valid_workspace_config(cwd, ctx.main_checkout)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
-        slots = config.verify_slots(cfg)
-        if slots is None:
-            return _run_verify(task_id, ctx, only, force, shared=True)
-        try:  # a verify with nothing to run (or only light work) does not wait for another task's suite
-            return _run_verify(task_id, ctx, only, force, shared=False)
-        except _NeedsSharedLock as needed:
-            expected, light = needed.expected, needed.light
-        with locks.shared_verify(ctx.store.root, task_id, expected, slots):
-            return _run_verify(task_id, ctx, only, force, shared=True, light=light)
+        return _with_slot(
+            task_id, ctx, cfg,
+            lambda shared, light: _run_verify(task_id, ctx, only, force, shared=shared, light=light),
+        )
 
 
 def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -89,15 +85,36 @@ def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> t
         _selected(only, entries)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)
-        slots = config.verify_slots(cfg)
-        if slots is None:
-            return _run_verify_quick(task_id, ctx, only, shared=True)
-        try:
-            return _run_verify_quick(task_id, ctx, only, shared=False)
-        except _NeedsSharedLock as needed:
-            expected, light = needed.expected, needed.light
-        with locks.shared_verify(ctx.store.root, task_id, expected, slots):
-            return _run_verify_quick(task_id, ctx, only, shared=True, light=light)
+        return _with_slot(
+            task_id, ctx, cfg,
+            lambda shared, light: _run_verify_quick(task_id, ctx, only, shared=shared, light=light),
+        )
+
+
+def _with_slot(task_id: str, ctx: Context, cfg: dict[str, Any],
+               run: Callable[[bool, dict[str, Any] | None], tuple[dict[str, Any], list[str]]]
+               ) -> tuple[dict[str, Any], list[str]]:
+    slots = config.verify_slots(cfg)
+    if slots is None:
+        return run(True, None)
+    try:  # a verify with nothing to run (or only light work) does not wait for another task's suite
+        return run(False, None)
+    except _NeedsSharedLock as needed:
+        expected, light = needed.expected, needed.light
+    with locks.shared_verify(ctx.store.root, task_id, expected, slots):
+        return run(True, light)
+
+
+def _failure_reason(done: runner.Run) -> str:
+    if done.status == "not_run":
+        return "not run"
+    if done.timed_out:
+        return "timed out"
+    return f"exit {done.exit_code}"
+
+
+def _skip_note(output: Path, command: str, why: str) -> None:
+    output.write_text(redact_secrets(f"command: {command}\nnot run: {why}\n"), encoding="utf-8")
 
 
 def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
@@ -149,8 +166,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                     }
                     if done.status != "passed":
                         keep = True
-                        reason = ("not run" if done.status == "not_run" else
-                                  "timed out" if done.timed_out else f"exit {done.exit_code}")
+                        reason = _failure_reason(done)
                         item["log"] = str(log)
                         failures.append({"id": entry["id"], "evidence": str(log), "reason": reason})
                         tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
@@ -163,9 +179,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                     for number, entry, cmd in slot_run:
                         assert folder is not None
                         log = folder / f"quick-{number}.txt"
-                        log.write_text(
-                            redact_secrets(f"command: {cmd}\nnot run: skipped because a light check failed\n"),
-                            encoding="utf-8")
+                        _skip_note(log, cmd, "skipped because a light check failed")
                         keep = True
                         failures.append({"id": entry["id"], "evidence": str(log), "reason": "not run"})
                         executions.append({"id": entry["id"], "command": cmd, "status": "not_run",
@@ -249,36 +263,47 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     return task, record
 
 
-def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
-                force: bool, shared: bool, light: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
-    """`verify` once its locks are held: everything is read again, as the wait may have been long.
-    Light checks (`slot = false`) run before `shared_verify`; without `shared` it refuses to run
-    slot checks (`_NeedsSharedLock`)."""
-    started = time.monotonic()
-    task, record = _verifiable(task_id, ctx)
-    cfg = task_context.task_config(ctx)
-    cwd = task_context.workspace_path(record)
-    entries = verification.plan(task, cfg["checks"])
-    plan_digest = verification.digest(entries)
+@dataclass(frozen=True)
+class _VerifyPlan:
+    to_run: list[tuple[int, PlanEntry]]
+    to_defer: list[tuple[int, PlanEntry]]
+    to_defer_quick: list[tuple[int, PlanEntry]]
+    light_run: list[tuple[int, PlanEntry]]
+    slot_run: list[tuple[int, PlanEntry]]
+    light_defer_quick: list[tuple[int, PlanEntry]]
+    slot_defer_quick: list[tuple[int, PlanEntry]]
+    deferrable: set[str]
+    current: Callable[[dict[str, Any]], bool]
 
-    def evidence_of_ready(report: str) -> list[str]:
-        output = task_execution.evidence_dir(task_id, ctx) / "ready.txt"
-        output.write_text(redact_secrets(report), encoding="utf-8")
-        return [f"evidence: {output}"]
 
-    selected = None if only is None else _selected(only, entries)
-    partial = not force
-    policy_hash = task_evidence.policy_digest(cfg)
-    changed, untracked = git.uncommitted(cwd)
-    dirty = bool(changed)
-    commit = git.run(["rev-parse", "HEAD"], cwd)
+@dataclass(frozen=True)
+class _VerifyContext:
+    task_id: str
+    ctx: Context
+    cfg: dict[str, Any]
+    cwd: Path
+    commit: str
+    evidence_dir: Path | None
+    env: dict[str, str | None]
+    ran: dict[str, dict[str, Any]]
+    deferred: dict[str, dict[str, Any]]
+    reasons: dict[str, str]
+
+
+@dataclass
+class _ApplyOutcome:
+    executions: list[dict[str, Any]] = field(default_factory=list)
+    discarded: bool = False
+
+
+def _plan_verify(task: dict[str, Any], record: State, cfg: dict[str, Any], cwd: Path,
+                 entries: list[PlanEntry], selected: set[str] | None, force: bool, plan_digest: str,
+                 policy_hash: str, changed: list[str], commit: str, base: str | None, ctx: Context) -> _VerifyPlan:
     deferrable = {entry["id"] for entry in entries if entry.get("ci")}
     if deferrable and task_evidence.ci_mode(task, record, cfg, ctx)[0] == "local":
         deferrable = set()
-    base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
     judge = task_context.freshness_judge(record, cfg, ctx)
-
     seen: dict[tuple[Any, Any, bool], bool] = {}
 
     def current(run: dict[str, Any]) -> bool:
@@ -292,7 +317,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                              and git.is_ancestor(run["commit"], commit, cwd)))
         return seen[key]
 
-    kept_before = _kept_runs(record, plan_digest, policy_hash, ctx) if partial else {}
+    kept_before = _kept_runs(record, plan_digest, policy_hash, ctx) if not force else {}
     edited = any(file_policy.behavioral(path, cfg) for path in changed)
 
     def deferred_quick_covered(entry_id: str) -> bool:
@@ -319,173 +344,139 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     to_defer = [(number, entry) for number, entry in numbered
                 if entry["id"] in deferrable - running and not entry.get("quick")
                 and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
-    light_run = [(n, e) for n, e in to_run if e.get("slot") is False]
-    slot_run = [(n, e) for n, e in to_run if e.get("slot") is not False]
-    light_defer_quick = [(n, e) for n, e in to_defer_quick if e.get("slot") is False]
-    slot_defer_quick = [(n, e) for n, e in to_defer_quick if e.get("slot") is not False]
-    light_execute = [*light_run, *light_defer_quick]
-    slot_execute = [*slot_run, *slot_defer_quick]
-    to_execute = [*light_execute, *slot_execute]
-    usual_light = _usual_seconds([e for _, e in light_execute], record, ctx) if light_execute and light is None else []
-    usual_slot = _usual_seconds([e for _, e in slot_execute], record, ctx) if slot_execute else []
-    ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
-    if light is None and to_execute:
-        task_execution.require_ready(cfg, cwd, evidence_of_ready, env=ws_env)
-    reasons: dict[str, str] = dict(light["reasons"]) if light is not None else {}  # why each execution run did not pass
-    ran: dict[str, dict[str, Any]] = dict(light["ran"]) if light is not None else {}
-    deferred: dict[str, dict[str, Any]] = dict(light["deferred"]) if light is not None else {}
-    evidence_dir = (light["evidence_dir"] if light is not None
-                    else (task_execution.evidence_dir(task_id, ctx) if to_execute or to_defer else None))
-    with task_execution.changed_env(base, cwd) as changed_env:
-        env: dict[str, str | None] = {**task_execution.jobs_env(cfg), **ws_env, **changed_env}
+    return _VerifyPlan(
+        to_run=to_run, to_defer=to_defer, to_defer_quick=to_defer_quick,
+        light_run=[(n, e) for n, e in to_run if e.get("slot") is False],
+        slot_run=[(n, e) for n, e in to_run if e.get("slot") is not False],
+        light_defer_quick=[(n, e) for n, e in to_defer_quick if e.get("slot") is False],
+        slot_defer_quick=[(n, e) for n, e in to_defer_quick if e.get("slot") is not False],
+        deferrable=deferrable, current=current,
+    )
 
-        def run_batch(batch_run: list[tuple[int, PlanEntry]],
-                      batch_quick: list[tuple[int, PlanEntry]],
-                      batch_usual: list[float | None], rest_after: float | None = None) -> None:
-            for position, (number, entry) in enumerate(batch_run):
-                assert evidence_dir is not None
-                output = evidence_dir / f"execution-{number}.txt"
-                rest = _total([*batch_usual[position + 1:], *([rest_after] if rest_after is not None else [])])
-                locks.verify_step(ctx.store.root, task_id, entry["id"], batch_usual[position], rest)
-                task_execution.announce(f"verify: running {entry['id']} (output: {output})")
-                began = time.monotonic()
-                done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output,
-                                  task_execution.timeout_minutes(entry, cfg), env)
-                base_entry = {k: v for k, v in entry.items() if k != "quick"}
-                ran[entry["id"]] = {**base_entry, "status": done.status, "commit": commit,
-                                    "evidence": output.relative_to(ctx.store.root).as_posix(),
-                                    "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
-                                    "timed_out": done.timed_out}
-                if done.status != "passed":
-                    reasons[entry["id"]] = ("not run" if done.status == "not_run" else
-                                            "timed out" if done.timed_out else f"exit {done.exit_code}")
-                    tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-                    task_execution.announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
-            offset = len(batch_run)
-            for index, (number, entry) in enumerate(batch_quick):
-                assert evidence_dir is not None
-                pos = offset + index
-                output = evidence_dir / f"execution-{number}.txt"
-                rest = _total([*batch_usual[pos + 1:], *([rest_after] if rest_after is not None else [])])
-                locks.verify_step(ctx.store.root, task_id, entry["id"], batch_usual[pos], rest)
-                task_execution.announce(f"verify: running {entry['id']} (quick, output: {output})")
-                began = time.monotonic()
-                done = runner.run(entry["quick"], cwd, entry.get("cwd", ""), output,
-                                  task_execution.timeout_minutes(entry, cfg), env)
-                secs = round(time.monotonic() - began, 1)
-                evidence_rel = output.relative_to(ctx.store.root).as_posix()
-                quick_meta = {"status": done.status, "seconds": secs, "evidence": evidence_rel}
-                if done.status == "passed":
-                    deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
-                                             "evidence": evidence_rel, "quick": quick_meta}
-                else:
-                    ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
-                                        "evidence": evidence_rel, "exit_code": done.exit_code,
-                                        "timed_out": done.timed_out, "quick": quick_meta}
-                    reasons[entry["id"]] = ("not run" if done.status == "not_run" else
-                                            "timed out" if done.timed_out else f"exit {done.exit_code}")
-                    tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-                    task_execution.announce(
-                        f"verify: {entry['id']} (quick) {reasons[entry['id']]}, last lines:\n{tail}")
 
-        def skip_slot_checks() -> None:
-            for number, entry in slot_run:
-                assert evidence_dir is not None
-                output = evidence_dir / f"execution-{number}.txt"
-                output.write_text(
-                    redact_secrets(f"command: {entry['command']}\nnot run: skipped because a light check failed\n"),
-                    encoding="utf-8",
-                )
-                base_entry = {k: v for k, v in entry.items() if k != "quick"}
-                ran[entry["id"]] = {**base_entry, "status": "not_run", "commit": commit,
-                                    "evidence": output.relative_to(ctx.store.root).as_posix(),
-                                    "seconds": 0.0, "exit_code": None, "timed_out": False}
-                reasons[entry["id"]] = "not run"
-            for number, entry in slot_defer_quick:
-                assert evidence_dir is not None
-                output = evidence_dir / f"execution-{number}.txt"
-                output.write_text(
-                    redact_secrets(f"command: {entry['quick']}\nnot run: skipped because a light check failed\n"),
-                    encoding="utf-8",
-                )
-                evidence_rel = output.relative_to(ctx.store.root).as_posix()
-                ran[entry["id"]] = {**entry, "status": "not_run", "commit": commit,
-                                    "evidence": evidence_rel, "exit_code": None, "timed_out": False,
-                                    "quick": {"status": "not_run", "seconds": 0.0, "evidence": evidence_rel}}
-                reasons[entry["id"]] = "not run"
-
-        if light is None:
-            run_batch(light_run, light_defer_quick, usual_light, _total(usual_slot))
-            if reasons:
-                skip_slot_checks()
-            elif slot_execute and not shared:
-                raise _NeedsSharedLock(_total(usual_slot), {"ran": ran, "deferred": deferred,
-                                                            "reasons": reasons, "evidence_dir": evidence_dir})
-            elif slot_execute:
-                run_batch(slot_run, slot_defer_quick, usual_slot)
+def _run_batch(vc: _VerifyContext, batch_run: list[tuple[int, PlanEntry]],
+               batch_quick: list[tuple[int, PlanEntry]], batch_usual: list[float | None],
+               rest_after: float | None = None) -> None:
+    for position, (number, entry) in enumerate(batch_run):
+        assert vc.evidence_dir is not None
+        output = vc.evidence_dir / f"execution-{number}.txt"
+        rest = _total([*batch_usual[position + 1:], *([rest_after] if rest_after is not None else [])])
+        locks.verify_step(vc.ctx.store.root, vc.task_id, entry["id"], batch_usual[position], rest)
+        task_execution.announce(f"verify: running {entry['id']} (output: {output})")
+        began = time.monotonic()
+        done = runner.run(entry["command"], vc.cwd, entry.get("cwd", ""), output,
+                          task_execution.timeout_minutes(entry, vc.cfg), vc.env)
+        base_entry = {k: v for k, v in entry.items() if k != "quick"}
+        vc.ran[entry["id"]] = {**base_entry, "status": done.status, "commit": vc.commit,
+                               "evidence": output.relative_to(vc.ctx.store.root).as_posix(),
+                               "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
+                               "timed_out": done.timed_out}
+        if done.status != "passed":
+            vc.reasons[entry["id"]] = _failure_reason(done)
+            tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+            task_execution.announce(f"verify: {entry['id']} {vc.reasons[entry['id']]}, last lines:\n{tail}")
+    offset = len(batch_run)
+    for index, (number, entry) in enumerate(batch_quick):
+        assert vc.evidence_dir is not None
+        pos = offset + index
+        output = vc.evidence_dir / f"execution-{number}.txt"
+        rest = _total([*batch_usual[pos + 1:], *([rest_after] if rest_after is not None else [])])
+        locks.verify_step(vc.ctx.store.root, vc.task_id, entry["id"], batch_usual[pos], rest)
+        task_execution.announce(f"verify: running {entry['id']} (quick, output: {output})")
+        began = time.monotonic()
+        done = runner.run(entry["quick"], vc.cwd, entry.get("cwd", ""), output,
+                          task_execution.timeout_minutes(entry, vc.cfg), vc.env)
+        secs = round(time.monotonic() - began, 1)
+        evidence_rel = output.relative_to(vc.ctx.store.root).as_posix()
+        quick_meta = {"status": done.status, "seconds": secs, "evidence": evidence_rel}
+        if done.status == "passed":
+            vc.deferred[entry["id"]] = {**entry, "status": "ci", "commit": vc.commit,
+                                        "evidence": evidence_rel, "quick": quick_meta}
         else:
-            run_batch(slot_run, slot_defer_quick, usual_slot)
-    for number, entry in to_defer:
-        assert evidence_dir is not None
-        output = evidence_dir / f"execution-{number}.txt"
-        output.write_text(redact_secrets(f"command: {entry['command']}\nnot run: left to the PR's CI (ci = true)\n"),
-                          encoding="utf-8")
-        deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
-                                 "evidence": output.relative_to(ctx.store.root).as_posix()}
-    after_changed, after_untracked = git.uncommitted(cwd)
-    changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
-    dirty = dirty or bool(after_changed) or changed_during_run
-    for execution in [*ran.values(), *deferred.values()]:
-        execution["dirty"] = dirty
-    untracked = sorted(set(untracked) | set(after_untracked))
-    executions: list[dict[str, Any]] = []
-    discarded = False
+            vc.ran[entry["id"]] = {**entry, "status": done.status, "commit": vc.commit,
+                                   "evidence": evidence_rel, "exit_code": done.exit_code,
+                                   "timed_out": done.timed_out, "quick": quick_meta}
+            vc.reasons[entry["id"]] = _failure_reason(done)
+            tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+            task_execution.announce(
+                f"verify: {entry['id']} (quick) {vc.reasons[entry['id']]}, last lines:\n{tail}")
 
-    def apply(state: State) -> State:
-        nonlocal executions, discarded
-        allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
-        if state["state"] not in allowed:
-            task_states.reject(state, "verify", f"it became {state['state']} while verifying")
-        kept = _kept_runs(state, plan_digest, policy_hash, ctx) if partial else {}
-        discarded = partial and not kept and bool(state.get("verification_runs"))
-        # A result left to CI does not count once the task needs it here.
-        kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in deferrable}
-        merged = {**kept, **deferred, **ran}
-        executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
-        up_to_date = {key for key, run in merged.items() if current(run)}
-        results: dict[str, str] = {}
-        check_evidence: dict[str, str] = {}
-        for ac, how in task["acceptance"].items():
-            state["acceptance"].setdefault(ac, {"status": "pending", "evidence": None})
-            if how != "manual":  # without a result in this plan, an earlier one no longer counts
-                state["acceptance"][ac] = {"status": "pending", "evidence": None}
-        for execution in executions:
-            for name in execution["checks"]:
-                results[name], check_evidence[name] = execution["status"], execution["evidence"]
-            outcome = execution["status"] if execution["id"] in up_to_date else "stale"
-            for ac in execution["acceptance"]:
-                state["acceptance"][ac] = {
-                    "status": cast(AcceptanceStatus, {"passed": "verified", "ci": "deferred"}.get(outcome, outcome)),
-                    "evidence": execution["evidence"],
-                    "execution": execution["id"], "commit": execution["commit"]}
-        state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
-                           "dirty": dirty or any(e.get("dirty") for e in executions),
-                           "results": results, "evidence": check_evidence,
-                           "plan_digest": plan_digest, "policy_digest": policy_hash,
-                           "changed_during_run": changed_during_run}
-        state["verification_runs"] = cast(list[VerificationResult], executions)
-        return state
 
-    updated = ctx.store.update_task(task_id, apply, "verify")
+def _skip_slot_checks(vc: _VerifyContext, slot_run: list[tuple[int, PlanEntry]],
+                      slot_defer_quick: list[tuple[int, PlanEntry]]) -> None:
+    for number, entry in slot_run:
+        assert vc.evidence_dir is not None
+        output = vc.evidence_dir / f"execution-{number}.txt"
+        _skip_note(output, entry["command"], "skipped because a light check failed")
+        base_entry = {k: v for k, v in entry.items() if k != "quick"}
+        vc.ran[entry["id"]] = {**base_entry, "status": "not_run", "commit": vc.commit,
+                               "evidence": output.relative_to(vc.ctx.store.root).as_posix(),
+                               "seconds": 0.0, "exit_code": None, "timed_out": False}
+        vc.reasons[entry["id"]] = "not run"
+    for number, entry in slot_defer_quick:
+        assert vc.evidence_dir is not None
+        output = vc.evidence_dir / f"execution-{number}.txt"
+        _skip_note(output, entry["quick"], "skipped because a light check failed")
+        evidence_rel = output.relative_to(vc.ctx.store.root).as_posix()
+        vc.ran[entry["id"]] = {**entry, "status": "not_run", "commit": vc.commit,
+                               "evidence": evidence_rel, "exit_code": None, "timed_out": False,
+                               "quick": {"status": "not_run", "seconds": 0.0, "evidence": evidence_rel}}
+        vc.reasons[entry["id"]] = "not run"
+
+
+def _apply_verify_state(state: State, task: dict[str, Any], record: State, entries: list[PlanEntry],
+                        plan: _VerifyPlan, ran: dict[str, dict[str, Any]], deferred: dict[str, dict[str, Any]],
+                        *, commit: str, dirty: bool, changed_during_run: bool, partial: bool,
+                        plan_digest: str, policy_hash: str, ctx: Context, outcome: _ApplyOutcome) -> State:
+    allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
+    if state["state"] not in allowed:
+        task_states.reject(state, "verify", f"it became {state['state']} while verifying")
+    kept = _kept_runs(state, plan_digest, policy_hash, ctx) if partial else {}
+    outcome.discarded = partial and not kept and bool(state.get("verification_runs"))
+    # A result left to CI does not count once the task needs it here.
+    kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in plan.deferrable}
+    merged = {**kept, **deferred, **ran}
+    executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
+    outcome.executions = executions
+    up_to_date = {key for key, run in merged.items() if plan.current(run)}
+    results: dict[str, str] = {}
+    check_evidence: dict[str, str] = {}
+    for ac, how in task["acceptance"].items():
+        state["acceptance"].setdefault(ac, {"status": "pending", "evidence": None})
+        if how != "manual":  # without a result in this plan, an earlier one no longer counts
+            state["acceptance"][ac] = {"status": "pending", "evidence": None}
+    for execution in executions:
+        for name in execution["checks"]:
+            results[name], check_evidence[name] = execution["status"], execution["evidence"]
+        outcome_status = execution["status"] if execution["id"] in up_to_date else "stale"
+        for ac in execution["acceptance"]:
+            state["acceptance"][ac] = {
+                "status": cast(AcceptanceStatus, {"passed": "verified", "ci": "deferred"}.get(
+                    outcome_status, outcome_status)),
+                "evidence": execution["evidence"],
+                "execution": execution["id"], "commit": execution["commit"]}
+    state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
+                       "dirty": dirty or any(e.get("dirty") for e in executions),
+                       "results": results, "evidence": check_evidence,
+                       "plan_digest": plan_digest, "policy_digest": policy_hash,
+                       "changed_during_run": changed_during_run}
+    state["verification_runs"] = cast(list[VerificationResult], executions)
+    return state
+
+
+def _verify_summary(task_id: str, started: float, entries: list[PlanEntry], updated: State,
+                    outcome: _ApplyOutcome, ran: dict[str, dict[str, Any]], deferred: dict[str, dict[str, Any]],
+                    reasons: dict[str, str], untracked: list[str], partial: bool,
+                    current: Callable[[dict[str, Any]], bool], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     checks = updated["checks"]
     assert checks is not None
     warnings = [task_execution.UNCOMMITTED_VERIFY] if checks["dirty"] else []
     warnings += task_execution.untracked_warning(untracked)
-    by_id = {execution["id"]: execution for execution in executions}
+    by_id = {execution["id"]: execution for execution in outcome.executions}
     passed = {key for key, run in by_id.items() if run["status"] in ("passed", "ci") and current(run)}
     if partial:
-        warnings += _partial_warnings(entries, executions, {k for k, run in by_id.items() if current(run)},
-                                      discarded)
+        warnings += _partial_warnings(entries, outcome.executions, {k for k, run in by_id.items() if current(run)},
+                                      outcome.discarded)
     failures = []
     for entry in entries:
         key = entry["id"]
@@ -499,7 +490,88 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     return {"task": task_id, "status": "fail" if failures else "pass",
             "ran": ran_ids, "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
             "failed": failures, "seconds": round(time.monotonic() - started),
-            "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
+            "checks": updated["checks"], "acceptance": updated["acceptance"],
+            "executions": outcome.executions}, warnings
+
+
+def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
+                force: bool, shared: bool, light: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
+    """`verify` once its locks are held: everything is read again, as the wait may have been long.
+    Light checks (`slot = false`) run before `shared_verify`; without `shared` it refuses to run
+    slot checks (`_NeedsSharedLock`)."""
+    started = time.monotonic()
+    task, record = _verifiable(task_id, ctx)
+    cfg = task_context.task_config(ctx)
+    cwd = task_context.workspace_path(record)
+    entries = verification.plan(task, cfg["checks"])
+    plan_digest = verification.digest(entries)
+
+    def evidence_of_ready(report: str) -> list[str]:
+        output = task_execution.evidence_dir(task_id, ctx) / "ready.txt"
+        output.write_text(redact_secrets(report), encoding="utf-8")
+        return [f"evidence: {output}"]
+
+    selected = None if only is None else _selected(only, entries)
+    partial = not force
+    policy_hash = task_evidence.policy_digest(cfg)
+    changed, untracked = git.uncommitted(cwd)
+    dirty = bool(changed)
+    commit = git.run(["rev-parse", "HEAD"], cwd)
+    base = ctx.base()
+    plan = _plan_verify(task, record, cfg, cwd, entries, selected, force, plan_digest,
+                        policy_hash, changed, commit, base, ctx)
+    light_execute = [*plan.light_run, *plan.light_defer_quick]
+    slot_execute = [*plan.slot_run, *plan.slot_defer_quick]
+    to_execute = [*light_execute, *slot_execute]
+    usual_light = _usual_seconds([e for _, e in light_execute], record, ctx) if light_execute and light is None else []
+    usual_slot = _usual_seconds([e for _, e in slot_execute], record, ctx) if slot_execute else []
+    ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
+    if light is None and to_execute:
+        task_execution.require_ready(cfg, cwd, evidence_of_ready, env=ws_env)
+    reasons: dict[str, str] = dict(light["reasons"]) if light is not None else {}  # why each execution run did not pass
+    ran: dict[str, dict[str, Any]] = dict(light["ran"]) if light is not None else {}
+    deferred: dict[str, dict[str, Any]] = dict(light["deferred"]) if light is not None else {}
+    evidence_dir = (light["evidence_dir"] if light is not None
+                    else (task_execution.evidence_dir(task_id, ctx) if to_execute or plan.to_defer else None))
+    with task_execution.changed_env(base, cwd) as changed_env:
+        env: dict[str, str | None] = {**task_execution.jobs_env(cfg), **ws_env, **changed_env}
+        vc = _VerifyContext(task_id, ctx, cfg, cwd, commit, evidence_dir, env, ran, deferred, reasons)
+        if light is None:
+            _run_batch(vc, plan.light_run, plan.light_defer_quick, usual_light, _total(usual_slot))
+            if reasons:
+                _skip_slot_checks(vc, plan.slot_run, plan.slot_defer_quick)
+            elif slot_execute and not shared:
+                raise _NeedsSharedLock(_total(usual_slot), {"ran": ran, "deferred": deferred,
+                                                            "reasons": reasons, "evidence_dir": evidence_dir})
+            elif slot_execute:
+                _run_batch(vc, plan.slot_run, plan.slot_defer_quick, usual_slot)
+        else:
+            _run_batch(vc, plan.slot_run, plan.slot_defer_quick, usual_slot)
+    for number, entry in plan.to_defer:
+        assert evidence_dir is not None
+        output = evidence_dir / f"execution-{number}.txt"
+        _skip_note(output, entry["command"], "left to the PR's CI (ci = true)")
+        deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
+                                 "evidence": output.relative_to(ctx.store.root).as_posix()}
+    after_changed, after_untracked = git.uncommitted(cwd)
+    changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
+    dirty = dirty or bool(after_changed) or changed_during_run
+    for execution in [*ran.values(), *deferred.values()]:
+        execution["dirty"] = dirty
+    untracked = sorted(set(untracked) | set(after_untracked))
+    outcome = _ApplyOutcome()
+    updated = ctx.store.update_task(
+        task_id,
+        lambda state: _apply_verify_state(
+            state, task, record, entries, plan, ran, deferred,
+            commit=commit, dirty=dirty, changed_during_run=changed_during_run,
+            partial=partial, plan_digest=plan_digest, policy_hash=policy_hash,
+            ctx=ctx, outcome=outcome,
+        ),
+        "verify",
+    )
+    return _verify_summary(task_id, started, entries, updated, outcome, ran, deferred,
+                           reasons, untracked, partial, plan.current, ctx)
 
 
 def _usual_seconds(entries: list[PlanEntry], record: State, ctx: Context) -> list[float | None]:

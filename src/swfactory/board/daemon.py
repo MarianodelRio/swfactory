@@ -54,7 +54,7 @@ def running(main_checkout: Path, state_dir: Path) -> dict[str, Any] | None:
         return None
     for _ in range(2):
         health = _health(info)
-        if health and health.get("pid") == info.get("pid") and health.get("repo") == str(main_checkout):
+        if health and health.get("pid") == info.get("pid") and system.same_path(health.get("repo"), main_checkout):
             return info
     (state_dir / INFO_FILE).unlink(missing_ok=True)
     return None

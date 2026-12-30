@@ -30,7 +30,7 @@ def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
                 str(run_id),
                 text,
                 "note",
-                "factory",
+                "swfactory",
             )
             store.update_task(task_id, lambda s: {**s, "lead_told": cast(LeadTold, {**receipt, "at": now()})},
                               "lead_told")

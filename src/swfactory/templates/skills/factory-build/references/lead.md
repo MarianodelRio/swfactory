@@ -15,8 +15,9 @@ To read anything: `swfactory status`, `swfactory task show <task>` (brief, notes
 `swfactory design show CHG-N`. There are no other show/list verbs; if unsure run
 `swfactory <group> --help`, do not guess.
 
-In Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox (`BypassSandbox: true`) from the
-start. `state_unreachable` means a command ran inside it: run it again outside.
+In Antigravity, run `swfactory`, `git` writes (such as `switch`, `commit`, `push`) and `gh` outside the
+sandbox (`BypassSandbox: true`) from the start. `state_unreachable` means a command ran inside it: run it
+again outside.
 
 If you or a reviewer stop at a usage limit, do nothing: no retry, cancel, relaunch or waiting. The
 person resumes the task.

@@ -35,7 +35,7 @@ RESUME_LEAD = ("The usage limit has reset. Continue {task} where you left off; c
 RESUME_INTERRUPTED = ("Your previous session was interrupted. Continue {task} where you left off; "
                       "check `swfactory task show {task} --json --full` and the workspace state first.")
 RESUME_REVIEWER = ("The usage limit has reset. Continue review {review} of {task} and deliver it with "
-                   "`task review-complete`.")
+                   "`swfactory task review-complete {task} --review {review} --file <path> --json`.")
 RELAUNCHED = ("Relaunched after a usage limit: the previous lead (attempt {attempt}) stopped at {time}; its "
               "unfinished reviews were cancelled. Continue from the task's state (`swfactory task show {task} "
               "--json --full`), do not start over.")
