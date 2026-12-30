@@ -66,6 +66,11 @@ What swfactory cannot do, and the assumptions it works under.
   swfactory runs the unmodified `agy` CLI through its supported interfaces and never uses its
   credentials. Read [Google's terms](https://antigravity.google/terms) before you use it.
 
+## Codex
+
+- The tokens of Codex's helpers (subagents) are not counted: a helper's session file may repeat the parent's
+  counts, so adding it could count them twice. The board's Tokens panel shows each helper as unknown, with that reason.
+
 ## Platforms
 
 - Tested for real on Ubuntu with Claude Code. Windows, macOS and Codex are covered by automatic

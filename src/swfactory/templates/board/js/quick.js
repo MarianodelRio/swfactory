@@ -17,12 +17,12 @@ function quickButton(btn) {
   if (key === quickBtnKey && btn.children && btn.children.length) return;
   quickBtnKey = key;
   btn.title = tr("Quick changes");
-  btn.replaceChildren(
+  btn.replaceChildren(...[
     ICON.quick(),
     h("span", { class: "quick-label" }, tr("Quick changes")),
     activeCount ? h("span", { class: "count" }, activeCount) : null,
     ICON.chevron(),
-  );
+  ].filter(Boolean));
 }
 
 function quickItemRow(q) {

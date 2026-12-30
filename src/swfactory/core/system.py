@@ -60,9 +60,13 @@ def _win_lock(handle: Any, *, unlock: bool = False) -> None:
     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
 
 
-def _posix_lock(handle: Any, *, blocking: bool = True, unlock: bool = False) -> None:
+def _posix_lock(handle: Any, *, blocking: bool = True, unlock: bool = False, shared: bool = False) -> None:
     fcntl: Any = importlib.import_module("fcntl")
-    flag = fcntl.LOCK_UN if unlock else (fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if unlock:
+        flag = fcntl.LOCK_UN
+    else:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        flag = mode if blocking else mode | fcntl.LOCK_NB
     fcntl.flock(handle, flag)
 
 
@@ -118,6 +122,23 @@ def try_lock(path: Path) -> Iterator[bool]:
             finally:
                 if held:
                     _posix_lock(handle, unlock=True)
+
+
+def lock_held(path: Path) -> bool | None:
+    """POSIX: whether an exclusive `flock` is held on `path` (non-blocking shared lock on a read-only
+    open), or None if `path` does not exist or cannot be probed (and always None on Windows)."""
+    if sys.platform == "win32":
+        return None
+    try:
+        with path.open("rb") as handle:
+            try:
+                _posix_lock(handle, blocking=False, shared=True)
+            except BlockingIOError:
+                return True
+            _posix_lock(handle, unlock=True)
+            return False
+    except OSError:
+        return None
 
 
 def replace(source: Path, target: Path) -> None:

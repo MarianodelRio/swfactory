@@ -14,14 +14,17 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -235,6 +238,19 @@ def _mcp_path(root: Path, run_id: str) -> Path:
     return _dir(root) / f"{_path(root, run_id).stem}.mcp.json"
 
 
+def alive_path(root: Path, run_id: str) -> Path:
+    """The file the run's launcher keeps locked while it lives (its path is in the run's `wrapper`)."""
+    return _dir(root) / f"{_path(root, run_id).stem}.alive"
+
+
+def hold_alive(root: Path, run_id: str) -> AbstractContextManager[bool]:
+    """For the launcher: lock the run's alive file while it lives; False if another launcher holds it.
+    Windows answers True without a lock (its runs are judged by their PID)."""
+    if sys.platform == "win32":
+        return contextlib.nullcontext(True)
+    return system.try_lock(alive_path(root, run_id))
+
+
 def put_mcp_config(root: Path, run_id: str, config_json: str) -> Path:
     """Write Claude's `--mcp-config` JSON to a private 0600 side file under the run's state."""
     path = _mcp_path(root, run_id)
@@ -250,12 +266,13 @@ def drop_mcp_config(root: Path, run_id: str) -> None:
 def sweep_prompts(root: Path) -> None:
     """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
     cutoff = time.time() - CREATED_GRACE_SECONDS
-    for pattern in ("*.prompt", "*.prompt.md", "*.mcp.json"):
+    for pattern in ("*.prompt", "*.prompt.md", "*.mcp.json", "*.alive"):
         for path in _dir(root).glob(pattern):
             try:
                 if path.stat().st_mtime > cutoff:
                     continue
-                run_id = path.name.removesuffix(".prompt.md").removesuffix(".prompt").removesuffix(".mcp.json")
+                run_id = (path.name.removesuffix(".prompt.md").removesuffix(".prompt")
+                          .removesuffix(".mcp.json").removesuffix(".alive"))
                 run = read(root, run_id)
                 if run is None or liveness(run) == "finished":
                     path.unlink(missing_ok=True)
@@ -362,6 +379,20 @@ def for_subject(root: Path, kind: str, subject_id: str) -> list[Run]:
     return list_runs(root, cast(RunSubject, {"kind": kind, "id": subject_id}))
 
 
+def wrapper_alive(run: Run) -> bool:
+    """Whether the run's launcher process still runs (it may outlive its agent, waiting to resume it)."""
+    wrapper = run.get("wrapper")
+    if not wrapper or not wrapper.get("pid"):
+        return False
+    # The launcher holds a lock on this file for its whole life: it answers even where its PID cannot be
+    # seen (an agent's sandbox with its own PID namespace). Older runs and Windows use the PID.
+    if sys.platform != "win32" and wrapper.get("alive"):
+        held = system.lock_held(Path(wrapper["alive"]))
+        if held is not None:
+            return held
+    return system.process_alive(wrapper["pid"], wrapper.get("start"))
+
+
 def liveness(run: Run, at: datetime | None = None) -> str:
     """"alive" (its wrapper runs), "finished" (it ended, or its wrapper is gone, or it was never
     started) or "unknown" (too early to tell). Read-only: a crashed wrapper's record stays as it is."""
@@ -369,7 +400,7 @@ def liveness(run: Run, at: datetime | None = None) -> str:
         return "finished"
     wrapper = run.get("wrapper")
     if run["status"] in ("starting", "running") and wrapper and wrapper.get("pid"):
-        return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
+        return "alive" if wrapper_alive(run) else "finished"
     if run["status"] == "created" and not wrapper:
         since = run.get("opened_at") or run["created_at"]  # a reopened run counts from its new terminal
         age = (at or datetime.now(UTC)) - clock.parse(since)

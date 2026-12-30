@@ -11,15 +11,17 @@ What it answers, in the shapes `gh` uses:
 - `pr create`, `pr list --head`, `pr view`: state, mergedAt and headRefOid come from the bare remote.
 - `pr checks`: runs the `[checks]` of the PR head's `.factory/config.toml` in a temporary clone,
   in the background like a CI (pending until done), once per head commit.
+- `run view --job <id> --log-failed`: returns the failed check's log from `$SWFACTORY_LOCAL_GH_DIR/checks/`.
 - `pr merge --merge|--squash [--match-head-commit <sha>]`: really merges into the base branch.
 - `api .../statuses/<sha>`: recorded.
-- `repo view`, branch rules, code scanning and job logs: not available, as `gh` says it.
+- `repo view`, branch rules and code scanning: not available, as `gh` says it.
 
 Standard library only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -33,6 +35,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 STATE_VARIABLE = "SWFACTORY_LOCAL_GH_DIR"
 CHECK_TIMEOUT = 600  # seconds for one check
@@ -212,6 +216,10 @@ def start_checks(remote: str, sha: str) -> None:
                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **detached)
 
 
+def _job_id(link: str) -> str:
+    return str(int(hashlib.sha256(link.encode()).hexdigest()[:15], 16))
+
+
 def pr_checks(number: str) -> tuple[int, str]:
     with pull_requests() as prs:
         pr = find(prs, number)
@@ -222,7 +230,26 @@ def pr_checks(number: str) -> tuple[int, str]:
     checks = json.loads(result.read_text(encoding="utf-8"))
     if not checks:
         raise Refused(f"no checks reported on the '{pr['head']}' branch")
+    for check in checks:
+        link = str(check.get("link", ""))
+        if check.get("bucket") == "fail" and link.startswith("file:"):
+            check["link"] = f"https://local.invalid/actions/runs/1/job/{_job_id(link)}"
     return int(any(check["bucket"] == "fail" for check in checks)), json.dumps(checks)
+
+
+def run_view(argv: list[str]) -> tuple[int, str]:
+    job = flag(argv, "--job")
+    if not job or not job.isdigit() or "--log-failed" not in argv:
+        raise Refused("local gh: invalid job request")
+    checks_dir = (state_dir() / "checks").resolve()
+    for path in checks_dir.glob("*.json"):
+        for check in json.loads(path.read_text(encoding="utf-8")):
+            link = str(check.get("link") or "")
+            if check.get("bucket") == "fail" and link.startswith("file:") and _job_id(link) == job:
+                log = Path(url2pathname(urlparse(link).path)).resolve()
+                if log.parent == checks_dir and log.is_file():
+                    return 0, log.read_text(encoding="utf-8", errors="replace")
+    raise Refused(f"local gh: job {job} not found")
 
 
 def merge(argv: list[str], number: str) -> None:
@@ -286,7 +313,7 @@ def answer(argv: list[str], cwd: str) -> tuple[int, str]:
     if argv[:1] == ["api"] and ("/code-scanning/" in argv[1] or "/check-runs" in argv[1]):
         raise Refused("gh: no analysis found (HTTP 404)")
     if argv[:2] == ["run", "view"]:
-        raise Refused("local gh: no job logs")
+        return run_view(argv)
     raise Refused(f"local gh: unsupported command {argv}")
 
 
