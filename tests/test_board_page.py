@@ -282,11 +282,45 @@ const findBtns = (n) => !n || typeof n === "string" ? []
     throw new Error("item 5: focus stayed outside drawer after openTask");
   }
 
-  // 6. Launch dialog: when configured agent/reviewer is not installed, falls back to installed
+    // 6. Launch dialog: when configured agent/reviewer is not installed, falls back to installed
   const values = {};
   providerForm(values, true);
   if (values.agent !== "codex" || values.reviewer !== "codex") {
     throw new Error("item 6: expected codex fallback, got: " + JSON.stringify(values));
+  }
+
+  // 7. Deferred criteria: heading includes "in CI" and deferred item has its own marker and title
+  const ciTask = {
+    id: "CHG-1.3", change: "CHG-1", title: "CI task", state: "to_merge", column: "in_review",
+    card: mkCard("Ready to merge"),
+    acceptance: { verified: 1, deferred: 1, total: 2 },
+    criteria: [
+      { id: "AC-01", status: "verified", how: "unit" },
+      { id: "AC-02", status: "deferred", how: "test-full" },
+    ],
+    runs: [],
+  };
+  const ciDrawer = taskDrawer(ciTask);
+  const textOf = (n) => typeof n === "string" ? n : (n && n.children ? n.children.map(textOf).join("") : "");
+  const findAll = (n, pred, out = []) => {
+    if (!n || typeof n === "string") return out;
+    if (pred(n)) out.push(n);
+    for (const c of n.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const h3 = findAll(ciDrawer, (n) => n.tag === "H3" && textOf(n).includes("Acceptance criteria"))[0];
+  if (!h3 || textOf(h3) !== "Acceptance criteria · 1/2 · 1 in CI") {
+    throw new Error("item 7: unexpected heading: " + (h3 ? textOf(h3) : "missing"));
+  }
+  const crits = findAll(ciDrawer, (n) => (n.attrs.class || "").split(/\\s+/).includes("crit"));
+  if (crits.length !== 2) throw new Error("item 7: expected 2 criteria rows");
+  const deferredMarker = textOf(crits[1].children[0]);
+  if (deferredMarker === "○" || deferredMarker === "✓" || deferredMarker === "✕") {
+    throw new Error("item 7: deferred criterion should not use ○/✓/✕, got: " + deferredMarker);
+  }
+  const deferredTitle = crits[1].children[2].attrs.title || "";
+  if (deferredTitle !== "Checked by the PR's CI") {
+    throw new Error("item 7: unexpected deferred title: " + deferredTitle);
   }
 })().catch((e) => { console.error(e); process.exit(1); });
 """

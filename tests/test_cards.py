@@ -46,6 +46,24 @@ def test_done_comment_without_pr():
     assert task_cards.done_comment(2, 3, None) == "2/3 AC verified · to merge"
 
 
+def test_done_comment_with_deferred_criteria():
+    assert task_cards.done_comment(0, 1, 12, deferred=1) == "0/1 AC verified · 1 in CI · PR #12 · to merge"
+    assert task_cards.done_comment(1, 3, None, merged=True, deferred=2) == "1/3 AC verified · 2 in CI · merged"
+    assert task_cards.done_comment(2, 3, None, deferred=0) == "2/3 AC verified · to merge"
+
+
+def test_card_detail_counts_deferred_criteria():
+    record = {
+        "state": "to_merge",
+        "pull_request": {"number": 42},
+        "acceptance": {
+            "AC-01": {"status": "verified"},
+            "AC-02": {"status": "deferred"},
+        },
+    }
+    assert task_cards.card_detail(record) == "1/2 AC verified · 1 in CI · PR #42 · to merge"
+
+
 def test_orca_failure_is_only_a_warning(repo, fake_orca):
     fake_orca.fail("worktree set", code="runtime_unavailable", message="Orca is closed")
     warnings = orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next")

@@ -177,7 +177,9 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=task_views.minutes_since(
             (checkpoint.get("at") if checkpoint else None) or attempt.get("started_at")),
-        acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
+        acceptance={"verified": task_cards.verified_count(record),
+                    "deferred": task_cards.deferred_count(record),
+                    "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")}
                  for r in (record.get("reviews", []) if record else [])],
         review_status=statuses or {},

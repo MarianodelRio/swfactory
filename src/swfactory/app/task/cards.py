@@ -30,8 +30,18 @@ def verified_count(record: State | None) -> int:
     return sum(1 for ac in acceptance.values() if ac.get("status") == "verified")
 
 
-def done_comment(verified: int, total: int, pr_number: int | None, merged: bool = False) -> str:
-    text = f"{verified}/{total} AC verified" + (f" · PR #{pr_number}" if pr_number else "")
+def deferred_count(record: State | None) -> int:
+    acceptance = (record.get("acceptance") if record else None) or {}
+    return sum(1 for ac in acceptance.values() if ac.get("status") == "deferred")
+
+
+def done_comment(verified: int, total: int, pr_number: int | None, merged: bool = False,
+                 deferred: int = 0) -> str:
+    text = f"{verified}/{total} AC verified"
+    if deferred:
+        text += f" · {deferred} in CI"
+    if pr_number:
+        text += f" · PR #{pr_number}"
     return f"{text} · merged" if merged else f"{text} · to merge"
 
 
@@ -54,7 +64,8 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     if state in ("to_merge", "done"):
         pr = record.get("pull_request")
         total = len(record.get("acceptance") or {})
-        return done_comment(verified_count(record), total, pr.get("number") if pr else None, merged=state == "done")
+        return done_comment(verified_count(record), total, pr.get("number") if pr else None,
+                            merged=state == "done", deferred=deferred_count(record))
     return None
 
 

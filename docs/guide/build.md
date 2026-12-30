@@ -85,7 +85,7 @@ CHG-1.1 verify: PASS — ran 1, reused 3 checks; AC 5/5 verified; 142 s
 CHG-1.1 verify: FAIL test (exit 1) — evidence: <path>; AC 3/5 verified (pending: AC-04, AC-05)
 ```
 
-With `--json` it is `{status, ran, reused, failed, acceptance: {verified, total, pending}, seconds}`;
+With `--json` it is `{status, ran, reused, failed, acceptance: {verified, deferred, total, pending}, seconds}`;
 `--full` returns the previous data too: every execution, the checks and the criteria.
 
 ### Following a run

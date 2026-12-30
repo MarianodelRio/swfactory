@@ -209,3 +209,14 @@ def test_ci_check_deferred_is_not_merged_without_ci(project, tmp_path, capsys, f
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert any("no CI checks" in w and "test-full" in w for w in out["warnings"])
     assert not [c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]
+
+
+def test_status_and_show_json_include_deferred_count(project, capsys):
+    verify(capsys)
+    code, status_out = cli(capsys, "status")
+    assert code == 0, status_out
+    row = next(t for t in status_out["data"]["tasks"] if t["id"] == TASK)
+    assert row["acceptance"] == {"verified": 1, "deferred": 1, "total": 2}
+    assert main(["task", "show", TASK, "--json"]) == 0
+    show_out = json.loads(capsys.readouterr().out)
+    assert show_out["data"]["acceptance"] == {"verified": 1, "deferred": 1, "total": 2, "pending": ["AC-01"]}

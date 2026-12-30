@@ -731,7 +731,9 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
 def acceptance_summary(entries: dict[str, Any]) -> dict[str, Any]:
     """Criteria verified here, out of all; those left to the PR's CI are not pending."""
     status = {ac: entry.get("status") for ac, entry in entries.items()}
-    return {"verified": sum(s == "verified" for s in status.values()), "total": len(status),
+    return {"verified": sum(s == "verified" for s in status.values()),
+            "deferred": sum(s == "deferred" for s in status.values()),
+            "total": len(status),
             "pending": [ac for ac, s in status.items() if s not in ("verified", "deferred")]}
 
 
@@ -770,7 +772,7 @@ def verify_line(data: Mapping[str, Any]) -> str | None:
         return f"{data['task']} verify --quick: FAIL {_format_failed(data['failed'], 'log')}"
     ac = acceptance_summary(data["acceptance"])
     criteria = f"AC {ac['verified']}/{ac['total']} verified"
-    if deferred := ac["total"] - ac["verified"] - len(ac["pending"]):
+    if deferred := ac["deferred"]:
         criteria += f", {deferred} left to CI"
     if ac["pending"]:
         criteria += f" (pending: {', '.join(ac['pending'])})"
