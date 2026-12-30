@@ -206,7 +206,7 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
         page.screenshot(path=str(out_dir / "2-feature.png"))
 
         page.evaluate("openChange('CHG-1')")
-        page.wait_for_selector("#drawer .md")
+        page.wait_for_selector("#drawer .md", state="attached")  # the full design is folded under its summary
         page.wait_for_timeout(300)
         page.screenshot(path=str(out_dir / "2-design.png"))
         page.evaluate("closeDrawer()")
@@ -224,7 +224,7 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
         page.evaluate("closeDrawer()")
         page.wait_for_timeout(200)
         page.click("#config-btn")  # usage, agents, execution, theme and alerts live in ⚙ Config
-        page.wait_for_selector("#config-drawer.open")
+        page.wait_for_selector("body.config-open #config-drawer")
         page.wait_for_timeout(200)
         page.screenshot(path=str(out_dir / "7-config.png"))
         page.evaluate("chooseTheme('dark')")
@@ -252,7 +252,7 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
         mobile.evaluate("closeDrawer()")
         mobile.wait_for_timeout(200)
         mobile.click("#config-btn")
-        mobile.wait_for_selector("#config-drawer.open")
+        mobile.wait_for_selector("body.config-open #config-drawer")
         mobile.wait_for_timeout(200)
         mobile.screenshot(path=str(out_dir / "9-config-phone.png"))
         overflow = mobile.evaluate("document.documentElement.scrollWidth")
