@@ -3,8 +3,6 @@ and the files a review keeps (the design snapshot, a long prompt, the report).""
 
 from __future__ import annotations
 
-import os
-import uuid
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -15,6 +13,7 @@ from swfactory.app import task_context
 from swfactory.app.agents import spawn
 from swfactory.app.review import status as review_status
 from swfactory.app.task_context import Context
+from swfactory.core import system
 from swfactory.core.output import redact_secrets
 from swfactory.domain import design_model, proof
 from swfactory.domain.records import ReviewReport, ReviewRun
@@ -37,9 +36,7 @@ def evidence_path(task_id: str, name: str, ctx: Context) -> Path:
 def write_masked(path: Path, text: str) -> None:
     """Masked and in one step: a reader never finds half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-    partial.write_text(redact_secrets(text), encoding="utf-8")
-    os.replace(partial, path)
+    system.write_atomic(path, redact_secrets(text))
 
 
 def snapshot_design(task_id: str, text: str, ctx: Context) -> str:

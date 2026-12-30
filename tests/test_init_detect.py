@@ -245,6 +245,12 @@ def test_quiet_command_matches_with_runner_prefix() -> None:
     assert init_detect.quiet_command("pdm run mypy src") == "pdm run mypy src --no-pretty --hide-error-context"
 
 
+def test_quiet_command_preserves_windows_backslash_paths_when_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(system, "WINDOWS", True)
+    command = r'pytest "C:\repo\x\"'
+    assert init_detect.quiet_command(command) == f"{command} -q --no-header -rN --tb=short"
+
+
 SETUP_HINT_CASES: list[tuple[str, dict[str, str], dict[str, Any] | None, str | None]] = [
     ("none", {}, None, None),
     ("uv", {"uv.lock": ""}, None, "uv sync"),

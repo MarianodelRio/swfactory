@@ -6,6 +6,7 @@ import time
 import pytest
 
 from swfactory.adapters import runner
+from swfactory.core import system
 
 # printed in two pieces, so that the command line itself does not hold a whole key
 PRINT_KEY = "print('-----BEGIN '+'OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXk\\n-----END OPENSSH PRIVATE KEY-----')"
@@ -62,3 +63,18 @@ def test_multiline_secret_spanning_the_tail_cut_is_masked_in_output(tmp_path, mo
     done = runner.run(command(PRINT_KEY), tmp_path, "", log, 1)
     assert done.status == "passed"
     assert "b3BlbnNzaC1rZXk" not in done.output
+
+
+def test_child_env_replaces_and_unsets_case_insensitively_on_windows(monkeypatch):
+    monkeypatch.setattr(system, "WINDOWS", True)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("KEEP_ME", "yes")
+    env = runner._child_env({"path": "/custom", "Path": None})
+    assert env is not None
+    assert env["KEEP_ME"] == "yes"
+    assert "PATH" not in env and "path" not in env and "Path" not in env
+
+    env_set = runner._child_env({"path": "/custom"})
+    assert env_set is not None
+    assert env_set["path"] == "/custom"
+    assert "PATH" not in env_set
