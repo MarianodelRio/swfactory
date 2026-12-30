@@ -73,17 +73,18 @@ A task may create what is missing. When the file that would have to change (the 
 `expected` and is not a warning; otherwise the warning says to list the file in the scope. A `scope` of `**`
 therefore silences these.
 
-`review` is `false` for trivial tasks and `true` otherwise.
+`review` is `false` for trivial tasks and `true` otherwise. A design that still includes the removed
+`integrate` field on a task is refused.
 
 ## Approving and rejecting
 
 - **Approve** with an explicit message that names the change: `approve CHG-1` (Spanish works too:
   `apruebo CHG-1`). The id can be written loosely: `CHG 1`, `CHG1`, `chg-1`, `CHG_1` or `CHG-01`
-  name the same change; `CHG-1.1` is a task, so it does not approve `CHG-1`. "OK", "vale",
-  "me gusta", "adelante" or a thumbs up are **not** approvals; the agent will ask
-  "do you approve CHG-1?" ("¿apruebas CHG-1?").
-- The agent shows what you are approving (criteria, tasks, risks and the first characters of the
-  design's digest). Then **your client asks you for permission** to run the approval: in Claude
+  name the same change; `CHG-1.1` is a task, so it does not approve `CHG-1`. "OK", "yes", "sí", "vale",
+  "me gusta", "adelante" or a thumbs up are **not** approvals; the agent asks you to reply
+  `"approve CHG-1"` (or `"apruebo CHG-1"`).
+- The agent shows what you are approving (criteria, tasks, risks and the critical review status:
+  running, open blockers, or saw another version — no raw digest prefix unless asked). Then **your client asks you for permission** to run the approval: in Claude
   Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`, in Antigravity through a hook in `.agents/hooks.json`. If you
   decline, nothing is approved.
 - The approval is a commit on the base branch that contains only the change folder
