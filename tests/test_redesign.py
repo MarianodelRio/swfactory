@@ -5,7 +5,7 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import make_run, set_liveness
 
-from swfactory.app.agents import replies, spawn
+from swfactory.app.agents import replies, run_control, spawn
 from swfactory.app.design import design, planning
 from swfactory.core.output import FactoryError
 from swfactory.domain import task_states
@@ -103,6 +103,18 @@ def test_redesign_invalid_text_is_usage_error(claimed, capsys, reason):
     assert out["error"]["code"] == "usage_error"
 
 
+def test_redesign_with_known_designer_checks_composed_length_up_front(claimed, store, monkeypatch, capsys):
+    idea, _ = planning.add_idea(store.root, "Timezone support")
+    runs.create(store.root, {"kind": "idea", "id": idea["id"]}, "designer", "claude", "brief",
+                str(claimed.root), "design")
+    planning.retire_idea(store.root, idea["id"], "CHG-0012")
+    monkeypatch.setattr(planning, "_ask_designer", lambda *args: pytest.fail("_ask_designer should not be called"))
+
+    code, out = cli(capsys, "task", "redesign", TASK, "--reason", "x" * (run_control.REPLY_LIMIT - 10))
+    assert code == 2
+    assert out["error"]["code"] == "usage_error"
+
+
 def test_redesign_rejects_usage_limit_block(claimed, store, capsys):
     store.update_task(TASK, lambda s: task_states.transition(s, "block", reason="usage_limit"), "block")
     code, out = cli(capsys, "task", "redesign", TASK, "--reason", "Change it")
@@ -164,7 +176,7 @@ def test_reapproval_continues_live_lead_and_records_history(claimed, store, monk
         "The design of CHG-0012 was changed and approved again. "
         "Read it again (swfactory design show CHG-0012), then continue this task."
     )
-    assert sent_calls == [(lead_run["id"], expected_text, "note", "factory")]
+    assert sent_calls == [(lead_run["id"], expected_text, "note", "swfactory")]
     events = [json.loads(line)["event"] for line in store._events(TASK).read_text().splitlines()]
     assert "lead_told" in events
 

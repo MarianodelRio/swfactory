@@ -4,6 +4,7 @@ and the files a review keeps (the design snapshot, a long prompt, the report).""
 from __future__ import annotations
 
 import os
+import string
 import uuid
 from importlib import resources
 from pathlib import Path
@@ -136,51 +137,53 @@ def _integration_brief(task: dict[str, Any], run: ReviewRun, cwd: Path, ctx: Con
     return "\n".join(lines)
 
 
+def _block(text: str | None) -> str:
+    return f"\n\n{text.strip()}" if text and text.strip() else ""
+
+
 def _prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None, cwd: Path,
             ctx: Context) -> str:
 
-    role = resources.files("swfactory").joinpath("templates/roles/reviewer.md").read_text(encoding="utf-8")
-    role = role.partition("\n")[2]  # without the template mark
-    parts = [
-        role,
-        f"Task {task['id']}: {task['title']}\nCommit {run['commit']}, base {run['base_commit']}.\n"
-        f"Approved design: {(ctx.store.root / run['design_snapshot']).resolve()} "
-        f"(read this snapshot, not {task['design']}, which may have changed).",
-        _change(run, previous, cwd),
-        f"Requirements (evidence paths are relative to {ctx.store.root.resolve()}):\n"
-        f"{_requirements(run)}",
-        "Other recorded evidence you may cite: "
-        + ", ".join(p for p in run["evidence"] if p not in run["acceptance_evidence"].values()),
-    ]
-    if run.get("integration"):
-        parts.append(_integration_brief(task, run, cwd, ctx))
-    instructions = task_context.task_config(ctx)["review"].get("instructions", [])
-    if instructions:
-        parts.append("This repository's review instructions (read them in the checkout and apply them; a "
-                     "violation is a finding of kind rule): " + ", ".join(instructions))
-    if "deferred" in run["acceptance_status"].values():
-        parts.append("A deferred criterion is left to the PR's CI and was not run here: judge the code and its "
-                     "tests by reading them; being deferred is not a reason to fail.")
+    templates = resources.files("swfactory").joinpath("templates")
+    role = templates.joinpath("roles/reviewer.md").read_text(encoding="utf-8").partition("\n")[2].strip()
+    frame = templates.joinpath("prompts/reviewer.md").read_text(encoding="utf-8").partition("\n")[2]
+    other_evidence = ", ".join(p for p in run["evidence"] if p not in run["acceptance_evidence"].values())
+    cfg = task_context.task_config(ctx)
+    instructions = cfg["review"].get("instructions", [])
+    instructions_text = (
+        "This repository's review instructions (read them in the checkout and apply them; a "
+        "violation is a finding of kind rule): " + ", ".join(instructions)
+    ) if instructions else None
+    deferred_text = (
+        "A deferred criterion is left to the PR's CI and was not run here: judge the code and its "
+        "tests by reading them; being deferred is not a reason to fail."
+    ) if "deferred" in run["acceptance_status"].values() else None
     open_findings = [f for f in run["previous_findings"].values() if f["status"] != "resolved"]
-    if open_findings:
-        parts.append("Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
-                     + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
-                                 f"{' '.join(f['problem'].split())}" for f in open_findings))
-    parts.append(spawn.person_language_note(task_context.task_config(ctx)))
-    if (agent_name := run.get("agent")) and (provider_note := agents.prompt_note(str(agent_name), "reviewer")):
-        parts.append(provider_note)
-    where = report_file(ctx.store.root, run["id"]).resolve()
-    parts.append(
-        f"Report: save this JSON as {where}\n(or outside the repository if you cannot), then run\n"
-        f"swfactory task review-complete {task['id']} --review {run['id']} --file <path> --json\n"
-        "If that fails, end your turn: swfactory delivers the saved file.\n"
-        f'{{"commit": "{run["commit"]}", "verdict": "pass|fail",\n'
-        ' "findings": [{"severity": "blocker|major|minor", "kind": "quality|conformance|rule", "problem": "...", '
-        '"file": "...", "line": 1, "fix": "..."}],\n'
-        ' "coverage": {"AC-01": {"status": "satisfied|violated|unverified|not_applicable", '
-        '"evidence": ["<reference above>"], "note": "..."}},\n'
-        ' "finding_status": {"<earlier id>": {"status": "resolved|unresolved|partial|disputed", "reason": "..."}},\n'
-        ' "diagnosis": "on a fail, why"}\n'
-        "coverage has every requirement above and no other; a satisfied AC cites its own evidence. findings holds "
-        "new ones only.")
-    return "\n\n".join(p.strip() for p in parts) + "\n"
+    findings_text = (
+        "Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
+        + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
+                    f"{' '.join(f['problem'].split())}" for f in open_findings)
+    ) if open_findings else None
+    agent_name = run.get("agent")
+    provider_note = agents.prompt_note(str(agent_name), "reviewer") if agent_name else None
+    return string.Template(frame).substitute(
+        role=role,
+        task_id=task["id"],
+        task_title=task["title"],
+        commit=run["commit"],
+        base_commit=run["base_commit"],
+        design_snapshot=(ctx.store.root / run["design_snapshot"]).resolve(),
+        design=task["design"],
+        change=_change(run, previous, cwd).strip(),
+        evidence_root=ctx.store.root.resolve(),
+        requirements=_requirements(run).strip(),
+        other_evidence=f" {other_evidence}" if other_evidence else "",
+        integration=_block(_integration_brief(task, run, cwd, ctx) if run.get("integration") else None),
+        instructions=_block(instructions_text),
+        deferred=_block(deferred_text),
+        open_findings=_block(findings_text),
+        language_note=spawn.person_language_note(cfg).strip(),
+        provider_note=_block(provider_note),
+        report_path=report_file(ctx.store.root, run["id"]).resolve(),
+        review_id=run["id"],
+    )

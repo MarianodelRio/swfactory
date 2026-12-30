@@ -170,7 +170,7 @@ RunEndReason = Literal[
 ]
 RunAgentState = Literal["starting", "working", "waiting", "asking", "idle", "limited", "error", "ended"]
 RunReplyKind = Literal["answer", "changes", "note"]
-RunReplyBy = Literal["board", "cli"]
+RunReplyBy = Literal["board", "cli", "swfactory"]
 RunReplyOutcome = Literal["resumed", "new_run", "launch_failed"]
 
 
