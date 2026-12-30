@@ -16,8 +16,8 @@ It is made of:
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
   `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
 - **The board**, a live page in any local browser (or an Orca browser tab): the control room. You turn ideas into
-  designs, approve them, start tasks with the agents you choose, see which agents need you and open their
-  terminals and request changes. See [the board](board.md).
+  designs, approve them, send tasks to To do, start and merge them, and see what each task needs; answers go
+  in the agent's terminal, and recovery goes from chat or the CLI. See [the board](board.md).
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
   claims, state and evidence. You don't need to use it, but you can.
 - **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,
@@ -34,7 +34,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 ### What it is good for
 
 - Changes big enough to deserve a design: a feature, a refactor, an integration. Small edits don't
-  need a design: use `/factory-quick`.
+  need a design: use `/factory-quick` (which runs in its own worktree on a `quick/<slug>` branch).
 - Working on several tasks at once without them stepping on each other: each task has its own
   workspace and branch, and your main session stays free.
 - Knowing that "done" means proven: each acceptance criterion has recorded evidence, the checks
@@ -47,7 +47,9 @@ It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow 
 when GitHub itself still requires a different human to approve it before anything reaches
 production — triggering that wait is never the same as deploying. It merges only what you
 ask to merge, or finished work when you turn on [Autopilot](pilot.md), and it
-only deletes merged branches and, if you agree, merged workspaces. It never approves a design without your explicit message. It never deletes or
+only deletes merged branches and, by default (`git.cleanup = true`), stops idle agents and removes
+a clean workspace 10 minutes after a merge (`git.cleanup = false` turns it off). It never approves a
+design without your explicit message or **Approve** click. It never deletes or
 overwrites your files without showing you first and keeping a backup.
 
 ## Key ideas
@@ -85,14 +87,15 @@ flowchart LR
 ```
 
 1. `/factory-design <what you want>` (or **Design** on the board): the agent researches the code,
-   shows a short outline, waits for your OK, then writes `design.md`, validates it and self-reviews it.
+   shows a short outline, waits for your OK, then writes `design.md`, validates it and self-reviews it,
+   and gives a short summary asking you to approve after you answer it.
 2. You approve it ("approve CHG-1", or **Approve** on the board). Its tasks become `ready`, or
    `pending` while a task they depend on is not merged.
 3. `/factory-build CHG-1.1` (or **Start** on the board): a workspace and a branch, and a lead agent
    that writes tests first, then the code, and verifies the project checks and every criterion.
 4. Another agent reviews it; the lead fixes what it finds.
-5. The lead updates the memory and finishes, which opens the task's pull request. You ask to merge it,
-   or [Autopilot](pilot.md) merges it.
+5. The lead updates the memory and finishes, which opens the task's pull request. You ask to merge it
+   (`swfactory task merge <task>` or **Merge** on the board), or [Autopilot](pilot.md) merges it.
 6. Merged: tasks that depended on it become ready, and the workspace can be removed.
 
 ## Task states
@@ -131,7 +134,7 @@ also when it was squashed or rebased; without a pull request, the branch's commi
 base branch. If swfactory cannot see it (a squash without `gh`, for example), say "CHG-12.1 is
 merged" (Spanish: "CHG-12.1 ya está mergeada"; `swfactory task merged <task> --confirm`, after
 checking it really was merged). A pull request
-closed without merging puts the task in *Needs you*. Tasks finished with an older version (`done`
+closed without merging puts the task in **Stopped**. Tasks finished with an older version (`done`
 before it was merged) are checked once: merged ones stay `done`, the others go back to `to_merge`.
 
 A change is **in design** while its design is missing or has problems that would stop its approval,

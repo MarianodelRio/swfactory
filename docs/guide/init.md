@@ -16,8 +16,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    (`machine`), the terminal agents will open in (`[terminal] open`, and what it resolves to now),
    Orca when it is installed (it is optional), the agents installed and whether each one trusts the
    repository, `gh`, the projects of the repository and the commands they offer, proposed `[checks]`
-   (from config, `Makefile`, `justfile`, `package.json`, Python tools/lockfiles, `go.mod` or
-   `Cargo.toml`), `setup_hint` (an install command from the root lockfile when `[workspace] setup`
+   (from config, `Makefile` or `justfile` targets first, `package.json` including `bun`, Python tools with `uv run`/`poetry run`/`pdm run` and lockfiles, `go.mod` or `Cargo.toml`), `setup_hint` (an install command from the root lockfile when `[workspace] setup`
    is not set), CI jobs (and
    `ci_parallel_tests`, whether CI runs `pytest` with `-n` or `--shard` while the local test
    command does not), Compose services, worktree hooks, GitHub's settings, instructions and
@@ -31,7 +30,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
 3. **Decisions.** It asks all of them, every time, each with what it found, its recommendation,
    the alternatives and what the answer changes: language; each check (test, lint, typecheck and
    build are always proposed, or it says why one is missing; folder, time limit); what
-   CI proves; `ready`, `exclusive` and worktree isolation; how work is integrated and merged; PR
+   CI proves (`ci = true` with `quick` and `[verify] after_update = "ci"` when CI runs the check on every pull request); `ready`, `exclusive`, `max_parallel`, worktree isolation (`[workspace] setup` from `setup_hint`), and `[pilot] max_running`; cleanup after merge and (when the repository uses it) code scanning; PR
    title and commit conventions; providers, and the model and effort of each role; where agents open; review modes; deploy
    environments; approval categories; sensitive data; where decision records live; and quieter, cheaper agent
    sessions. For checks it also suggests quieter forms of the commands (`pytest -q --no-header -rN
@@ -42,7 +41,8 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    ports and shared services, init proposes per resource whether to do **nothing** (dynamic port,
    Testcontainers, SQLite), **isolate** each task workspace (mapping `[workspace.env]` with
    `{number}`, `{id}` and `{port}`..`{port+9}`, plus setup/archive hooks and small repo defaults if
-   needed), or **serialize** access (`[verify] exclusive`/`max_parallel` for checks, or
+   needed), or **serialize** access (`[verify] exclusive` for a shared resource that cannot be parameterised,
+   `[verify] max_parallel` for test collisions or CPU and memory contention, or
    `[[environments]]` with `env lock` for manual use). Every task workspace receives
    `SWFACTORY_WORKSPACE_NUMBER`, `SWFACTORY_WORKSPACE_ID` and `SWFACTORY_PORT_BASE` (never set in
    the main checkout).
@@ -149,7 +149,8 @@ are never called `README.md` inside `docs/`; running `/factory-init` again renam
 starting from the current value. Files you customized since the last install
 are shown as a diff and never overwritten without asking.
 
-**Running it again reconciles `.factory/config.toml`.** Keys that a newer swfactory knows and your
+**Running it again reconciles `.factory/config.toml`.** Scalar keys in the main tables (`orca`,
+`terminal`, `review`, `git`, `language`, `board`, `agents`, `verify`) that a newer swfactory knows and your
 file lacks are added with their default value and a comment `# added by swfactory <version>:
 default`; the plan lists them under `config`. Values already there are never changed. If a table is
 written in a way a key can't be inserted into (an inline table), a warning asks you to add it by

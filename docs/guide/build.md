@@ -125,9 +125,8 @@ execution to pass.
 
 A check with [`ci = true`](configuration.md#checks-proven-by-ci) is proven by the PR's CI. Without
 `quick`, `verify` does not run it: its execution is `ci`, the criteria it verifies are `deferred`,
-and the checks are `passed` when everything run locally passed. With `quick`, `verify` runs `quick`
-locally (passing records `status: "ci"` with `quick: {status, seconds, evidence}`; failing fails
-`verify`), and `task finish`, the PR body and the board card say "related tests passed locally; full
+and the checks are `passed` when everything run locally passed. With `quick`, `verify` runs `quick` locally (passing records `status: "ci"` with `quick: {status, seconds, evidence}`;
+failing fails `verify`), and `task finish` and the PR body say "related tests passed locally; full
 suite in CI". `--only <check>` still runs the full command on request and records the result.
 `task finish` accepts deferred checks with a warning naming them, the reviewer is told which
 criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on red.**
@@ -140,9 +139,9 @@ the branch touches requires the full command to run and pass locally (even when 
 
 When the branch touches a category of `[approvals.categories]`, `swfactory task show` (also without
 `--full`) lists it under `sensitive` with the files that trigger it and its state: `needed`,
-`approved` or `outdated`. The board shows a quiet tag on the card while the agent works and turns it
-amber only when the agent waits for the approval (`swfactory task wait <task> --approval`) or an
-approval expired. You approve from the board (its dialog lists those files) or with
+`approved` or `outdated`. On the board, the card shows *Category approval* with **Approve category** when the agent waits for
+the approval (`swfactory task wait <task> --approval`) or an approval expired, and the task's panel
+lists the categories and files. You approve from the board (its dialog lists those files) or with
 `swfactory task approve-category <task> <category> --note "<why>"`; a category the task does not
 touch is refused. The approval covers those files at the approved commit: if one of them changes,
 `task finish` asks again; changing any other file does not. Approvals from earlier versions stay valid.
@@ -236,7 +235,7 @@ one, at its open findings and at what the change could break, instead of the who
 A review made stale only because the base brought in changes to files the task changed is also a delta: the
 reviewer is given the incoming files and the diff since the reviewed commit. After three deltas in a row the next one covers the whole task, as does one after a binary file
 changed or requested with `task review --whole`.
-**After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
+**After two failed rounds (the default of [`[review] max_failed_rounds`](configuration.md)) the task is blocked** (`review_not_converging`), the findings are kept,
 and it is your call. `minor` findings don't block anything; they go in the PR description.
 
 **Whole-change review on the last task.** When a change has two or more tasks and every other task
@@ -331,7 +330,7 @@ protection rules. Quick changes get one too when their checks passed on what was
 Before merging a PR, the Factory checks whether anything arrived from the base since
 the task's last passing review ([ADR 0002](../decisions/0002-one-freshness-rule.md)). Documentation,
 Factory records and code in other files merge as usual; if code in files the task changed came in,
-publish leaves the PR open, starts a delta
+swfactory leaves the PR open, starts a delta
 review of only what came in, and merges once that review passes on the final commit. Publishing an
 already merged task again returns ok without merging twice.
 The PR body opens with a plain-language summary (from `swfactory task finish --summary` or the
@@ -366,12 +365,13 @@ the start) and returns its `path` (`--idea I-N` retires a board idea and keeps i
 drops it). The agent works in that worktree (`quick proof` for bug fixes; `quick check` which also suggests
 a review when a sensitive category or many files are touched). If you ask for or accept a review, a
 read-only reviewer checks the uncommitted changes (`git diff <base>` plus untracked files) before
-committing. Then it commits, pushes, opens a pull request and records `quick finish` (before any merge);
+committing. Then it commits, pushes, opens a pull request and records `quick finish` (before any merge;
+`quick finish` refuses with `not_pushed` until the commit is pushed to `origin`);
 `quick finish` and `quick drop` remove the worktree and local branch (refusing if the worktree has
 uncommitted changes), so changes asked for later are a new quick change. The mode decides who merges it,
 as for tasks ([Copilot and Autopilot](pilot.md)): in Copilot you do (or ask the agent to), in Autopilot the
 agent does.
-Open, published and the last 5 merged quick changes appear on the board's **Development** tab.
+Open, published and the last 5 merged quick changes appear in the board header's **Quick changes** dropdown.
 If the change turns out not to be small, it proposes `/factory-design`.
 
 ---

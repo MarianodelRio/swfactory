@@ -308,6 +308,10 @@ def test_phone_layout_rules(working, home):
     inputs = phone_rule(css, "body.phone input")  # 16 px keeps iOS from zooming on focus
     assert "font-size: 16px" in inputs and "min-height: 44px" in inputs
     assert "grid-template-columns: minmax(0, 1fr)" in phone_rule(css, "body.phone .columns")  # one column
+    # the header fits 390 px: no logo, and the mode pill keeps only its dot (its name stays for screen readers)
+    assert "display: none" in phone_rule(css, "body.phone .brand")
+    label = phone_rule(css, "body.phone .mode-label")
+    assert "clip-path: inset(50%)" in label and "display: none" not in label
 
 
 def test_page_has_an_icon_for_each_agent():
