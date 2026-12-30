@@ -91,13 +91,13 @@ def _collect(ctx: Context, home: Path, *, fetch_usage: bool, orca_at: str | None
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     accounts = ctx.accounts()
     orca_stamp = orca_at or now()
-    if local_usage is None:  # each provider with its own usage command, when Orca does not report it
+    if local_usage is None:  # each provider with its own local usage source, when Orca does not report it
         local_usage = {}
-        for provider in (p for p in agent_providers.PROVIDERS if p.usage_args):
+        for provider in (p for p in agent_providers.PROVIDERS if p.usage_source):
             found = accounts.get(provider.name) or {}
             if found.get("session") or found.get("weekly"):
                 continue
-            got = usage.fetch_provider_usage(provider) if fetch_usage else None
+            got = usage.fetch_provider_usage(provider, home, accounts) if fetch_usage else None
             if got is not None:
                 local_usage[provider.name] = got
     transcripts = {p.name: p.session_roots(home, accounts) for p in agent_providers.PROVIDERS}

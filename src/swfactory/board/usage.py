@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
@@ -15,11 +16,15 @@ USAGE_SECONDS = 60.0  # how often the server asks Orca / agy for the accounts' u
 USAGE_BACKOFF_SECONDS = 300.0  # back off to 5 minutes when agy is missing or fails
 
 
-def fetch_provider_usage(provider: agent_providers.AgentProvider) -> dict[str, Any] | None:
-    raw = launcher.agent_usage(provider.name)
-    if raw is None:
-        return None
-    windows = provider.usage_windows(raw)
+def fetch_provider_usage(provider: agent_providers.AgentProvider, home: Path | None = None,
+                         accounts: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if provider.usage_args:
+        raw = launcher.agent_usage(provider.name)
+        if raw is None:
+            return None
+        windows = provider.usage_windows(raw)
+    else:
+        windows = provider.local_usage(home or Path.home(), accounts) or {}
     if not (windows.get("session") or windows.get("weekly")):
         return None
     return {**windows, "as_of": now()}

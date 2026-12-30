@@ -19,6 +19,7 @@ from swfactory.adapters import hosts
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
+    LIMIT_TAIL_BYTES,
     TOKEN_FIELDS,
     AgentProvider,
     Mcp,
@@ -30,17 +31,19 @@ from swfactory.adapters.agents.base import (
     env_dir,
     is_number,
     jsonl,
+    jsonl_entries,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
 )
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.clock import iso
 from swfactory.domain.records import RunRecord, TaskSession
 
 ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
+USAGE_NEWEST = 8  # bounded number of newest rollout files scanned for rate limits
 
 _metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
 _index_cache: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
@@ -123,6 +126,61 @@ def codex_homes(home: Path, accounts: dict[str, Any] | None = None) -> list[Path
 
 def _limit_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
     return [base / "sessions" for base in codex_homes(home, accounts)]
+
+
+def _rate_limit_window(window: Any, event_ts: float | None, now_ts: float) -> dict[str, Any] | None:
+    if not isinstance(window, dict):
+        return None
+    used = window.get("used_percent")
+    if not isinstance(used, (int, float)) or isinstance(used, bool):
+        return None
+    clamped = max(0.0, min(100.0, float(used)))
+    used_percent: int | float = int(clamped) if clamped.is_integer() else clamped
+    reset_ts: float | None = None
+    raw_at = window.get("resets_at")
+    raw_in = window.get("resets_in_seconds")
+    if isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool):
+        reset_ts = float(raw_at)
+    elif isinstance(raw_at, str):
+        parsed = clock.parse_time(raw_at)
+        reset_ts = parsed.timestamp() if parsed is not None else None
+    elif isinstance(raw_in, (int, float)) and not isinstance(raw_in, bool) and event_ts is not None:
+        reset_ts = event_ts + float(raw_in)
+    if reset_ts is not None and reset_ts <= now_ts:
+        return None
+    return {"used_percent": used_percent, "resets_at": iso(reset_ts) if reset_ts is not None else None}
+
+
+def _rate_limits_from_file(path: Path, now_ts: float) -> dict[str, dict[str, Any] | None] | None:
+    for entry in reversed(jsonl_entries(path, LIMIT_TAIL_BYTES, tail=True)):
+        if entry.get("type") not in (None, "event_msg"):
+            continue
+        payload = entry.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "token_count":
+            continue
+        limits = payload.get("rate_limits")
+        if not isinstance(limits, dict):
+            continue
+        if not isinstance(limits.get("primary"), dict) and not isinstance(limits.get("secondary"), dict):
+            continue
+        event_dt = clock.parse_time(entry.get("timestamp"))
+        event_ts = event_dt.timestamp() if event_dt is not None else None
+        return {
+            "session": _rate_limit_window(limits.get("primary"), event_ts, now_ts),
+            "weekly": _rate_limit_window(limits.get("secondary"), event_ts, now_ts),
+        }
+    return None
+
+
+def local_usage(home: Path, accounts: dict[str, Any] | None = None) -> dict[str, dict[str, Any] | None] | None:
+    """Latest non-stale `{session, weekly}` rate-limit windows from recent Codex rollout files."""
+    every = [p for root in _limit_roots(home, accounts) for p in rollouts(root)]
+    now_ts = time.time()
+    for path in recent_files(every, 0.0)[:USAGE_NEWEST]:
+        found = _rate_limits_from_file(path, now_ts)
+        if found is not None:
+            return found if (found["session"] or found["weekly"]) else None
+    return None
 
 
 def _limit_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
@@ -457,6 +515,12 @@ class Codex(AgentProvider):
 
     def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
         return text_limit_window(text)
+
+    usage_source = "sessions"
+
+    def local_usage(self, home: Path,
+                    accounts: dict[str, Any] | None = None) -> dict[str, dict[str, Any] | None] | None:
+        return local_usage(home, accounts)
 
     def complete_model(self, wanted: str) -> str | None:
         return _gpt_id(wanted)

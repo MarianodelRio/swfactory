@@ -101,7 +101,7 @@
     "other": "Análisis de código · {count} alertas nuevas (solo aviso)"
   },
   "Code scanning: pending": "Análisis de código: pendiente",
-  "Codex quota is shown only when Orca is running": "La cuota de Codex se muestra solo cuando Orca está en ejecución",
+  "Codex quota shows after its next session, or when Orca is running": "La cuota de Codex aparece tras su próxima sesión, o cuando Orca está en ejecución",
   "Commits were added after the task was finished.": "Se añadieron commits después de terminar la tarea.",
   "Complexity": "Complejidad",
   "Config": "Configuración",

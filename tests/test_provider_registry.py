@@ -271,6 +271,7 @@ def test_base_usage_and_model_defaults_are_nothing() -> None:
     assert base.usage_args == ()
     assert base.usage_source is None
     assert base.usage_windows({"command": {"data": {"groups": []}}}) == {}
+    assert base.local_usage(Path("/nonexistent"), {}) is None
     assert base.accepts_catalog_model("anything") is True
     assert base.complete_model("opus 5.5") is None
     assert base.resolve_unlisted_model("opus", None, []) is None
@@ -282,7 +283,7 @@ def test_provider_usage_and_model_methods() -> None:
     agy = get("antigravity")
 
     assert (claude.usage_args, claude.usage_source) == ((), None)
-    assert (codex.usage_args, codex.usage_source) == ((), None)
+    assert (codex.usage_args, codex.usage_source) == ((), "sessions")
     assert (agy.usage_args, agy.usage_source) == (("usage", "--json"), "agy")
     assert agy.usage_windows({
         "command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [

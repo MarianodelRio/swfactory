@@ -312,6 +312,10 @@ class AgentProvider:
         """Extract `{session, weekly}` usage windows from this provider's raw usage output, or empty."""
         return {}
 
+    def local_usage(self, home: Path, accounts: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Read `{session, weekly}` usage windows from local files when `usage_args` is empty, or None."""
+        return None
+
     def accepts_catalog_model(self, model_id: str) -> bool:
         """Whether `model_id` from Orca's catalog is offered by this provider."""
         return True

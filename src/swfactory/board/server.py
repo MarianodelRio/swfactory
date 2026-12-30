@@ -131,10 +131,13 @@ class _BoardState:
     acting: threading.Lock
     stopping: threading.Event
     usage: dict[str, Any]
-    usage_caches: dict[str, board_usage.UsageCache]
+    usage_caches: dict[str, board_usage.UsageCache] = field(init=False)
     snapshot_cache: board_cache.Snapshot = field(init=False)
     jobs: board_jobs.Jobs = field(init=False)
     pilot_engine: board_pilot.PilotEngine = field(init=False)
+
+    def _fetch_usage(self, provider: agent_providers.AgentProvider) -> dict[str, Any] | None:
+        return board_usage.fetch_provider_usage(provider, self.home, self.usage.get("accounts"))
 
     def compute(self) -> dict[str, Any]:
         # Fresh Context: Orca may have recovered.
@@ -176,12 +179,12 @@ def _make_state(main_checkout: Path, state_dir: Path, home: Path) -> _BoardState
         acting=threading.Lock(),
         stopping=threading.Event(),
         usage={"at": 0.0, "accounts": None, "base": None, "as_of": None},
-        usage_caches={
-            provider.name: board_usage.UsageCache(functools.partial(board_usage.fetch_provider_usage, provider))
-            for provider in agent_providers.PROVIDERS
-            if provider.usage_args
-        },
     )
+    state.usage_caches = {
+        provider.name: board_usage.UsageCache(functools.partial(state._fetch_usage, provider))
+        for provider in agent_providers.PROVIDERS
+        if provider.usage_source
+    }
     refresh_failed = functools.partial(board_audit.log_failure, state_dir, "refresh")
     state.snapshot_cache = board_cache.Snapshot(state.compute, on_error=refresh_failed)
     state.jobs = board_jobs.Jobs(main_checkout, state_dir, state.snapshot_cache.invalidate)
