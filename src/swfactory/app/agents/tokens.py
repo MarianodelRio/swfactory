@@ -57,11 +57,13 @@ def for_task(state_dir: Path, task_id: str) -> dict[str, Any]:
     unknown: dict[str, list[str]] = {role: [] for role in ROLES}
     counted: set[tuple[str, str]] = set()
 
-    def add(role: str, provider: str, path: Path) -> None:
+    def add(role: str, provider: str, path: Path, fallback: dict[str, int] | None = None) -> None:
         if (role, str(path)) in counted:  # a resumed lead is another run of the same session
             return
         counted.add((role, str(path)))
         found = file_tokens(provider, path)
+        if found is None and isinstance(fallback, dict) and fallback:
+            found = {kind: int(fallback[kind]) for kind in KINDS if kind in fallback} or None
         if found is None:
             unknown[role].append("session not found or without token counts")
             return
@@ -78,7 +80,7 @@ def for_task(state_dir: Path, task_id: str) -> dict[str, Any]:
             unknown[role].append("no session recorded")
             continue
         path = Path(raw)
-        add(role, provider, path)
+        add(role, provider, path, fallback=run.get("tokens"))
         adapter = agent_providers.find(provider)
         if adapter is not None:
             files, lost = adapter.helper_files(run, path)
