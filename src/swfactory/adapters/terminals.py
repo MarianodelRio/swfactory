@@ -57,7 +57,7 @@ def spawn(argv: list[str], cwd: Path | None = None, **options: object) -> int:
     own session, so the terminal outlives us even when our caller kills our process group as we exit (an
     agent's tool runner does); a thread reaps the child so a long-lived caller leaves no zombie."""
     extra: dict[str, object] = dict(options)
-    if sys.platform != "win32":
+    if platform() != "win32":
         extra.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         extra.setdefault("start_new_session", True)
     try:

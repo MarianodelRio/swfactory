@@ -23,6 +23,7 @@ from swfactory.adapters.agents.base import (
     clean_text,
     content_text,
     env_dir,
+    is_number,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
@@ -149,7 +150,7 @@ def add_message_usage(usage: dict[str, Any], previous: dict[str, float], into: d
     only the growth is."""
     for key, target in CLAUDE_USAGE:
         value = usage.get(key)
-        if isinstance(value, int | float):
+        if is_number(value):
             delta = max(0, value - previous.get(target, 0))
             into[target] = into.get(target, 0) + delta
             previous[target] = max(value, previous.get(target, 0))
