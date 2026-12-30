@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from swfactory.cli.spec import Command, Group, Result, arg, task_context, task_id
+
+if TYPE_CHECKING:
+    from swfactory.app.task_context import Context
 from swfactory.core.output import Compact
 from swfactory.domain.pilot import DEFAULT_QUOTA_THRESHOLD
 from swfactory.store import paths
@@ -68,6 +71,7 @@ def pilot_mode(args: argparse.Namespace) -> Result:
     )
     if args.mode == "autopilot":
         board = daemon.start(paths.main_checkout(), ctx.store.root, None)
+        data = _continue_after_board_start(ctx, board, data)
         data = {**data, "board": board,
                 "message": "Autopilot is on: it starts, resumes, fixes CI and merges tasks while the board runs."}
     else:
@@ -93,9 +97,19 @@ def pilot_continue(args: argparse.Namespace) -> Result:
     ctx = task_context()
     data, warnings = app_pilot.set_paused(ctx, False, changed_by="cli")
     if data.get("mode", "copilot") != "copilot":
-        data = {**data, "board": daemon.start(paths.main_checkout(), ctx.store.root, None),
-                "message": "Pilot continues."}
+        board = daemon.start(paths.main_checkout(), ctx.store.root, None)
+        data = {**_continue_after_board_start(ctx, board, data), "board": board, "message": "Pilot continues."}
     return data, warnings
+
+
+def _continue_after_board_start(ctx: Context, board: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """A board that starts pauses Autopilot; one this command just started must not undo what it turned on."""
+    if not board.get("started"):
+        return data
+    from swfactory.app.pilot import pilot as app_pilot
+
+    continued, _ = app_pilot.set_paused(ctx, False, changed_by="cli")
+    return {**data, "paused": continued.get("paused", False)}
 
 
 def pilot_retry(args: argparse.Namespace) -> Result:
