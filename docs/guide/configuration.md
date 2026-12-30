@@ -27,9 +27,9 @@ external tools.
 | `[workspace.env]` | a table of `NAME = "value"` with `{number}`, `{id}`, `{port}`, `{port+1}`..`{port+9}` | Variables given to everything that runs in a task workspace, never in the main checkout ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link), and waits or stops while the head commit has not been analysed yet (`pending`); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
 | `git.ci_fix` | `once` (default), `off` | Automatic CI fix on a failed GitHub Actions PR check: `once` allows one `swfactory task rework <task> --ci` attempt until a person acts (`rework --feedback`); `off` disables `--ci` and points red CI straight to the person |
-| `git.cleanup` | `true`, `false` | After a merge: once quiet for 10 minutes, stop the task's idle agents, close their terminals and remove the clean workspace and local branch (retrying on sync or board refresh if kept); `false` leaves them open |
-| `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
-| `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |
+| `git.cleanup` | `true`, `false` | After a merge: once quiet for 10 minutes, stop the task's idle agents, close their terminals and remove the clean workspace and local branch (retrying on sync or board refresh if kept); `false` leaves them open. Also toggled from the board's **Cleanup after merge** switch; old `"ask"`, `"always"` or `"never"` values fail `config_invalid` |
+| `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
+| `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
 | `agents.mcp` | `"all"`, `"none"`, or a list of server names | Limit MCP servers for Claude Code ([MCP servers](#mcp-servers-agents-mcp)) |
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
@@ -234,7 +234,7 @@ evidence and gives the path. swfactory never starts the environment itself.
 
 `after_update` decides what happens to passed `ci = true` checks after `task update` brings in code
 from the base branch. With `"local"` (the default), any incoming behavioral code invalidates them
-([ADR 0002](https://github.com/swfactory/swfactory/blob/main/docs/decisions/0002-one-freshness-rule.md)).
+([ADR 0002](../decisions/0002-one-freshness-rule.md)).
 With `"ci"`, when the update
 brings only unrelated code (`kind = "code"` — no file the task changed),
 a passed `ci = true` check stays valid (`verify: keep`, reason `"the PR's CI confirms"`), while
