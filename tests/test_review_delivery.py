@@ -18,6 +18,7 @@ from test_review_runs import reserve
 
 from swfactory.app import task_context
 from swfactory.app.agents import run_control
+from swfactory.app.review import prompt as review_prompt
 from swfactory.app.review import reviews
 from swfactory.app.review import status as review_status
 from swfactory.app.task import catalog as task_catalog
@@ -30,7 +31,7 @@ from swfactory.supervisor import launcher
 
 def saved_report(ctx, started, text=None):
     """What the reviewer writes at the path its prompt names."""
-    path = reviews.report_file(ctx.store.root, started["review_id"])
+    path = review_prompt.report_file(ctx.store.root, started["review_id"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text if text is not None else json.dumps(report_data(started["run"])))
     return path
@@ -58,7 +59,7 @@ def review_run(ctx, started):
 
 def test_prompt_names_the_report_file_and_its_folder_exists(ctx):
     started = reserve(ctx)
-    path = reviews.report_file(ctx.store.root, started["review_id"])
+    path = review_prompt.report_file(ctx.store.root, started["review_id"])
     assert str(path.resolve()) in started["prompt"] and "end your turn" in started["prompt"]
     assert path.parent.is_dir() and path.parent.parent.name == "antigravity"
 
