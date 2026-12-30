@@ -63,14 +63,14 @@ The design viewer opens with the summary described above, with **Approve** when 
 
 ## Execution mode and Activity
 
-The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. When the board starts in Autopilot, it starts paused until you press resume. See [Copilot and Autopilot](pilot.md) for the rules.
+The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the In review header shows the mode at a glance. When the board starts in Autopilot, it starts paused until you press **Resume**. See [Copilot and Autopilot](pilot.md) for the rules.
 
-The **Activity** button (a clock beside the mode pill) opens the latest 20 things the factory did (decisions, starts, merges, holds, failures and mode changes from the pilot log), grouped by day. A dot on it means there is something newer than the last time you opened it.
+The **Activity** button (a clock beside the mode pill) opens the latest 20 things the factory did (decisions, starts, merges, holds, failures, board job failures and warnings, and mode changes from the pilot log), grouped by day. A dot on it means there is something newer than the last time you opened it.
 
 ## Config and usage
 
 The header's **Config** (`⚙`) button opens a drawer with:
-- **Usage & quota** (an amber dot on `⚙` from 80 %, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while installed Claude and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at 90 % or more warns you; it does not block. You can also set the quota threshold (`Don't start above N %`, 50–100 %, default 90 %).
+- **Usage & quota** (an amber dot on `⚙` from 80 %, or when usage analysis needs you, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while installed Claude and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at or above your configured threshold warns you; it does not block. You can set that threshold (**Don't start above**, 50–100 %, default 90 %).
 - **Agents on this computer**: which agent **Implements** and which **Reviews** here, among the installed ones. It
   is saved in `.factory/state/pilot.json`, not in the repository. Autopilot and `swfactory task launch` without
   `--agent` use it, and Copilot's **Start** dialog opens with it selected; a task with a previous attempt keeps its
@@ -101,15 +101,15 @@ A task stopped by a [usage limit](status.md#usage-limits) says until when on its
   for you appears (a design ready, a category approval, a task ready to merge in Copilot) and when a card
   is *Stopped* for something its terminal does not show (a start that failed, CI failed, a closed PR, an
   account error, a usage limit that is over, a failed merge…). In Autopilot, which goes on by itself,
-  every *Stopped* card gives one. Each change of state gives one notice, never repeated.
+  every *Stopped* card (except paused ones) gives one. Each change of state gives one notice, never repeated.
   Only warnings that belong to no card go above the columns. Cards slide smoothly to their new position
   when they move (unless reduced motion is enabled in the browser).
-- **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
+- **To do**: in Copilot, **Start** (or dragging the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   The card moves to *In progress* as **Starting…** at once, in every tab, while the workspace is created; a second
   Start of the same task is refused. If the start fails, the card goes back to its column, red, with the reason,
   until the task is started again (drag it to *In progress*, or `/factory-build`).
-  A task whose dependencies are not merged yet waits here; nothing starts by itself.
+  A task whose dependencies are not merged yet waits here; in Copilot, nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
 - **In review**: first **Ready to merge** (finished, checks and reviews passed), then everything else
   **In review**. To ask for changes on a finished task, tell its agent in chat, or run
@@ -143,10 +143,10 @@ A task stopped by a [usage limit](status.md#usage-limits) says until when on its
 On a screen up to 600 px wide (a phone, for example through Orca mobile) the board keeps its names,
 tabs, colours and actions, and only moves and trims: the columns stack into one list, a task or
 design opens as a sheet from the bottom with its main action pinned, and the buttons and fields are
-large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
+large enough to tap. The header shows the execution mode as its coloured dot only. It keeps what you need to follow and drive the work (what needs you, what is
 running, what is next, and their actions, plus approving designs, managing ideas, and **Send to To do** /
-**Move back to Planning**). Search, groups, alerts, the Done column, drag and drop, Start all,
-copying a command, technical details and keyboard shortcuts are on the desktop only.
+**Move back to Planning**). Search, groups, the Done column, drag and drop, Start all,
+technical details and keyboard shortcuts are on the desktop only.
 
 In **Orca mobile**, a board tab opened on the computer shows the desktop layout at first, because
 Orca draws the page on the computer. Open the page menu of the tab and turn off **Desktop site**:
@@ -163,6 +163,7 @@ tab is hidden. It is light or dark like your
 system until you choose in **Config**.
 
 ![Development kanban board in dark theme](../assets/board-development-dark.png)
+
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It never stops by itself: it runs until you stop it, and Autopilot
@@ -191,7 +192,7 @@ notes and pauses are for `/factory-status` (or `swfactory task`). Ideas, groups 
   *usage limit*, *error*, *ended*), last message and subagents. A turn that ends with a question (its last
   paragraph has a question mark, or the agent used its question tool) is *asks you*; one that ends with
   anything else is *finished*. A task with an agent that asks you, waits for a permission, hit a usage limit or
-  failed is marked **Needs you**;
+  failed is marked **Stopped**;
 - the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's are not read yet).
 
 The board never reads Orca's files or asks Orca which agents run. The session folders are internal
