@@ -17,6 +17,7 @@ TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
 AC_ID = re.compile(r"^AC-\d{2,}$")
 
 AC_LINE = design_model.requirement_line("AC")
+C_LINE = design_model.requirement_line("C")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 COMPLEXITIES = ("trivial", "normal", "complex")
@@ -38,7 +39,6 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
     if criteria_body is None:
         errors.append("missing section '## Acceptance criteria'")
     else:
-        criteria = []
         for line in criteria_body.splitlines():
             if m := AC_LINE.match(line):
                 criteria.append(m.group(1))
@@ -47,7 +47,10 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
         if len(set(criteria)) != len(criteria):
             errors.append("acceptance criterion ids must be unique")
     constraints = design_model.section(text, "Constraints") or ""
-    constraint_ids = re.findall(r"^\s*-\s*(C-\d{2,}):\s*\S", constraints, re.MULTILINE)
+    constraint_ids = [
+        m.group(1) for line in constraints.splitlines()
+        if (m := C_LINE.match(line)) and m.group(2)
+    ]
     if len(set(constraint_ids)) != len(constraint_ids):
         errors.append("constraint ids must be unique")
 
@@ -109,6 +112,90 @@ FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ..
 )
 
 
+def _validate_task_fields(
+    task: dict[str, Any],
+    name: str,
+    change_id: str,
+    id_pattern: re.Pattern[str],
+    ids: list[str],
+    own: set[str],
+    known_tasks: set[str],
+    errors: list[str],
+) -> None:
+    for field in design_model.REQUIRED:
+        if field not in task:
+            errors.append(f"{name}: missing field '{field}'")
+    for field in task:
+        if field not in design_model.REQUIRED + design_model.OPTIONAL:
+            errors.append(f"{name}: unknown field '{field}'")
+
+    if "id" in task and not id_pattern.match(str(task["id"])):
+        errors.append(f"{name}: id must be {change_id}.N (for example {change_id}.1)")
+    if "id" in task and ids.count(str(task["id"])) > 1:
+        errors.append(f"{name}: duplicated task id")
+    for field, valid, describe in FIELD_RULES:
+        if field in task and not valid(task[field]):
+            errors.append(f"{name}: {describe(task[field])}")
+
+    if "depends_on" not in task:
+        return
+    depends = task.get("depends_on")
+    if not isinstance(depends, list):
+        errors.append(f"{name}: depends_on must be a list of task ids")
+        return
+    for dep in depends:
+        if str(dep) not in own and str(dep) not in known_tasks:
+            errors.append(f"{name}: depends on unknown task '{dep}'")
+
+
+def _validate_verification(task: dict[str, Any], name: str, errors: list[str]) -> dict[str, Any]:
+    named = task.get("verification", {})
+    if not isinstance(named, dict):
+        errors.append(f"{name}: verification must map names to commands")
+        return {}
+    for key, command in named.items():
+        if not isinstance(key, str) or not verification.NAME.fullmatch(key):
+            errors.append(f"{name}: verification names must contain letters, numbers, underscores or dashes")
+        if not isinstance(command, str) or not command.strip():
+            errors.append(f"{name}: verification {key} needs a command")
+        elif problem := command_problem(command):
+            errors.append(f"{name}: verification {key} {problem}")
+    return named
+
+
+def _validate_acceptance(
+    task: dict[str, Any],
+    name: str,
+    criteria: list[str],
+    checks: Collection[str],
+    named: dict[str, Any],
+    covered: set[str],
+    errors: list[str],
+) -> None:
+    if "acceptance" not in task:
+        return
+    acceptance = task.get("acceptance")
+    if not isinstance(acceptance, dict) or not acceptance:
+        errors.append(f"{name}: acceptance must map each AC to a command or 'manual'")
+        return
+    for ac, how in acceptance.items():
+        if not AC_ID.match(str(ac)):
+            errors.append(f"{name}: '{ac}' is not an AC id (AC-NN)")
+        elif ac not in criteria:
+            errors.append(f"{name}: {ac} is not in '## Acceptance criteria'")
+        if isinstance(how, dict):
+            ref = verification.reference(how)
+            if ref is None:
+                errors.append(f"{name}: {ac} needs {{check: name}} or {{verification: name}}")
+            elif ref[1] not in (checks if ref[0] == "check" else named):
+                errors.append(f"{name}: {ac} references missing {ref[0]} '{ref[1]}'")
+        elif not isinstance(how, str) or not how.strip():
+            errors.append(f"{name}: {ac} needs a command or 'manual'")
+        elif how != "manual" and (problem := command_problem(how)):
+            errors.append(f"{name}: {ac} {problem}")
+        covered.add(str(ac))
+
+
 def _validate_tasks(
     tasks: list[dict[str, Any]],
     change_id: str,
@@ -124,63 +211,9 @@ def _validate_tasks(
 
     for position, task in enumerate(tasks, start=1):
         name = str(task.get("id", f"task #{position}"))
-        for field in design_model.REQUIRED:
-            if field not in task:
-                errors.append(f"{name}: missing field '{field}'")
-        for field in task:
-            if field not in design_model.REQUIRED + design_model.OPTIONAL:
-                errors.append(f"{name}: unknown field '{field}'")
-
-        if "id" in task and not id_pattern.match(str(task["id"])):
-            errors.append(f"{name}: id must be {change_id}.N (for example {change_id}.1)")
-        if "id" in task and ids.count(str(task["id"])) > 1:
-            errors.append(f"{name}: duplicated task id")
-        for field, valid, describe in FIELD_RULES:
-            if field in task and not valid(task[field]):
-                errors.append(f"{name}: {describe(task[field])}")
-
-        depends = task.get("depends_on")
-        if "depends_on" in task:
-            if not isinstance(depends, list):
-                errors.append(f"{name}: depends_on must be a list of task ids")
-            else:
-                for dep in depends:
-                    if str(dep) not in own and str(dep) not in known_tasks:
-                        errors.append(f"{name}: depends on unknown task '{dep}'")
-
-        named = task.get("verification", {})
-        if not isinstance(named, dict):
-            errors.append(f"{name}: verification must map names to commands")
-            named = {}
-        for key, command in named.items():
-            if not isinstance(key, str) or not verification.NAME.fullmatch(key):
-                errors.append(f"{name}: verification names must contain letters, numbers, underscores or dashes")
-            if not isinstance(command, str) or not command.strip():
-                errors.append(f"{name}: verification {key} needs a command")
-            elif problem := command_problem(command):
-                errors.append(f"{name}: verification {key} {problem}")
-
-        acceptance = task.get("acceptance")
-        if "acceptance" in task:
-            if not isinstance(acceptance, dict) or not acceptance:
-                errors.append(f"{name}: acceptance must map each AC to a command or 'manual'")
-            else:
-                for ac, how in acceptance.items():
-                    if not AC_ID.match(str(ac)):
-                        errors.append(f"{name}: '{ac}' is not an AC id (AC-NN)")
-                    elif ac not in criteria:
-                        errors.append(f"{name}: {ac} is not in '## Acceptance criteria'")
-                    if isinstance(how, dict):
-                        ref = verification.reference(how)
-                        if ref is None:
-                            errors.append(f"{name}: {ac} needs {{check: name}} or {{verification: name}}")
-                        elif ref[1] not in (checks if ref[0] == "check" else named):
-                            errors.append(f"{name}: {ac} references missing {ref[0]} '{ref[1]}'")
-                    elif not isinstance(how, str) or not how.strip():
-                        errors.append(f"{name}: {ac} needs a command or 'manual'")
-                    elif how != "manual" and (problem := command_problem(how)):
-                        errors.append(f"{name}: {ac} {problem}")
-                    covered.add(str(ac))
+        _validate_task_fields(task, name, change_id, id_pattern, ids, own, known_tasks, errors)
+        named = _validate_verification(task, name, errors)
+        _validate_acceptance(task, name, criteria, checks, named, covered, errors)
 
     for ac in criteria:
         if ac not in covered:

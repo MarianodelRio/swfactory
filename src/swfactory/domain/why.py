@@ -398,9 +398,7 @@ def _rule_blocked(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     )
 
 
-def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
-    if f.state != "to_merge":
-        return None
+def _to_merge_review(f: TaskFacts) -> Why | None:
     if f.pr_number is not None and f.pr_closed:
         return _make(
             "pr_closed", "person",
@@ -446,6 +444,10 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
             say("It moves to Done."),
             since=f.landing_since,
         )
+    return None
+
+
+def _to_merge_ci_and_scanning(f: TaskFacts) -> Why | None:
     if f.pr_number is not None and f.ci_state == "failed":
         return _make(
             "ci_failed", "person",
@@ -482,6 +484,10 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
             say("Wait, then publish again."),
             since=f.published_at,
         )
+    return None
+
+
+def _to_merge_publish(f: TaskFacts) -> Why:
     if f.merge_failed is not None:
         return _make(
             "merge_failed", "person", {"text": f.merge_failed["text"], "msg": f.merge_failed["msg"]},
@@ -527,6 +533,12 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
         command=f"swfactory task publish {f.id}",
         since=f.entered_at,
     )
+
+
+def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
+    if f.state != "to_merge":
+        return None
+    return _to_merge_review(f) or _to_merge_ci_and_scanning(f) or _to_merge_publish(f)
 
 
 def _rule_active_runs(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
@@ -582,7 +594,7 @@ def _reviewer_ended_text(f: TaskFacts) -> Said:
     return say("The reviewer ended without a result.")
 
 
-def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
+def _rule_review(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     if f.review_status in task_states.UNFINISHED_RUNS:
         return _make(
             "review_running", "agent",
@@ -612,6 +624,10 @@ def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why
             command=f"swfactory task resume {f.id}",
             since=f.review_completed_at,
         )
+    return None
+
+
+def _rule_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     rev_busy = (f.reviewer_run is not None and f.reviewer_run.liveness == "alive"
                 and f.reviewer_run.state in ("starting", "working", "asking", "waiting"))
     if (f.lead_run is not None and f.lead_run.liveness == "alive"
@@ -622,8 +638,9 @@ def _rule_review_and_work(f: TaskFacts, at: str, visited: frozenset[str]) -> Why
             say("Look at its terminal."),
             since=f.lead_run.last_event_at,
         )
+    lead_working = _lead_working(f)
     if f.checks_failed:
-        who = "agent" if lead_working else "person"
+        who: Who = "agent" if lead_working else "person"
         checks = clean_param(", ".join(f.checks_failed))
         return _make(
             "checks_failed", who,
@@ -691,7 +708,8 @@ TASK_RULES: tuple[TaskRule, ...] = (
     _rule_to_merge,
     _rule_active_runs,
     _rule_approvals_and_checks,
-    _rule_review_and_work,
+    _rule_review,
+    _rule_work,
 )
 
 
