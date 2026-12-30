@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,25 @@ LIMIT_TAIL_BYTES = 64 * 1024  # limit detection reads no more than this of each 
 LIMIT_NEWEST = 12  # transcripts of one workspace read per provider
 # The folder under `.factory/state` every agent's sandbox can write (Antigravity's hooks live in it too).
 SHARED_DIR = "antigravity"
+TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
+                "output_tokens", "reasoning_output_tokens", "total_tokens")
+BAD: Any = object()  # what `jsonl` yields for a line that is not JSON
+
+
+def jsonl(path: Path) -> Iterator[Any]:
+    """The values of a JSON-lines file, one line at a time (BAD for a malformed one). The file is opened
+    now, so an unreadable one raises OSError here; undecodable bytes are replaced."""
+    handle = path.open(encoding="utf-8", errors="replace")
+
+    def lines() -> Iterator[Any]:
+        with handle:
+            for line in handle:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    yield BAD
+
+    return lines()
 
 
 def content_text(content: Any) -> str:

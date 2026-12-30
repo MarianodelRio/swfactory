@@ -15,9 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from swfactory.adapters import hosts
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
+    TOKEN_FIELDS,
     AgentProvider,
     Mcp,
     RepoPlan,
@@ -27,11 +29,11 @@ from swfactory.adapters.agents.base import (
     content_text,
     env_dir,
     is_number,
+    jsonl,
     recent_files,
     tail_limit_sessions,
     text_limit_window,
 )
-from swfactory.adapters.telemetry import TOKEN_FIELDS, jsonl
 from swfactory.core import system
 from swfactory.core.clock import iso
 from swfactory.domain.records import TaskSession
@@ -42,6 +44,8 @@ INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one b
 
 _metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
 _index_cache: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
+ACCOUNT_SECONDS = 60.0  # the host's account list changes when the person adds or switches an account
+_account_cache: tuple[float, list[Path]] | None = None
 
 CODEX_FILE = "config.toml"
 CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart",
@@ -89,9 +93,36 @@ def _limit_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
     return ("limit" if CODEX_LIMIT.match(text.strip()) else "activity"), text
 
 
-def _limit_roots(home: Path, accounts: dict[str, Any]) -> list[Path]:
-    homes = [Path(a["home"]) for a in (accounts.get("codex") or {}).get("accounts", []) if a.get("home")]
-    return list(dict.fromkeys(base / "sessions" for base in [home / ".codex", *homes]))
+def _account_homes(accounts: dict[str, Any] | None) -> list[Path]:
+    """The homes of the host-managed Codex accounts; read from the host (a subprocess) at most once
+    every ACCOUNT_SECONDS when `accounts` is not given."""
+    global _account_cache
+    if accounts is None:
+        if _account_cache is not None and time.monotonic() - _account_cache[0] <= ACCOUNT_SECONDS:
+            return _account_cache[1]
+        found = _account_homes(hosts.accounts())
+        _account_cache = (time.monotonic(), found)
+        return found
+    listed = accounts.get("codex") or {}
+    return [Path(a["home"]) for a in listed.get("accounts", []) if a.get("home")]
+
+
+def codex_homes(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+    """Every folder Codex may keep sessions and state in: the default one, `$CODEX_HOME`, and
+    each host-managed account's. `accounts` is `hosts.accounts()` if already read."""
+    bases = [home / ".codex"]
+    configured = env_dir("CODEX_HOME")
+    if configured is not None:
+        bases.append(configured)
+    bases.extend(_account_homes(accounts))
+    deduped: dict[str, Path] = {}
+    for base in bases:
+        deduped.setdefault(system.resolved_key(base), base)
+    return list(deduped.values())
+
+
+def _limit_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+    return [base / "sessions" for base in codex_homes(home, accounts)]
 
 
 def _limit_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
@@ -170,13 +201,14 @@ def _parent(source: Any) -> str | None:
 
 def build_index(home: Path) -> list[dict[str, Any]]:
     indexed = []
-    for path in sorted(rollouts(home / ".codex" / "sessions")):
-        parsed = meta(path)
-        if parsed is None or not isinstance(parsed.get("cwd"), str):
-            continue
-        indexed.append({"id": str(parsed.get("id") or path.stem), "path": path, "cwd": parsed["cwd"],
-                        "parent": _parent(parsed.get("source")), "source": parsed.get("source"),
-                        "timestamp": parsed.get("timestamp")})
+    for base in codex_homes(home):
+        for path in sorted(rollouts(base / "sessions")):
+            parsed = meta(path)
+            if parsed is None or not isinstance(parsed.get("cwd"), str):
+                continue
+            indexed.append({"id": str(parsed.get("id") or path.stem), "path": path, "cwd": parsed["cwd"],
+                            "parent": _parent(parsed.get("source")), "source": parsed.get("source"),
+                            "timestamp": parsed.get("timestamp")})
     return indexed
 
 
@@ -233,12 +265,17 @@ def _scan(root: Path) -> dict[str, list[dict[str, Any]]]:
 def sessions(home: Path, workspace: Path) -> list[dict[str, Any]]:
     """Recent Codex sessions run in `workspace`; those whose `source` names a subagent count as
     subagents. Unreadable or unknown files are skipped."""
-    root = home / ".codex" / "sessions"
-    cached = _index_cache.get(root)
-    if cached is None or time.monotonic() - cached[0] > INDEX_SECONDS:
-        cached = (time.monotonic(), _scan(root))
-        _index_cache[root] = cached
-    return cached[1].get(system.path_key(workspace), [])
+    ws_key = system.path_key(workspace)
+    found: list[dict[str, Any]] = []
+    now_mono = time.monotonic()
+    for base in codex_homes(home):
+        root = base / "sessions"
+        cached = _index_cache.get(root)
+        if cached is None or now_mono - cached[0] > INDEX_SECONDS:
+            cached = (now_mono, _scan(root))
+            _index_cache[root] = cached
+        found.extend(cached[1].get(ws_key, []))
+    return found
 
 def _codex_data(text: str | None, file: Path) -> dict[str, Any]:
     try:
@@ -321,10 +358,10 @@ class Codex(AgentProvider):
     trust_id = "trust-codex"
 
     def home_dir(self, home: Path) -> Path:
-        return home / ".codex"
+        return env_dir("CODEX_HOME") or home / ".codex"
 
     def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
-        return any(root.is_dir() for root in _limit_roots(home, accounts or {}))
+        return any(root.is_dir() for root in _limit_roots(home, accounts))
 
     def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
         options = ["-m", model] if model else []
