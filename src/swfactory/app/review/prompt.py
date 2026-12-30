@@ -1,5 +1,5 @@
 """The reviewer's prompt: its role, the change to review, the requirements and the report it must deliver,
-and the files a review keeps (the design snapshot, a long prompt, the report)."""
+and the files a review keeps (the design snapshot, the report)."""
 
 from __future__ import annotations
 
@@ -19,9 +19,6 @@ from swfactory.core.output import redact_secrets
 from swfactory.domain import design_model, proof
 from swfactory.domain.records import ReviewReport, ReviewRun
 from swfactory.store import paths
-
-# Longer prompts break as a command-line argument (about 32 K on Windows).
-PROMPT_LIMIT = 24 * 1024
 
 
 def report_file(root: Path, run_id: str) -> Path:
@@ -50,16 +47,9 @@ def snapshot_design(task_id: str, text: str, ctx: Context) -> str:
 
 
 def launch_prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None,
-                   cwd: Path, ctx: Context) -> str:
-    """The prompt to launch; one over PROMPT_LIMIT goes to a file and a pointer is launched."""
-    prompt = redact_secrets(_prompt(task, run, previous, cwd, ctx))
-    if len(prompt.encode("utf-8")) <= PROMPT_LIMIT:
-        return prompt
-    path = evidence_path(task["id"], f"review-{run['id']}.md", ctx)
-    write_masked(path, prompt)
-    return (f"You are the reviewer of task {task['id']}, review {run['id']}, commit {run['commit']}.\n"
-            f"Your full instructions are in {path.resolve()}. Read that whole file before doing anything else "
-            "and follow it exactly: it holds your role, what to review and how to deliver your report.")
+                  cwd: Path, ctx: Context) -> str:
+    """The redacted prompt to launch (the launcher spills prompts over `PROMPT_LIMIT` to a file)."""
+    return redact_secrets(_prompt(task, run, previous, cwd, ctx))
 
 
 def _change(run: ReviewRun, previous: ReviewReport | None, cwd: Path) -> str:
