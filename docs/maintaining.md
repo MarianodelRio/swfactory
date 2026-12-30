@@ -153,7 +153,8 @@ export SWFACTORY_ORCA=/nonexistent/orca             # without Orca
 
 The variables must reach the board and the agents, so set them before starting either. CI is the
 `[checks]` of the pull request's head, run in the background in a temporary clone (the logs are under
-`$SWFACTORY_LOCAL_GH_DIR/checks/`), and `pr merge` really merges into the bare repository. Branch rules,
+`$SWFACTORY_LOCAL_GH_DIR/checks/`), and `pr merge` really merges into the bare repository. Failed
+checks serve their logs via `run view --job`, so the CI fix can be tried locally. Branch rules,
 code scanning and the repository's GitHub settings answer "not available".
 
 ## Media and browser checks

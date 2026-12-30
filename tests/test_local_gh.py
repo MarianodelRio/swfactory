@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -11,6 +13,8 @@ from pathlib import Path
 
 import pytest
 from conftest import Repo, git
+
+from swfactory.adapters import github
 
 pytestmark = pytest.mark.platform
 
@@ -95,3 +99,48 @@ def test_what_needs_github_is_not_available(gh) -> None:
     assert gh("repo", "view", "--json", "nameWithOwner").returncode == 1
     scanning = gh("api", "repos/{owner}/{repo}/code-scanning/default-setup")
     assert scanning.returncode == 1 and "HTTP 404" in scanning.stderr
+
+
+def test_failed_check_serves_its_log_via_run_view(repo: Repo, gh) -> None:
+    open_pr(repo, gh, ["other.txt"])
+    exit_code, checks = finished_checks(gh)
+    assert exit_code == 1
+    link = checks[0]["link"]
+    assert re.fullmatch(r"https://local\.invalid/actions/runs/1/job/\d+", link)
+    job_id = link.rsplit("/", 1)[-1]
+    log = gh("run", "view", "--job", job_id, "--log-failed")
+    assert log.returncode == 0, log.stderr
+    assert "ok.txt" in log.stdout
+
+
+def test_run_view_refuses_invalid_unknown_and_outside_jobs(gh, tmp_path: Path) -> None:
+    assert gh("run", "view", "--job", "abc", "--log-failed").returncode == 1
+    assert gh("run", "view", "--job", "123").returncode == 1
+    assert gh("run", "view", "--job", "999999", "--log-failed").returncode == 1
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    checks_dir = tmp_path / "gh-state" / "checks"
+    checks_dir.mkdir(parents=True, exist_ok=True)
+    uri = outside.as_uri()
+    (checks_dir / "deadbeef.json").write_text(
+        json.dumps([{"name": "leak", "bucket": "fail", "link": uri, "workflow": "local"}]),
+        encoding="utf-8",
+    )
+    job_id = str(int(hashlib.sha256(uri.encode()).hexdigest()[:15], 16))
+    assert gh("run", "view", "--job", job_id, "--log-failed").returncode == 1
+
+
+def test_github_failed_job_logs_reads_from_local_gh(
+    repo: Repo, gh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_pr(repo, gh, ["other.txt"])
+    exit_code, _ = finished_checks(gh)
+    assert exit_code == 1
+    monkeypatch.setenv("SWFACTORY_GH", json.dumps([sys.executable, str(SCRIPT)]))
+    monkeypatch.setenv("SWFACTORY_LOCAL_GH_DIR", str(tmp_path / "gh-state"))
+    logs = github.failed_job_logs(1, repo.root)
+    assert len(logs) == 1
+    assert logs[0]["name"] == "file"
+    assert re.fullmatch(r"https://local\.invalid/actions/runs/1/job/\d+", logs[0]["url"])
+    assert "ok.txt" in logs[0]["tail"]
