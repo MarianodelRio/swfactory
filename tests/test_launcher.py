@@ -112,9 +112,31 @@ def test_the_launcher_uses_the_real_prompt_from_the_side_file_once(tmp_path):
     assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
     assert json.loads(seen.read_text())["argv"][-1] == real
     assert not (state / "runs" / f"{run['id']}.prompt").exists()  # read once, then gone
+    assert not (state / "runs" / f"{run['id']}.prompt.md").exists()
     seen.unlink()
     assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
     assert json.loads(seen.read_text())["argv"][-1] == "do the work"  # without it, the record's copy
+
+
+@pytest.mark.integration
+def test_long_prompt_spills_to_a_redacted_file_and_launches_pointer(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    long_prompt = ("do the work " * 2500) + "password: hunter2hunter2"
+    assert len(long_prompt.encode("utf-8")) > runs.PROMPT_LIMIT
+    runs.put_prompt(state, run["id"], long_prompt)
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    argv = json.loads(seen.read_text())["argv"]
+    side = (state / "runs" / f"{run['id']}.prompt.md").resolve()
+    expected_pointer = (
+        f"Your full instructions for this run ({run['id']}) are in {side}. "
+        "Read that whole file before doing anything else and follow it exactly."
+    )
+    assert argv[-1] == expected_pointer
+    assert "do the work" not in argv[-1]
+    written = side.read_text(encoding="utf-8")
+    assert "do the work" in written and "hunter2hunter2" not in written
 
 
 @pytest.mark.integration

@@ -174,14 +174,30 @@ def create_run(root: Path, spec: RunSpec) -> Run:
     return _masked(run)
 
 
+# Longer prompts break as a command-line argument (about 32 K on Windows).
+PROMPT_LIMIT = 24 * 1024
+
+
 def _prompt_path(root: Path, run_id: str) -> Path:
     return _dir(root) / f"{_path(root, run_id).stem}.prompt"
+
+
+def _long_prompt_path(root: Path, run_id: str) -> Path:
+    return _dir(root) / f"{_path(root, run_id).stem}.prompt.md"
 
 
 def put_prompt(root: Path, run_id: str, prompt: str) -> None:
     """Hand the launcher the real prompt in a private side file. The record keeps only a masked copy
     (for display), and masking can change a prompt that merely looks like a secret."""
     system.write_atomic(_prompt_path(root, run_id), prompt)
+
+
+def put_long_prompt(root: Path, run_id: str, text: str) -> Path:
+    """Write a prompt over `PROMPT_LIMIT` (masked) to `<run stem>.prompt.md` and return its resolved path."""
+    path = _long_prompt_path(root, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    system.write_atomic(path, redact_secrets(text))
+    return path.resolve()
 
 
 def take_prompt(root: Path, run_id: str) -> str | None:
@@ -218,12 +234,12 @@ def drop_mcp_config(root: Path, run_id: str) -> None:
 def sweep_prompts(root: Path) -> None:
     """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
     cutoff = time.time() - CREATED_GRACE_SECONDS
-    for pattern in ("*.prompt", "*.mcp.json"):
+    for pattern in ("*.prompt", "*.prompt.md", "*.mcp.json"):
         for path in _dir(root).glob(pattern):
             try:
                 if path.stat().st_mtime > cutoff:
                     continue
-                run_id = path.name.removesuffix(".prompt").removesuffix(".mcp.json")
+                run_id = path.name.removesuffix(".prompt.md").removesuffix(".prompt").removesuffix(".mcp.json")
                 run = read(root, run_id)
                 if run is None or liveness(run) == "finished":
                     path.unlink(missing_ok=True)

@@ -243,14 +243,20 @@ def test_old_prompt_files_of_runs_that_will_never_start_are_swept(tmp_path):
     old = time.time() - runs.CREATED_GRACE_SECONDS - 5
     for run in (done, fresh):
         runs.put_prompt(state, run["id"], "secret prompt")
+        runs.put_long_prompt(state, run["id"], "long prompt")
     runs.put_prompt(state, "ghost-lead-1", "secret prompt")
+    runs.put_long_prompt(state, "ghost-lead-1", "long prompt")
     runs.put_prompt(state, waiting["id"], "secret prompt")
+    runs.put_long_prompt(state, waiting["id"], "long prompt")
     for name in (done["id"], "ghost-lead-1", waiting["id"]):
         os.utime(state / "runs" / f"{name}.prompt", (old, old))
+        os.utime(state / "runs" / f"{name}.prompt.md", (old, old))
     runs.create(state, subject, "reviewer", "claude", "p", str(tmp_path), "t")  # any new run sweeps
     left = sorted(p.stem for p in (state / "runs").glob("*.prompt"))
+    left_long = sorted(p.name.removesuffix(".prompt.md") for p in (state / "runs").glob("*.prompt.md"))
     # a finished run's and a missing run's file went; a run still within its grace keeps its file
     assert left == sorted([waiting["id"], fresh["id"]])
+    assert left_long == sorted([waiting["id"], fresh["id"]])
 
 
 def test_abandon_ends_a_run_that_never_started_and_leaves_others(tmp_path):

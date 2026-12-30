@@ -338,16 +338,14 @@ def test_compact_prompt_names_the_snapshot_instead_of_the_design(ctx, capsys):
     assert not list(snapshot.parent.glob("review-*.md"))
 
 
-def test_compact_prompt_moves_a_large_contract_to_a_file(ctx, tmp_path, fake_orca):
+def test_compact_prompt_returns_the_full_prompt_even_over_limit(ctx, tmp_path, fake_orca):
     first = reserve(ctx)
     finding = {**MAJOR, "problem": "the retry duplicates the booking. " * 900}
     reviews.complete(TASK, first["review_id"], report(tmp_path, first, "fail", [finding]), ctx)
     run = reserve(ctx, agent="codex")
-    full = ctx.store.root.resolve() / "evidence" / TASK / f"review-{run['review_id']}.md"
-    assert len(run["prompt"].encode()) < 2 * 1024 and str(full) in run["prompt"]
-    contents = full.read_text(encoding="utf-8")
-    assert len(contents.encode()) > 24 * 1024
-    assert "Open findings" in contents and f"--review {run['review_id']}" in contents
+    assert len(run["prompt"].encode()) > 24 * 1024
+    assert "Open findings" in run["prompt"] and f"--review {run['review_id']}" in run["prompt"]
+    assert not list((ctx.store.root / "evidence" / TASK).glob("review-*.md"))
     started = runs.read(ctx.store.root, ctx.store.read_task(TASK)["review_runs"][-1]["agent_run"])
     assert started["prompt"] == run["prompt"]
 
