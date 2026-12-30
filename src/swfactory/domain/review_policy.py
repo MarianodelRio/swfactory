@@ -68,10 +68,11 @@ def prepare(report: dict[str, Any], run_id: str, state: State,
     if report["verdict"] == "pass" and any(
             assessments.get(key, {}).get("status") != "resolved" for key in outstanding):
         raise invalid("a pass cannot leave previous major/blocker findings unresolved")
+    all_findings = findings(state)
     ids: set[str] = set()
     for number, finding in enumerate(report["findings"], start=1):
         key = finding.get("id", f"{run_id}.F{number}")
-        if not nonempty(key) or key in ids or key in known or key in findings(state):
+        if not nonempty(key) or key in ids or key in known or key in all_findings:
             raise invalid("new findings need unique ids; assess existing findings through finding_status")
         finding["id"] = key
         ids.add(key)
@@ -98,9 +99,10 @@ def append(state: State, saved: ReviewReport, cfg: dict[str, Any]) -> State:
         period = state.get("review_period", 0)
         count = sum(r["type"] == REVIEW and r["verdict"] == "fail" and not r.get("historical")
                     and r.get("period", 0) == period for r in reviews)
-        state["review_diagnosis"] = {"failed_rounds": count, "limit": limit(cfg), "period": period,
+        max_rounds = limit(cfg)
+        state["review_diagnosis"] = {"failed_rounds": count, "limit": max_rounds, "period": period,
                                      **saved["diagnosis"]}
-        if count >= limit(cfg):
+        if count >= max_rounds:
             if state["state"] == "blocked":  # paused by a usage limit while the report arrived
                 state = task_states.transition(state, "unblock")
             state = task_states.transition(state, "block", reason=task_states.REVIEW_NOT_CONVERGING)
