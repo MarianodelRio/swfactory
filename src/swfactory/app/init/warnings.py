@@ -249,7 +249,7 @@ def _shell_wrapped_checks(loaded: dict[str, Any]) -> str | None:
     found = []
     for key, command in commands.items():
         try:
-            words = shlex.split(command)
+            words = shlex.split(command, posix=not system.WINDOWS)
         except ValueError:
             continue
         if not words or PurePosixPath(words[0]).name not in ("bash", "sh"):

@@ -32,6 +32,10 @@ def _child_env(env: Mapping[str, str | None] | None) -> dict[str, str] | None:
         return None
     merged = dict(os.environ)
     for key, value in env.items():
+        if system.WINDOWS:
+            folded = key.casefold()
+            for existing in [name for name in merged if name.casefold() == folded]:
+                merged.pop(existing, None)
         if value is None:
             merged.pop(key, None)
         else:

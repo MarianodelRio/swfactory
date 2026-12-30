@@ -16,6 +16,7 @@ from swfactory.app.agents import spawn
 from swfactory.app.init import facts, trust
 from swfactory.app.init import files as init_files
 from swfactory.app.init import skills as init_skills
+from swfactory.core import system
 from swfactory.core.output import FactoryError
 from swfactory.store import config
 
@@ -301,7 +302,7 @@ def _rust_checks(root: Path) -> dict[str, str]:
 def quiet_command(command: str) -> str | None:
     """`command` with the quiet arguments of the tool it names that it does not set yet, or None."""
     try:
-        words = shlex.split(command)
+        words = shlex.split(command, posix=not system.WINDOWS)
     except ValueError:
         return None
     options = {word.split("=")[0] for word in words}
