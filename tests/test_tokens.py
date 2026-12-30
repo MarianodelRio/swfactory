@@ -141,3 +141,29 @@ def test_for_task_uses_stored_tokens_when_session_is_deleted(tmp_path: Path) -> 
     found = tokens.for_task(state, "CHG-1.1")
     assert found["roles"]["lead"] == {"tokens": stored, "sessions": 1, "unknown": []}
     assert found["total"] == {"tokens": stored, "sessions": 1, "unknown": []}
+
+
+def test_codex_helpers_are_unknown_and_not_counted(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    lead = codex_session(tmp_path / "codex.jsonl", 110, 100, 7)
+    run_of(state, "lead", "codex", lead, ["a1", "a2"])
+
+    found = tokens.for_task(state, "CHG-1.1")
+    expected_lead = {"new": 10, "cached": 100, "written": 0, "output": 7}
+    assert found["roles"]["lead"] == {"tokens": expected_lead, "sessions": 1, "unknown": []}
+    assert found["roles"]["helpers"] == {
+        "tokens": None,
+        "sessions": 0,
+        "unknown": ["a Codex helper's tokens are not counted"] * 2,
+    }
+    assert found["total"] == {
+        "tokens": expected_lead,
+        "sessions": 1,
+        "unknown": ["a Codex helper's tokens are not counted"] * 2,
+    }
+
+    state_none = tmp_path / "state_none"
+    run_of(state_none, "lead", "codex", lead)
+    found_none = tokens.for_task(state_none, "CHG-1.1")
+    assert found_none["roles"]["helpers"] == {"tokens": None, "sessions": 0, "unknown": []}
+    assert found_none["total"] == {"tokens": expected_lead, "sessions": 1, "unknown": []}
