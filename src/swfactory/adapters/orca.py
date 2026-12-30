@@ -21,7 +21,7 @@ import subprocess
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from swfactory.adapters import terminals, workspace_host
 from swfactory.core import system
@@ -187,13 +187,14 @@ def check(min_version: str, timeout: float | None = None) -> dict[str, Any]:
     if not local:
         raise unavailable("orca_not_local", "Orca reports a host that is not local")
 
-    for command, flags in REQUIRED.items():
-        if command not in commands:
-            raise unavailable("orca_missing_command", f"this Orca has no `orca {command}` command")
-        missing = [f for f in flags if f not in commands[command]]
-        if missing:
-            flags_text = ", ".join(f"--{f}" for f in missing)
-            raise unavailable("orca_missing_command", f"`orca {command}` lacks {flags_text}")
+    if missing := missing_commands(commands):
+        first = missing[0].removeprefix("orca ")
+        if " --" not in first:
+            raise unavailable("orca_missing_command", f"this Orca has no `orca {first}` command")
+        cmd = first.split(" --", 1)[0]
+        flags_text = ", ".join(f"--{m.removeprefix(f'orca {cmd} --')}"
+                               for m in missing if m.startswith(f"orca {cmd} --"))
+        raise unavailable("orca_missing_command", f"`orca {cmd}` lacks {flags_text}")
     return {"version": installed, "local": True}
 
 
@@ -247,6 +248,62 @@ def missing_commands(commands: dict[str, set[str]]) -> list[str]:
     return missing
 
 
+def _probe_version(facts: dict[str, Any], problems: list[str], min_version: str, timeout: float) -> bool:
+    try:
+        installed = version(timeout)
+    except OrcaTimeout:
+        facts.update(installed=True, version="timeout")
+        problems.append("Orca did not answer in time")
+        return False
+    except OrcaError:
+        facts["installed"] = True
+        problems.append("Orca answered with an error")
+        return False
+    except FactoryError:
+        facts["installed"] = False
+        problems.append("Orca is not installed")
+        return False
+    shown = system.parse_version(installed) or "unknown"
+    facts.update(installed=True, version=shown, meets_min=_version_tuple(installed) >= _version_tuple(min_version))
+    if not facts["meets_min"]:
+        problems.append("Orca is older than the required version")
+    return True
+
+
+def _probe_status(facts: dict[str, Any], problems: list[str], timeout: float) -> None:
+    try:
+        status = run(["status"], timeout=timeout)
+        facts["running"] = True
+        facts["reachable"] = bool(status["runtime"]["reachable"])
+        facts["local"] = status["target"]["kind"] == "local"
+    except OrcaTimeout:
+        facts["running"] = "timeout"
+        problems.append("Orca did not answer in time")
+    except OrcaError:
+        facts["running"] = False
+        problems.append("Orca is installed but not running")
+    except (KeyError, TypeError, AttributeError):
+        problems.append("Orca answered `status` in an unexpected format")
+    if not facts["reachable"] and facts["running"] is True:
+        problems.append("the Orca runtime is not reachable")
+    if facts["local"] is False:
+        problems.append("Orca is remote")
+
+
+def _probe_context(facts: dict[str, Any], problems: list[str], timeout: float) -> None:
+    if not (facts["reachable"] and facts["local"]):
+        return
+    try:
+        context = run(["agent-context"], timeout=timeout)["commands"]
+        facts["missing_commands"] = missing_commands({c["command"]: set(c.get("flags", [])) for c in context})
+    except OrcaTimeout:
+        facts["missing_commands"] = "timeout"
+    except (FactoryError, KeyError, TypeError, AttributeError):
+        problems.append("Orca's `agent-context` could not be read")
+    if facts["missing_commands"] and facts["missing_commands"] != "timeout":
+        problems.append("this Orca lacks commands the Factory needs")
+
+
 def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float = 5.0,
              overall: float = 10.0) -> dict[str, Any]:
     """What `check` looks at, without raising: the same probes (version, status, agent-context),
@@ -267,45 +324,9 @@ def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float
         facts["local"] = False
         return {**facts, "problems": ["Orca is remote"]}
     facts["local"] = True
-    try:
-        installed = version(budget(probe_timeout))
-    except OrcaTimeout:
-        return {**facts, "installed": True, "version": "timeout", "problems": ["Orca did not answer in time"]}
-    except OrcaError:
-        return {**facts, "installed": True, "problems": ["Orca answered with an error"]}
-    except FactoryError:
-        return {**facts, "installed": False, "problems": ["Orca is not installed"]}
-    shown = system.parse_version(installed) or "unknown"
-    facts.update(installed=True, version=shown, meets_min=_version_tuple(installed) >= _version_tuple(min_version))
-    if not facts["meets_min"]:
-        problems.append("Orca is older than the required version")
-    try:
-        status = run(["status"], timeout=budget(status_timeout))
-        facts["running"] = True
-        facts["reachable"] = bool(status["runtime"]["reachable"])
-        facts["local"] = status["target"]["kind"] == "local"
-    except OrcaTimeout:
-        facts["running"] = "timeout"
-        problems.append("Orca did not answer in time")
-    except OrcaError:
-        facts["running"] = False
-        problems.append("Orca is installed but not running")
-    except (KeyError, TypeError, AttributeError):
-        problems.append("Orca answered `status` in an unexpected format")
-    if not facts["reachable"] and facts["running"] is True:
-        problems.append("the Orca runtime is not reachable")
-    if facts["local"] is False:
-        problems.append("Orca is remote")
-    if facts["reachable"] and facts["local"]:
-        try:
-            context = run(["agent-context"], timeout=budget(status_timeout))["commands"]
-            facts["missing_commands"] = missing_commands({c["command"]: set(c.get("flags", [])) for c in context})
-        except OrcaTimeout:
-            facts["missing_commands"] = "timeout"
-        except (FactoryError, KeyError, TypeError, AttributeError):
-            problems.append("Orca's `agent-context` could not be read")
-        if facts["missing_commands"] and facts["missing_commands"] != "timeout":
-            problems.append("this Orca lacks commands the Factory needs")
+    if _probe_version(facts, problems, min_version, budget(probe_timeout)):
+        _probe_status(facts, problems, budget(status_timeout))
+        _probe_context(facts, problems, budget(status_timeout))
     return {**facts, "problems": problems}
 
 
@@ -466,11 +487,15 @@ def accounts() -> dict[str, Any]:
         return {}
 
 
+def _is_number(value: Any) -> TypeGuard[int | float]:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _window(window: Any) -> dict[str, Any] | None:
-    if not isinstance(window, dict) or not isinstance(window.get("usedPercent"), int | float):
+    if not isinstance(window, dict) or not _is_number(window.get("usedPercent")):
         return None
     resets = window.get("resetsAt")
-    when = iso(resets / 1000) if isinstance(resets, int | float) and resets > 0 else None
+    when = iso(resets / 1000) if _is_number(resets) and resets > 0 else None
     return {"used_percent": window["usedPercent"], "resets_at": when}
 
 

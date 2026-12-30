@@ -120,24 +120,27 @@ def _pr_checks_raw(number: int, cwd: Path, timeout: float | None = None,
     return [c for c in json.loads(done.stdout.strip() or "[]") if c["name"] != EVIDENCE_STATUS]
 
 
+def _classify_checks(checks: list[dict[str, Any]]) -> tuple[str, list[str], list[str], list[str]]:
+    failed = [str(c["name"]) for c in checks if c.get("bucket") == "fail"]
+    cancelled = [str(c["name"]) for c in checks if c.get("bucket") == "cancel"]
+    # A bucket this code does not know is not proof of success.
+    pending = [str(c["name"]) for c in checks if c.get("bucket") not in ("pass", "skipping", "fail", "cancel")]
+    status = "failed" if (failed or cancelled) else "pending" if pending else "passed" if checks else "none"
+    return status, failed, cancelled, pending
+
+
 def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
     """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
     "pending": [names]}. A failed check wins over a pending one. swfactory's own mark is not CI."""
     checks = _pr_checks_raw(number, cwd, timeout, "name,bucket")
-    failed = [str(c["name"]) for c in checks if c["bucket"] in ("fail", "cancel")]
-    # A bucket this code does not know is not proof of success.
-    pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
-    status = "failed" if failed else "pending" if pending else "passed" if checks else "none"
-    return {"status": status, "failed": failed, "pending": pending}
+    status, failed, cancelled, pending = _classify_checks(checks)
+    return {"status": status, "failed": [*failed, *cancelled], "pending": pending}
 
 
 def pr_checks_detail(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
     """Detailed PR checks including links and `cancelled` separated from `failed`."""
     checks = _pr_checks_raw(number, cwd, timeout, "name,bucket,link,workflow")
-    failed = [str(c["name"]) for c in checks if c.get("bucket") == "fail"]
-    cancelled = [str(c["name"]) for c in checks if c.get("bucket") == "cancel"]
-    pending = [str(c["name"]) for c in checks if c.get("bucket") not in ("pass", "skipping", "fail", "cancel")]
-    status = "failed" if (failed or cancelled) else "pending" if pending else "passed" if checks else "none"
+    status, failed, cancelled, pending = _classify_checks(checks)
     return {"status": status, "failed": failed, "cancelled": cancelled, "pending": pending, "checks": checks}
 
 
@@ -267,7 +270,7 @@ def code_scanning_enabled(cwd: Path, timeout: float | None = NETWORK_TIMEOUT) ->
         setup = json.loads(_gh(["api", "repos/{owner}/{repo}/code-scanning/default-setup"], cwd, timeout))
         if isinstance(setup, dict) and setup.get("state") == "configured":
             return True
-        analyses = json.loads(_gh(["api", "repos/{owner}/{repo}/code-scanning/analyses?per_page=1"], cwd, timeout))
+        analyses = json.loads(_gh(["api", f"{CODE_SCANNING_ANALYSES}?per_page=1"], cwd, timeout))
     except FactoryError as exc:
         return False if _scanning_failure(exc) == "not_enabled" else None
     except ValueError:

@@ -11,17 +11,20 @@ from collections.abc import Iterator
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from swfactory.core.output import redact_secrets
 
 TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
                 "output_tokens", "reasoning_output_tokens", "total_tokens")
 EXEC_NAMES = {"exec", "shell", "exec_command", "functions.exec", "functions.exec_command"}
+REPEATED_LIMIT = 20
 # One branch per quote, with disjoint alternatives inside: overlapping ones backtrack exponentially.
 JS_COMMAND = re.compile(
     r"""tools\.exec_command\(\s*\{\s*cmd\s*:\s*(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>(?:[^'\\]|\\.)*)')(?=\s*[,}])""",
     re.DOTALL)
+_EXIT_CODE_RE = re.compile(r"(?m)^(?:Process exited with code|Exit code:)\s*(-?\d+)\s*$")
+_RUNNING_RE = re.compile(r"^(?:Script|Process) running\b")
 
 
 BAD: Any = object()  # what `jsonl` yields for a line that is not JSON
@@ -74,10 +77,10 @@ def outcome(value: Any) -> str:
         except ValueError:
             # A native execution summary precedes Output. Do not search the output itself.
             header = value.split("Output:", 1)[0]
-            match = re.search(r"(?m)^(?:Process exited with code|Exit code:)\s*(-?\d+)\s*$", header)
+            match = _EXIT_CODE_RE.search(header)
             if match:
                 return "success" if int(match[1]) == 0 else "failure"
-            if re.match(r"^(?:Script|Process) running\b", header):
+            if _RUNNING_RE.match(header):
                 return "pending"
             return "unknown"
     if isinstance(value, list):
@@ -111,6 +114,18 @@ def outcome(value: Any) -> str:
     return "unknown"
 
 
+def _is_nonneg_number(value: Any) -> TypeGuard[int | float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
+def _is_own_usage_event(row: dict[str, Any], event: dict[str, Any]) -> bool:
+    # Copied parent usage events precede the child's session creation.
+    if not row["parent"]:
+        return True
+    row_ts, event_ts = row.get("timestamp"), event.get("timestamp")
+    return bool(row_ts and event_ts and event_ts >= row_ts)
+
+
 def _sqlite_usage(home: Path, ids: set[str]) -> dict[str, dict[str, float]]:
     path = home / ".codex/state_5.sqlite"
     if not path.is_file() or not ids:
@@ -121,11 +136,13 @@ def _sqlite_usage(home: Path, ids: set[str]) -> dict[str, dict[str, float]]:
             rows = db.execute(f"SELECT id, tokens_used FROM threads WHERE id IN ({placeholders})", list(ids)).fetchall()
     except sqlite3.Error:
         return {}
-    return {str(sid): {"total_tokens": float(value)} for sid, value in rows
-            if type(value) in (int, float) and value >= 0}
+    return {str(sid): {"total_tokens": float(value)} for sid, value in rows if _is_nonneg_number(value)}
 
 
-def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, Any]:
+def _parse_codex_rollouts(
+    rows: list[dict[str, Any]], gaps: list[str],
+) -> tuple[Counter[str], dict[tuple[str, str], dict[str, Any]], dict[tuple[str, str], set[str]],
+           dict[str, dict[str, float]], int, int]:
     parents = {r["id"]: r["parent"] for r in rows}
 
     def root(sid: str) -> str:
@@ -178,24 +195,23 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
             elif kind == "token_count":
                 info = payload.get("info")
                 total = info.get("total_token_usage") if isinstance(info, dict) else None
-                # Copied parent usage events precede the child's session creation.
-                own = not row["parent"] or (row.get("timestamp") and event.get("timestamp")
-                                             and event["timestamp"] >= row["timestamp"])
-                if isinstance(total, dict) and own:
-                    latest_usage = {k: float(total[k]) for k in TOKEN_FIELDS
-                                    if type(total.get(k)) in (int, float) and total[k] >= 0}
-            elif kind == "turn.completed" and isinstance(payload.get("usage"), dict):
+                if isinstance(total, dict) and _is_own_usage_event(row, event):
+                    latest_usage = {k: float(total[k]) for k in TOKEN_FIELDS if _is_nonneg_number(total.get(k))}
+            elif (kind == "turn.completed" and isinstance(payload.get("usage"), dict)
+                  and _is_own_usage_event(row, event)):
                 # A per-turn usage event is additive; cumulative snapshots above replace it.
-                if row["parent"] and (not row.get("timestamp") or not event.get("timestamp")
-                                      or event["timestamp"] < row["timestamp"]):
-                    continue
                 for key_name in TOKEN_FIELDS:
                     value = payload["usage"].get(key_name)
-                    if type(value) in (int, float) and value >= 0:
+                    if _is_nonneg_number(value):
                         latest_usage[key_name] = latest_usage.get(key_name, 0) + value
         if latest_usage:
             usage[row["id"]] = latest_usage
+    return raw, calls, results, usage, broken, missing_ids
 
+
+def _merge_session_usage(
+    rows: list[dict[str, Any]], home: Path, usage: dict[str, dict[str, float]], gaps: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, float]]:
     sqlite_usage = _sqlite_usage(home, {r["id"] for r in rows})
     by_id = list({r["id"]: r for r in rows}.values())
     session_usage = []
@@ -215,7 +231,12 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
     if any(item["parent"] and item["tokens"] for item in session_usage):
         gaps.append("Codex child usage is reported per session, excluded from aggregate tokens "
                     "to avoid inherited totals")
+    return by_id, session_usage, tokens
 
+
+def _summarize_outcomes(
+    calls: dict[tuple[str, str], dict[str, Any]], results: dict[tuple[str, str], set[str]], gaps: list[str],
+) -> tuple[Counter[str], Counter[str], Counter[str], list[dict[str, Any]]]:
     unique: Counter[str] = Counter()
     unsupported: Counter[str] = Counter()
     counts: Counter[str] = Counter()
@@ -248,8 +269,6 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
                     "see unsupported_calls")
     if outcomes["unknown"] or outcomes["pending"]:
         gaps.append(f"Codex command outcomes: {outcomes['unknown']} unknown, {outcomes['pending']} pending")
-    if broken or missing_ids:
-        gaps.append(f"Codex evidence has {broken} malformed lines and {missing_ids} calls without ids")
     repeated = []
     for cmd in sorted(counts, key=lambda c: (-failures[c], -counts[c], c)):
         if counts[cmd] >= 2 or failures[cmd] or unknown[cmd]:
@@ -257,10 +276,19 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
             if unknown[cmd]:
                 item["unknown"] = unknown[cmd]
             repeated.append(item)
+    return unique, unsupported, outcomes, repeated[:REPEATED_LIMIT]
+
+
+def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, Any]:
+    raw, calls, results, usage, broken, missing_ids = _parse_codex_rollouts(rows, gaps)
+    by_id, session_usage, tokens = _merge_session_usage(rows, home, usage, gaps)
+    unique, unsupported, outcomes, repeated = _summarize_outcomes(calls, results, gaps)
+    if broken or missing_ids:
+        gaps.append(f"Codex evidence has {broken} malformed lines and {missing_ids} calls without ids")
     known = outcomes["success"] + outcomes["failure"]
     return {"sessions": len(by_id), "tool_calls": dict(unique),
             "raw_tool_calls": dict(raw), "duplicate_tool_records": sum(raw.values()) - sum(unique.values()),
-            "unsupported_calls": dict(unsupported), "repeated_failing_commands": repeated[:20],
+            "unsupported_calls": dict(unsupported), "repeated_failing_commands": repeated,
             "command_outcomes": {s: outcomes[s] for s in ("success", "failure", "unknown", "pending")},
             "tokens": tokens, "usage_by_session": session_usage,
             "token_scope": "reported root-session totals; child totals listed separately; not billed cost",

@@ -26,6 +26,9 @@ from typing import Any
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
 WINDOWS = sys.platform == "win32"
+# The file-lock primitive (msvcrt or fcntl) exists only on its own system: it follows the system really
+# running, which tests that patch `WINDOWS` to emulate the other one cannot change.
+_NATIVE_WINDOWS_LOCKS = WINDOWS
 # Characters that cmd.exe interprets inside the arguments of a .cmd/.bat file.
 BATCH_UNSAFE = set('\r\n"%^&|<>!')
 RETRY_SECONDS = 0.02
@@ -69,7 +72,7 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     is only a lock: nothing reads it, so Windows' mandatory byte locks get in nobody's way."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        if WINDOWS:
+        if _NATIVE_WINDOWS_LOCKS:
             while True:
                 try:
                     _win_lock(handle)
@@ -95,7 +98,7 @@ def try_lock(path: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         held = True
-        if WINDOWS:
+        if _NATIVE_WINDOWS_LOCKS:
             try:
                 _win_lock(handle)
             except OSError:

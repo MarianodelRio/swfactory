@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters.agents import antigravity as antigravity_adapter
+from swfactory.adapters.agents import base
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core.output import redact_secrets
@@ -197,38 +198,13 @@ def antigravity_evidence(task_runs: list[RunRecord], gaps: list[str]) -> dict[st
 # --- Claude Code sessions --------------------------------------------------------------------------
 
 
-def claude_evidence(home: Path, workspace: Path, gaps: list[str],
-                     registered: Sequence[TaskSession], folders: list[Path]) -> dict[str, Any]:
-    roots, subagent_files = claude_adapter.Claude().session_files(home, workspace, registered, gaps, folders=folders)
-
-    tally = Tally(damaged=[])
-    tool_calls, command_counts, command_failures = tally.tool_calls, tally.command_counts, tally.command_failures
-    raw_calls, pending, damaged, errors = tally.raw_calls, tally.pending, tally.damaged, tally.errors
+def _summarize_claude_tokens(
+    total_files: int, root_costs: dict[Path, dict[str, Any]], origin: dict[Path, Path],
+    facts: dict[Path, dict[str, Any]], usage_only: dict[str, float], files_usage_only: int,
+    root_cost_files: int, child_costs: list[dict[str, Any]], gaps: list[str],
+) -> dict[str, Any]:
     cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
-    usage_only: dict[str, float] = {}
-    files_usage_only = 0
-    root_cost_files = 0
-    child_costs: list[dict[str, Any]] = []
-    facts = {path: claude_facts(path) for path in roots}
-    continues, origin = chains(facts)
-    root_costs: dict[Path, dict[str, Any]] = {}
-    for path in [*roots, *subagent_files]:
-        family = path.parent.parent.name if path in subagent_files else origin.get(path, path).stem
-        file_cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
-        has_cost_state, file_usage = parse_claude_transcript(path, tally, file_cost, family)
-        if has_cost_state:
-            if path in subagent_files:
-                child_costs.append({"file": str(path), **file_cost})
-            else:
-                root_cost_files += 1
-                root_costs[path] = file_cost
-        else:
-            files_usage_only += 1
-            for key, value in file_usage.items():
-                usage_only[key] = usage_only.get(key, 0) + value
-
-    winners = max_chain_costs({p: c["cost_usd"] for p, c in root_costs.items()}, origin, facts, gaps)
-    for path in winners:
+    for path in max_chain_costs({p: c["cost_usd"] for p, c in root_costs.items()}, origin, facts, gaps):
         file_cost = root_costs[path]
         cost["cost_usd"] += file_cost["cost_usd"]
         for model, values in file_cost["models"].items():
@@ -236,8 +212,8 @@ def claude_evidence(home: Path, workspace: Path, gaps: list[str],
             for key, value in values.items():
                 target[key] = target.get(key, 0) + value
 
-    files_with_cost_state = len(roots) + len(subagent_files) - files_usage_only
-    if (roots or subagent_files) and files_usage_only:
+    files_with_cost_state = total_files - files_usage_only
+    if total_files and files_usage_only:
         if files_with_cost_state:
             gaps.append(
                 f"{files_usage_only} of {files_with_cost_state + files_usage_only} Claude session/subagent files "
@@ -250,13 +226,53 @@ def claude_evidence(home: Path, workspace: Path, gaps: list[str],
             )
 
     if root_cost_files:
-        tokens = {**cost, "files_with_cost_state": files_with_cost_state}
+        tokens: dict[str, Any] = {**cost, "files_with_cost_state": files_with_cost_state}
         if files_usage_only:
             tokens["files_usage_only"] = files_usage_only
             tokens["usage_only_tokens"] = usage_only
     else:
         tokens = {"estimated_from_usage": True, **usage_only}
+    if child_costs:
+        tokens["subagent_cost_states"] = child_costs
+    tokens["scope"] = "reported root-session totals; not a complete provider bill"
+    return tokens
 
+
+def claude_evidence(home: Path, workspace: Path, gaps: list[str],
+                     registered: Sequence[TaskSession], folders: list[Path]) -> dict[str, Any]:
+    roots, subagent_list = claude_adapter.Claude().session_files(home, workspace, registered, gaps, folders=folders)
+    subagent_files = set(subagent_list)
+
+    tally = Tally(damaged=[])
+    tool_calls, command_counts, command_failures = tally.tool_calls, tally.command_counts, tally.command_failures
+    raw_calls, pending, damaged, errors = tally.raw_calls, tally.pending, tally.damaged, tally.errors
+    usage_only: dict[str, float] = {}
+    files_usage_only = 0
+    root_cost_files = 0
+    child_costs: list[dict[str, Any]] = []
+    # Each root transcript is read twice (facts, then events) rather than kept in memory: they can be large.
+    facts = {path: claude_facts(path) for path in roots}
+    continues, origin = chains(facts)
+    root_costs: dict[Path, dict[str, Any]] = {}
+    all_files = [*roots, *subagent_list]
+    for path in all_files:
+        is_subagent = path in subagent_files
+        family = path.parent.parent.name if is_subagent else origin.get(path, path).stem
+        file_cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
+        has_cost_state, file_usage = parse_claude_transcript(path, tally, file_cost, family)
+        if has_cost_state:
+            if is_subagent:
+                child_costs.append({"file": str(path), **file_cost})
+            else:
+                root_cost_files += 1
+                root_costs[path] = file_cost
+        else:
+            files_usage_only += 1
+            for key, value in file_usage.items():
+                usage_only[key] = usage_only.get(key, 0) + value
+
+    tokens = _summarize_claude_tokens(len(all_files), root_costs, origin, facts, usage_only,
+                                      files_usage_only, root_cost_files, child_costs, gaps)
     for cmd in pending.values():
         command_counts[cmd] += 1
     if pending:
@@ -264,9 +280,6 @@ def claude_evidence(home: Path, workspace: Path, gaps: list[str],
     if child_costs:
         gaps.append("Claude child cost states are listed separately; their overlap with root costs is unknown")
     gaps.extend(damaged)
-    tokens["scope"] = "reported root-session totals; not a complete provider bill"
-    if child_costs:
-        tokens["subagent_cost_states"] = child_costs
     return {
         "raw_tool_calls": dict(raw_calls),
         "duplicate_tool_records": sum(raw_calls.values()) - sum(tool_calls.values()),
@@ -276,7 +289,7 @@ def claude_evidence(home: Path, workspace: Path, gaps: list[str],
                      **({} if p in subagent_files else
                         {"start": facts[p]["start"], "end": facts[p]["end"],
                          **({"continues": continues[p].stem} if p in continues else {})})}
-                    for p in [*roots, *subagent_files]],
+                    for p in all_files],
         "swfactory_errors": {command: dict(codes) for command, codes in errors.items()} if roots else None,
         "swfactory_errors_ambiguous": ({command: dict(codes) for command, codes in tally.ambiguous.items()}
                                        if roots else None),
@@ -301,17 +314,25 @@ def parse_claude_transcript(
     entry was found, and this file's own per-message usage (meaningful only when it wasn't — a file
     with a cost-state entry has its cost added to `cost` instead, never both, to avoid double-counting).
     Any unreadable or malformed line is skipped, never raised."""
+    try:
+        stream: Iterator[Any] | None = jsonl(path)
+    except OSError:
+        stream = None
+    return _parse_claude_events(stream, path.name, tally, cost, family)
+
+
+def _parse_claude_events(
+    stream: Iterator[Any] | list[Any] | None, filename: str, tally: Tally, cost: dict[str, Any], family: str,
+) -> tuple[bool, dict[str, float]]:
     damaged = tally.damaged
+    if stream is None:
+        damaged.append(f"cannot read Claude file {filename}")
+        return False, {}
     last_cost_state: dict[str, Any] | None = None
     file_usage: dict[str, float] = {}
-    try:
-        stream = jsonl(path)
-    except OSError:
-        damaged.append(f"cannot read Claude file {path.name}")
-        return False, {}
     for event in stream:
         if event is BAD:
-            damaged.append(f"malformed line in Claude file {path.name}")
+            damaged.append(f"malformed line in Claude file {filename}")
             continue
         if not isinstance(event, dict):
             continue
@@ -323,14 +344,14 @@ def parse_claude_transcript(
             content = message.get("content") if isinstance(message, dict) else None
             if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_use"
                                                  and not b.get("id") for b in content):
-                damaged.append(f"Claude file {path.name} has calls without ids; deduplication is partial")
+                damaged.append(f"Claude file {filename} has calls without ids; deduplication is partial")
             _accumulate_assistant(event, tally, file_usage, family)
         elif etype == "user":
             _accumulate_user_result(event, tally, family)
     if last_cost_state is not None:
-        if (type(last_cost_state.get("totalCostUSD")) not in (int, float)
+        if (not base.is_number(last_cost_state.get("totalCostUSD"))
                 or last_cost_state.get("hasUnknownModelCost")):
-            damaged.append(f"Claude file {path.name} has incomplete cost-state data")
+            damaged.append(f"Claude file {filename} has incomplete cost-state data")
             return False, file_usage
         _accumulate_cost_state(last_cost_state, cost)
         return True, {}
@@ -339,7 +360,7 @@ def parse_claude_transcript(
 
 def _accumulate_cost_state(event: dict[str, Any], cost: dict[str, Any]) -> None:
     total = event.get("totalCostUSD")
-    if isinstance(total, int | float):
+    if base.is_number(total):
         cost["cost_usd"] += total
     usage_by_model = event.get("modelUsage")
     if not isinstance(usage_by_model, dict):
@@ -351,7 +372,7 @@ def _accumulate_cost_state(event: dict[str, Any], cost: dict[str, Any]) -> None:
         for key in ("inputTokens", "outputTokens", "thinkingTokens", "cacheReadInputTokens",
                     "cacheCreationInputTokens", "costUSD"):
             value = usage.get(key)
-            if isinstance(value, int | float):
+            if base.is_number(value):
                 entry[key] = entry.get(key, 0) + value
 
 
@@ -407,15 +428,12 @@ def _accumulate_user_result(event: dict[str, Any], tally: Tally, family: str) ->
         _note_errors(command, text, tally.errors, tally.ambiguous)
 
 
-def claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
-    """What one Claude transcript says about itself: when it ran, its first prompt, the skills it
-    used, the leading message ids (to tell a resumed session) and, given the checkout `root`, the
-    Factory files it edited there."""
+def _extract_claude_facts(events: Iterator[dict[str, Any]], root: Path | None = None) -> dict[str, Any]:
     start = end = prompt = None
     skills: list[str] = []
     files: set[str] = set()
     ids: list[str] = []
-    for event in _events(path):
+    for event in events:
         if isinstance(event.get("timestamp"), str):
             start, end = start or event["timestamp"], event["timestamp"]
         kind = event.get("type")
@@ -439,6 +457,13 @@ def claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
                 elif root and block.get("name") in EDIT_TOOLS and (rel := _factory_file(args.get("file_path"), root)):
                     files.add(rel)
     return {"start": start, "end": end, "prompt": prompt, "skills": skills, "files": sorted(files), "ids": ids}
+
+
+def claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
+    """What one Claude transcript says about itself: when it ran, its first prompt, the skills it
+    used, the leading message ids (to tell a resumed session) and, given the checkout `root`, the
+    Factory files it edited there."""
+    return _extract_claude_facts(_events(path), root)
 
 
 def _factory_file(value: Any, root: Path) -> str | None:

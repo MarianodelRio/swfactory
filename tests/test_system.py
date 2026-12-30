@@ -146,8 +146,9 @@ def test_exclusive_lock_lets_one_holder_at_a_time(tmp_path):
     assert overlaps == [1] * 5
 
 
-def test_locks_follow_host_os_when_sys_platform_is_patched(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin" if os.name == "nt" else "win32")
+def test_locks_follow_host_os_when_windows_flag_is_patched(tmp_path, monkeypatch):
+    # Tests patch `system.WINDOWS` to emulate the other platform; the lock primitive must not follow it.
+    monkeypatch.setattr(system, "WINDOWS", os.name != "nt")
     lock = tmp_path / "patched.mutex"
     with system.exclusive_lock(lock):
         with system.try_lock(tmp_path / "other.mutex") as acquired:
