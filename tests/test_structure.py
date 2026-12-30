@@ -609,7 +609,6 @@ def test_pilot_safety_boundaries() -> None:
         "app.task.merges",
         "app.task.cleanup",
         "app.task.finish",
-        "app.agents.replies",
         "app.agents.run_control",
     }
     for rel_name in ("pilot/pilot", "pilot/facts", "pilot/actions"):

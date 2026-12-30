@@ -94,10 +94,11 @@ def _prepare_ci_rework(task_id: str, record: State, ctx: Context) -> dict[str, A
     )
     head = git.head(task_context.workspace_path(record)) or ""
     return {"feedback": feedback, "head": head, "checks": checks_names, "log": rel_log,
-            "urls": [entry["url"] for entry in logs]}
+            "log_path": str(log_file.resolve()), "urls": [entry["url"] for entry in logs]}
 
 
-def rework(task_id: str, feedback: str, ctx: Context, *, ci: bool = False) -> tuple[dict[str, Any], list[str]]:
+def rework(task_id: str, feedback: str, ctx: Context, *, ci: bool = False,
+           keep_run: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """The person reviewed a finished (`to_merge`) task and requests changes (or `--ci` triggers
     one automatic fix for failed GitHub Actions CI): close the last attempt, open a new one with
     its claim and return the task to `in_progress`, in the same workspace and branch."""
@@ -114,10 +115,11 @@ def rework(task_id: str, feedback: str, ctx: Context, *, ci: bool = False) -> tu
             raise FactoryError("publish_running", f"{task_id} is being published, merged or reworked",
                                EXIT_PRECONDITION,
                                next=f"wait for it to finish, then check it with swfactory task show {task_id}")
-        return _rework(task_id, feedback, ctx, ci)
+        return _rework(task_id, feedback, ctx, ci, keep_run=keep_run)
 
 
-def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[str, Any], list[str]]:
+def _rework(task_id: str, feedback: str, ctx: Context, ci: bool,
+            *, keep_run: str | None = None) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
     warnings = task_merges.record_merges(ctx)
     record = ctx.store.read_task(task_id) or record
@@ -133,7 +135,8 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
         feedback = ci_meta["feedback"]
     number = len(record["attempts"]) + 1
     ctx.store.create_claim(task_id, number)
-    live_run = (os.environ.get(runs.RUN_VARIABLE) or "").strip() if ci else ""
+    caller_run = (os.environ.get(runs.RUN_VARIABLE) or "").strip() if ci else ""
+    kept_run = keep_run or caller_run
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "request changes on")
@@ -147,9 +150,9 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
         last["result"] = "rework"
         inherited = {key: last.get(key) for key in task_launch.AGENT_CHOICES}
         new_attempt: dict[str, Any] = {**task_context.new_attempt(number), **inherited, "inherited": True}
-        if live_run:
-            new_attempt["run"] = live_run
-            if live_run == last.get("run") and last.get("terminal"):
+        if kept_run:
+            new_attempt["run"] = kept_run
+            if kept_run == last.get("run") and last.get("terminal"):
                 new_attempt["terminal"] = last["terminal"]
         state["attempts"].append(cast(Attempt, new_attempt))
         rounds = state.get("rework") or []
@@ -177,17 +180,23 @@ def _rework(task_id: str, feedback: str, ctx: Context, ci: bool) -> tuple[dict[s
         ctx.store.release_claim(task_id)
         raise
     if ci:
-        task_cleanup.retire_idle_agents(ctx.store.root, task_id)
+        task_cleanup.retire_idle_agents(ctx.store.root, task_id, exclude=(keep_run,) if keep_run else ())
     warnings += task_cards.card(task, updated, ctx)
-    next_step = ("fix the failing checks, verify, review, and finish/publish" if live_run
-                 else f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
-                      "the new lead reads the feedback")
+    if ci:
+        caller_is_lead = bool(caller_run and caller_run == previous.get("run"))
+        next_step = ("fix the failing checks in this session, verify, review, and finish/publish"
+                     if caller_is_lead
+                     else "continue fixing the failing checks in this session if you are the task's lead; "
+                          "otherwise the person or Autopilot will launch it")
+    else:
+        next_step = (f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
+                     "the new lead reads the feedback")
     data: dict[str, Any] = {"task": task_id, "state": "in_progress", "attempt": number,
                             "round": len(updated["rework"]),
                             "previous": {k: previous.get(k) for k in task_launch.AGENT_CHOICES},
                             "next_step": next_step}
     if ci_meta is not None and "ci_fix" in updated:
-        data["ci_fix"] = updated["ci_fix"]
+        data["ci_fix"] = {**updated["ci_fix"], "log_path": ci_meta["log_path"]}
     return data, warnings
 
 
