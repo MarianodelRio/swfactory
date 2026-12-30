@@ -22,7 +22,7 @@ from swfactory.adapters import git, runner
 from swfactory.app import task_context, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, redact_secrets
 from swfactory.store import config, locks, workspace_numbers
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
@@ -79,7 +79,7 @@ def workspace_env(cwd: Path, ctx: Context, cfg: dict[str, Any], task_id: str | N
 
 def announce(line: str) -> None:
     """Tell whoever is waiting where to follow the output; stdout is left to the result."""
-    print(mask_secrets(line), file=sys.stderr, flush=True)
+    print(redact_secrets(line), file=sys.stderr, flush=True)
 
 
 def untracked_warning(untracked: list[str]) -> list[str]:
@@ -126,7 +126,7 @@ def require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list
     if reason is not None:
         outcome = f"not run: {reason}"
     message = f"the environment is not ready (`{command}` failed): start it, then verify again"
-    raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
+    raise FactoryError("environment_not_ready", redact_secrets(message), EXIT_PRECONDITION,
                        details(f"command: {command}\n{outcome}\n"),
                        next="tell the person, with this output; never start shared services from the task's worktree")
 
@@ -153,7 +153,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     heavy = [(n, name, check) for n, name, check in to_run if check.get("slot") is not False]
     slots = config.verify_slots(cfg)
     if to_run:
-        require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
+        require_ready(cfg, cwd, lambda report: [redact_secrets(report)[-workspaces.OUTPUT_CHARS:]], env=ws_env)
     folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
     keep = False
     try:
@@ -180,7 +180,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                 for number, name, check in heavy:
                     log = folder / f"check-{number}.txt"
                     note = "not run: skipped because a light check failed"
-                    log.write_text(mask_secrets(f"command: {check['command']}\n{note}\n"), encoding="utf-8")
+                    log.write_text(redact_secrets(f"command: {check['command']}\n{note}\n"), encoding="utf-8")
                     results[name] = {"command": check["command"], "status": "not_run", "output": note,
                                      "seconds": 0.0, "log": str(log)}
                     keep = True

@@ -24,7 +24,7 @@ from swfactory.adapters import git, runner
 from swfactory.app import workspaces
 from swfactory.app.init import facts
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, redact_secrets
 from swfactory.store import config, paths, workspace_numbers
 from swfactory.store import trial as records
 
@@ -151,7 +151,7 @@ def _run_setup(checkout: Path, main_checkout: Path, cfg: dict[str, Any], workspa
     late = ""
     if done.exit_code is None:
         late = f"\nthe setup hook did not finish in {minutes} minute{'s' if minutes != 1 else ''}"
-    return {"status": "failed", "output": mask_secrets(done.output + late)[-OUTPUT_CHARS:]}
+    return {"status": "failed", "output": redact_secrets(done.output + late)[-OUTPUT_CHARS:]}
 
 
 def _copy(pending: list[str], source: Path, target: Path, warnings: list[str]) -> list[str]:
@@ -184,7 +184,7 @@ def _run_checks(main_checkout: Path, cfg: dict[str, Any], root: Path,
             ready = _execute("ready", command, root, Path(folder) / "ready.txt", READY_MINUTES, ws_env)
         for number, (name, check) in enumerate(cfg["checks"].items(), start=1):
             if ready and ready["status"] != "passed":
-                entry = {"command": mask_secrets(check["command"]), "status": "not_run", "seconds": 0.0,
+                entry = {"command": redact_secrets(check["command"]), "status": "not_run", "seconds": 0.0,
                          "busy_cores": None, "peak_memory_mb": None,
                          "output": "the environment is not ready (`[verify] ready` failed)"}
             else:
@@ -263,14 +263,14 @@ def _execute(name: str, check: config.Check, root: Path, log: Path, minutes: int
             sampler.join()
     end_sample = _read_proc() if start_sample is not None else None
     busy_cores, peak_memory_mb = _summarize_resources(start_sample, samples, end_sample)
-    return {"command": mask_secrets(check["command"]), "status": "timed_out" if done.timed_out else done.status,
+    return {"command": redact_secrets(check["command"]), "status": "timed_out" if done.timed_out else done.status,
             "seconds": round(time.monotonic() - started, 1),
             "busy_cores": busy_cores, "peak_memory_mb": peak_memory_mb,
             "output": "" if done.status == "passed" else done.output[-OUTPUT_CHARS:]}
 
 
 def _announce(line: str) -> None:
-    print(mask_secrets(line), file=sys.stderr, flush=True)
+    print(redact_secrets(line), file=sys.stderr, flush=True)
 
 
 def _remove(name: str, workspace: dict[str, str], checkout: Path, main_checkout: Path,
@@ -289,7 +289,7 @@ def _remove(name: str, workspace: dict[str, str], checkout: Path, main_checkout:
         if git.ref_exists(f"refs/heads/{workspace['branch']}", main_checkout):
             git.delete_branch(workspace["branch"], main_checkout)
     except FactoryError as exc:
-        warnings.append(mask_secrets(f"the trial workspace {name} was not removed, remove it with "
+        warnings.append(redact_secrets(f"the trial workspace {name} was not removed, remove it with "
                                      f"`git worktree remove --force {path}`: {exc.message}"))
     return warnings
 

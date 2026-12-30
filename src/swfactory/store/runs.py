@@ -5,7 +5,7 @@ launcher (`supervisor/launcher.py`), the hook sink (`swfactory agent-event`) and
 who runs where, the wrapper and child processes, how it ended, what the agent is doing now. It
 holds the control token of the launcher, so the file is private to the user (mode 0600, where the
 OS has modes). One lock per run makes the writers take turns; every string goes through
-`mask_secrets`.
+`redact_secrets`.
 
 Raises FactoryError with these codes:
 - run_not_found (EXIT_PRECONDITION): no record has that id.
@@ -28,7 +28,7 @@ from typing import Any, cast
 
 from swfactory.core import clock, system
 from swfactory.core.clock import now as now
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.domain.records import (
     RunAgentState,
     RunRecord,
@@ -72,7 +72,7 @@ def root_from_env() -> Path | None:
 
 def short(text: object, limit: int = MESSAGE_LIMIT) -> str:
     """`text` masked and cut to `limit` characters (a message shown on the board)."""
-    text = mask_secrets(str(text))
+    text = redact_secrets(str(text))
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -88,7 +88,7 @@ def _path(root: Path, run_id: str) -> Path:
 
 def _mask(value: Any) -> Any:
     if isinstance(value, str):
-        return mask_secrets(value)
+        return redact_secrets(value)
     if isinstance(value, dict):
         return {key: _mask(item) for key, item in value.items()}
     if isinstance(value, list):

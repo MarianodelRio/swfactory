@@ -9,7 +9,7 @@ from typing import Any
 from swfactory.app.agents import tokens
 from swfactory.app.design import design
 from swfactory.app.task_context import Context
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.domain import design_model, design_parse
 from swfactory.store import designs
 from swfactory.store.state import TaskStore
@@ -25,15 +25,15 @@ def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
     meta = designs.read_change_meta(folder)
     text = meta.text or ""
     title = design_parse.TITLE.search(text)
-    return {"id": change_id, "title": mask_secrets(title.group(1).strip()) if title else change_id,
-            "markdown": mask_secrets(text),
+    return {"id": change_id, "title": redact_secrets(title.group(1).strip()) if title else change_id,
+            "markdown": redact_secrets(text),
             "digest": meta.digest,  # what `approve` compares with
             "summary": design_summary(text)}
 
 
 def _line(value: Any, limit: int) -> str:
     plain = re.sub(r"[`*_]", "", " ".join(str(value).split()))
-    return mask_secrets(plain if len(plain) <= limit else plain[:limit - 1].rstrip() + "…")
+    return redact_secrets(plain if len(plain) <= limit else plain[:limit - 1].rstrip() + "…")
 
 
 def design_summary(text: str) -> dict[str, Any] | None:

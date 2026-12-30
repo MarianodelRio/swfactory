@@ -20,7 +20,7 @@ import yaml
 
 from swfactory.adapters import git
 from swfactory.adapters import github as github_adapter
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, redact_secrets
 
 STACKS = ("python", "node", "go", "rust")
 MAX_DEPTH = 3  # folders below the root where a manifest is still looked for
@@ -76,8 +76,8 @@ def commands(root: Path, found: list[dict[str, Any]]) -> list[dict[str, str]]:
                 entries = [("npm", name, command) for name, command in package_scripts(where)]
             else:
                 continue
-            result += [{"path": project["path"], "tool": tool, "name": mask_secrets(name),
-                        "command": mask_secrets(command)} for tool, name, command in entries]
+            result += [{"path": project["path"], "tool": tool, "name": redact_secrets(name),
+                        "command": redact_secrets(command)} for tool, name, command in entries]
     return result
 
 
@@ -111,11 +111,11 @@ def _sub_mapping(data: dict[Any, Any], key: str) -> dict[Any, Any]:
 
 
 def _error(exc: Exception) -> str:
-    return mask_secrets(" ".join(str(exc).split()))
+    return redact_secrets(" ".join(str(exc).split()))
 
 
 def _text(value: Any) -> str | None:
-    return None if value is None else mask_secrets(str(value))
+    return None if value is None else redact_secrets(str(value))
 
 
 def ci_jobs(root: Path) -> list[dict[str, Any]]:
@@ -144,7 +144,7 @@ def _job(key: str, job: Any) -> dict[str, Any]:
     for step in steps if isinstance(steps, list) else []:
         script = step.get("run") if isinstance(step, dict) else None
         if isinstance(script, str) and script.strip():
-            runs.append(mask_secrets(script.strip().splitlines()[0]))
+            runs.append(redact_secrets(script.strip().splitlines()[0]))
     return {
         "id": key,
         "name": _text(job.get("name")),
@@ -213,7 +213,7 @@ def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:
             "required_checks": None,
         }
     except FactoryError as exc:
-        return None, mask_secrets(exc.message)
+        return None, redact_secrets(exc.message)
     except (ValueError, KeyError, TypeError, AttributeError):
         return None, "gh gave an answer swfactory does not understand"
     # The rules endpoint can be refused (a private repository on some plans): keep the rest.
@@ -224,7 +224,7 @@ def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:
             check["context"] for rule in rules if rule["type"] == "required_status_checks"
             for check in rule["parameters"]["required_status_checks"]))
     except FactoryError as exc:
-        return found, f"the rules of {branch} could not be read: {mask_secrets(exc.message)}"
+        return found, f"the rules of {branch} could not be read: {redact_secrets(exc.message)}"
     except (ValueError, KeyError, TypeError, AttributeError):
         return found, f"the rules of {branch} could not be read: gh gave an answer swfactory does not understand"
     return found, None

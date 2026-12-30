@@ -31,7 +31,7 @@ Shared primitives; imports only the standard library (and sideways within `core/
 - `core/clock.py` — UTC time format of everything stored or shown (`now`, `iso`, `parse`).
 - `core/file_policy.py` — shared scope/freshness policy for project memory.
 - `core/languages.py` — supported board/artifact languages (`LANGUAGES`, `board_language`, `say`).
-- `core/output.py` — JSON envelope, exit codes, human formatting, compact projection (`Compact`, `--full`), and `mask_secrets`.
+- `core/output.py` — JSON envelope, exit codes, human formatting, compact projection (`Compact`, `--full`), and `redact_secrets`.
 - `core/system.py` — platform differences (locks, atomic replace, finding/running programs, paths, process liveness by pid and start time, PowerShell quoting).
 
 ### `domain/` (layer 1)

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NamedTuple, TextIO
 
 from swfactory.core import system
-from swfactory.core.output import mask_secrets
+from swfactory.core.output import redact_secrets
 
 SECONDS_PER_MINUTE = 60
 POLL_SECONDS = 0.1  # short waits keep Ctrl-C working on Windows
@@ -83,7 +83,7 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
 def _remask(log: Path) -> None:
     """The log was masked line by line as it arrived; mask it again as a whole (a key spans lines)."""
     try:
-        log.write_text(mask_secrets(log.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+        log.write_text(redact_secrets(log.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
     except OSError:
         pass
 
@@ -94,7 +94,7 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
     done = threading.Lock()  # held while writing, so nothing is written after we stop listening
     listening = True
     with log.open("w", encoding="utf-8") as handle:
-        handle.write(mask_secrets(f"{header}\n--- output ---\n"))
+        handle.write(redact_secrets(f"{header}\n--- output ---\n"))
         handle.flush()
 
         def read(stream: TextIO) -> None:
@@ -102,7 +102,7 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
                 with done:
                     if not listening:
                         return
-                    handle.write(mask_secrets(line))
+                    handle.write(redact_secrets(line))
                     handle.flush()
 
         assert process.stdout is not None
@@ -134,8 +134,8 @@ def _wait(process: subprocess.Popen[str], reader: threading.Thread, deadline: fl
 
 
 def _not_run(log: Path, header: str, reason: str) -> Run:
-    log.write_text(mask_secrets(f"{header}not run: {reason}\n"), encoding="utf-8")
-    return Run("not_run", mask_secrets(reason))
+    log.write_text(redact_secrets(f"{header}not run: {reason}\n"), encoding="utf-8")
+    return Run("not_run", redact_secrets(reason))
 
 
 def run_capture(command: list[str] | str, cwd: Path, timeout: float) -> tuple[int, str] | None:

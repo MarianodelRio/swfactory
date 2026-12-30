@@ -33,7 +33,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Critical rules
 
 - Change `.factory/state/` only through the `swfactory` CLI — never hand-edit task state.
-- Every write goes through `mask_secrets`; never log or print raw session/task content unmasked.
+- Every write goes through `redact_secrets`; never log or print raw session/task content unmasked.
 - `adapters/git.py`/`adapters/github.py`/`adapters/orca.py` are the only modules that run `git`/`gh`/`orca`, and `adapters/terminals.py`
   the only one that runs terminal programs (wt, gnome-terminal, osascript, xdotool...); always with argument
   lists, never a shell string, and `orca`/`gh` always with `--json`.

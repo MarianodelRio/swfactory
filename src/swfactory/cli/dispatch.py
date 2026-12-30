@@ -18,8 +18,8 @@ from swfactory.core.output import (
     FactoryError,
     compact,
     error_envelope,
-    mask_secrets,
     ok_envelope,
+    redact_secrets,
     render,
 )
 
@@ -232,7 +232,7 @@ def _emit(envelope: dict[str, Any], as_json: bool, code: int,
     else:
         text = render(envelope, as_json)
     try:
-        print(mask_secrets(text), file=stream)  # every error message too: git's stderr may carry a remote URL
+        print(redact_secrets(text), file=stream)  # every error message too: git's stderr may carry a remote URL
     except BrokenPipeError:  # `swfactory ... | head`: the reader left, nothing to report
         pass
     return code

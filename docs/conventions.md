@@ -8,7 +8,7 @@
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
 - `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.
-- Every value written to `.factory/state/` goes through `mask_secrets` (`core/output.py`).
+- Every value written to `.factory/state/` goes through `redact_secrets` (`core/output.py`).
 
 ## Tests
 

@@ -17,7 +17,7 @@ from swfactory.app.task import catalog as task_catalog
 from swfactory.app.task import landing
 from swfactory.app.task_context import Context
 from swfactory.core import system
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets, report_error
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, redact_secrets, report_error
 from swfactory.domain.records import DeployEntry, DeployStatus
 from swfactory.store import config
 from swfactory.store.state import State, now
@@ -53,7 +53,7 @@ def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
         if exc.code == "gh_unavailable":  # no `gh` at all: the factory works without CI
             return None
         report_error("ci", exc.message, n=pull_request["number"])
-        return {"status": "unreadable", "error": mask_secrets(exc.message), "failed": [], "pending": []}
+        return {"status": "unreadable", "error": redact_secrets(exc.message), "failed": [], "pending": []}
 
 
 def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: Mapping[str, Any]) -> dict[str, Any]:

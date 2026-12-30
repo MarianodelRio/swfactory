@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core.languages import Said, say
-from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, redact_secrets
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
 
@@ -72,7 +72,7 @@ def attribute(step: dict[str, Any], by: Any, provider: str | None) -> None:
 def _value(value: Any) -> str:
     """One masked word: masked before the cut (a cut secret would not match), no spaces or line breaks."""
     text = value if isinstance(value, str) else json.dumps(value)
-    return "".join(c if c.isprintable() and not c.isspace() else "_" for c in mask_secrets(text))[:VALUE_LIMIT]
+    return "".join(c if c.isprintable() and not c.isspace() else "_" for c in redact_secrets(text))[:VALUE_LIMIT]
 
 
 def log_action(log: Path, path: str, body: dict[str, Any], status: int, code: str | None) -> None:
@@ -81,14 +81,14 @@ def log_action(log: Path, path: str, body: dict[str, Any], status: int, code: st
     words = [now(), "action", "POST", path, *(f"{k}={_value(body[k])}" for k in LOGGED_KEYS if k in body),
              f"status={status}", f"code={code}" if code else ("ok" if status < 400 else "failed")]
     with contextlib.suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as file:
-        file.write(mask_secrets(" ".join(words)) + "\n")
+        file.write(redact_secrets(" ".join(words)) + "\n")
 
 
 def log_failure(state_dir: Path, job: str, detail: str, **params: Any) -> bool:
     """Log a background board warning/error once: masked, with the job's name in `board.log` and as
     a plain sentence in `pilot-log.jsonl`."""
     detail = store_pilot.clean_line(detail) or ""
-    line = mask_secrets(" ".join([job, *(str(v) for v in params.values())]) + f": {detail}")
+    line = redact_secrets(" ".join([job, *(str(v) for v in params.values())]) + f": {detail}")
     key = (str(state_dir), line)
     with _seen_lock:
         if key in _seen_failures:

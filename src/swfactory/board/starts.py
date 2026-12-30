@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.app.task_context import Context
-from swfactory.core.output import EXIT_CONFLICT, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_CONFLICT, FactoryError, redact_secrets
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import now
 
@@ -47,7 +47,7 @@ def end_start(state_dir: Path, task_id: str, error: FactoryError | None = None) 
         if error is None or error.code in ("task_claimed", "task_not_ready", "task_not_found"):
             _starts.pop(key, None)
         else:
-            _starts[key] = {"failed": {"reason": mask_secrets(error.message), "at": now()}}
+            _starts[key] = {"failed": {"reason": redact_secrets(error.message), "at": now()}}
 
 
 def starting_ids(state_dir: Path) -> set[str]:

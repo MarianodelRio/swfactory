@@ -10,7 +10,7 @@ from typing import Any
 
 from swfactory.board import audit as board_audit
 from swfactory.core.languages import Said, say
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.store.state import TaskStore
 
 TIMELINE_EVENT_LIMIT = 500
@@ -339,5 +339,5 @@ def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
         notice = say("Older events not shown")
         result["notice"] = notice["text"]
         result["notice_msg"] = notice["msg"]
-    masked: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
+    masked: dict[str, Any] = json.loads(redact_secrets(json.dumps(result)))
     return masked

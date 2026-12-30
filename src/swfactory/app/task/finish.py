@@ -23,7 +23,7 @@ from swfactory.app.task import freshness
 from swfactory.app.task import publish as task_publish
 from swfactory.app.task_context import Context
 from swfactory.core import file_policy
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, redact_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
@@ -116,7 +116,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     out_of_scope = _outside_scope(task, changed_files, cfg)
     commits = git.branch_commits(base, cwd)
     behind = git.behind(base, cwd)
-    clean_summary = mask_secrets(summary.strip()) if summary and summary.strip() else ""
+    clean_summary = redact_secrets(summary.strip()) if summary and summary.strip() else ""
 
     def apply(state: State) -> State:
         state = task_states.transition(state, "finish")

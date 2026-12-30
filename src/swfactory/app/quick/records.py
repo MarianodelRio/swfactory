@@ -1,7 +1,7 @@
 """Short local record of quick changes (`/factory-quick`), kept in `<state_dir>/quick.json`.
 
 Every write is atomic (temp file + replace), happens under an exclusive lock with the whole
-read-modify-write inside it, and goes through `mask_secrets`. Unknown keys are kept on rewrite.
+read-modify-write inside it, and goes through `redact_secrets`. Unknown keys are kept on rewrite.
 """
 
 from __future__ import annotations

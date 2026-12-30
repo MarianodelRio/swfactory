@@ -1,6 +1,6 @@
 """Pilot state (`pilot.json`), bounded decision log (`pilot-log.jsonl`), and engine OS lock.
 
-Every write goes through `mask_secrets` and uses atomic replacement under a file mutex.
+Every write goes through `redact_secrets` and uses atomic replacement under a file mutex.
 Raises FactoryError `pilot_state_invalid` when an existing `pilot.json` cannot be modified safely.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core import clock, system
-from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_ERROR, FactoryError, redact_secrets
 from swfactory.domain.pilot import DEFAULT_QUOTA_THRESHOLD, MODES, automatic
 from swfactory.store import config
 
@@ -107,7 +107,7 @@ def load(state_dir: Path) -> tuple[dict[str, Any], str | None]:
     except FileNotFoundError:
         return defaults(), None
     except (OSError, ValueError) as exc:
-        return defaults(), f"pilot.json is unreadable ({mask_secrets(str(exc))}); using copilot"
+        return defaults(), f"pilot.json is unreadable ({redact_secrets(str(exc))}); using copilot"
     if not isinstance(raw, dict):
         return defaults(), "pilot.json is not a JSON object; using copilot"
     return _normalize(raw)
@@ -153,10 +153,10 @@ def update(state_dir: Path, fn: Callable[[dict[str, Any]], dict[str, Any]], *,
                 if not recover:
                     raise
                 old = path.read_text(encoding="utf-8", errors="replace")
-                system.write_atomic(path.with_name(path.name + ".bak"), mask_secrets(old))
+                system.write_atomic(path.with_name(path.name + ".bak"), redact_secrets(old))
         updated = fn(copy.deepcopy(current))
         updated["schema_version"] = SCHEMA_VERSION
-        payload = mask_secrets(json.dumps(updated, indent=2, ensure_ascii=False)) + "\n"
+        payload = redact_secrets(json.dumps(updated, indent=2, ensure_ascii=False)) + "\n"
         system.write_atomic(path, payload)
         return updated
 
@@ -169,7 +169,7 @@ def set_agents(state_dir: Path, lead: str | None, reviewer: str | None) -> dict[
 def clean_line(value: Any, limit: int = LINE_MAX_CHARS) -> str | None:
     if value is None:
         return None
-    line = " ".join(mask_secrets(str(value)).split())
+    line = " ".join(redact_secrets(str(value)).split())
     if len(line) <= limit:
         return line
     return line[: limit - 1].rstrip() + "…"
@@ -192,7 +192,7 @@ def append_log(state_dir: Path, entry: dict[str, Any]) -> None:
         sanitized["text"] = clean_line(sanitized["text"])
     if "error" in sanitized and sanitized["error"] is not None:
         sanitized["error"] = clean_line(sanitized["error"])
-    encoded = mask_secrets(json.dumps(sanitized, ensure_ascii=False))
+    encoded = redact_secrets(json.dumps(sanitized, ensure_ascii=False))
     with system.exclusive_lock(state_dir / LOG_MUTEX_FILE):
         with path.open("a+b") as handle:
             end = handle.seek(0, os.SEEK_END)
@@ -247,7 +247,7 @@ def write_holder(state_dir: Path, *, started_at: str, last_tick_at: str, error: 
         "last_tick_at": last_tick_at,
         "error": clean_line(error) if error is not None else None,
     }
-    system.write_atomic(path, mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
+    system.write_atomic(path, redact_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
 def clear_holder(state_dir: Path) -> None:

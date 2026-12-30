@@ -44,8 +44,8 @@ from swfactory.core.output import (
     EXIT_USAGE,
     FactoryError,
     error_envelope,
-    mask_secrets,
     ok_envelope,
+    redact_secrets,
 )
 from swfactory.store import config
 from swfactory.store.state import TaskStore, now
@@ -233,7 +233,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 found = details.design_text(Context(state.main_checkout, TaskStore(state.state_dir)), change)
             except FactoryError as exc:
-                refused = mask_secrets(json.dumps({"error": exc.message})).encode("utf-8")
+                refused = redact_secrets(json.dumps({"error": exc.message})).encode("utf-8")
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/design", exc)
@@ -245,7 +245,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 found = details.task_tokens(state.state_dir, task_id)
             except FactoryError as exc:
-                refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                refused = redact_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/tokens", exc, with_code=True)
@@ -257,7 +257,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 found = timeline.task_timeline(state.state_dir, task_id)
             except FactoryError as exc:
-                refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                refused = redact_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/timeline", exc, with_code=True)
@@ -265,7 +265,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(404, "text/plain", b"not found")
 
     def _send_unexpected(self, route: str, exc: Exception, *, with_code: bool = False) -> None:
-        msg = mask_secrets(f"{type(exc).__name__}: {exc}")
+        msg = redact_secrets(f"{type(exc).__name__}: {exc}")
         board_audit.log_failure(self._state.state_dir, f"GET {route}", msg)
         payload: dict[str, Any] = {"code": "unexpected_error", "error": msg} if with_code else {"error": msg}
         self._send(500, "application/json", json.dumps(payload).encode("utf-8"))
@@ -342,7 +342,7 @@ class _Handler(BaseHTTPRequestHandler):
         state.pilot_engine.wake()
         board_audit.log_action(state.state_dir / daemon.LOG_FILE, self.path, body, status,
                                failure.code if failure else None)
-        self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
+        self._send(status, "application/json", redact_secrets(json.dumps(envelope)).encode("utf-8"))
 
     def _json_body(self) -> dict[str, Any]:
         if self.headers.get_content_type() != "application/json":

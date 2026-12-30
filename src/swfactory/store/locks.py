@@ -9,7 +9,7 @@ is more than `ttl_seconds` old is stale and the next `acquire` takes it over.
 Writers take turns on `.<environment>.mutex` (`system.exclusive_lock`, as `store/state.py` does), so
 read-check-write is race-safe; the file itself is written to a temp file in the same directory
 and moved into place with `system.replace`, so a reader never sees half a lock. The text still
-goes through `mask_secrets` like every other write, although a task id and an environment name
+goes through `redact_secrets` like every other write, although a task id and an environment name
 are not expected to hold secrets.
 
 `task verify` uses OS locks instead (`system.try_lock`), which a killed process cannot leave
@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core import clock, system
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 
 DEFAULT_TTL_SECONDS = 900
 VERIFY_WAIT_SECONDS = 3600.0  # how long a verify waits for a slot
@@ -174,7 +174,7 @@ def shared_verify(root: Path, task_id: str, expected: float | None = None, slots
                 raise FactoryError("verify_busy", message, EXIT_PRECONDITION,
                                    next=f"swfactory task verify {task_id}, after the other verify ends")
             if current >= notice:
-                print(mask_secrets(f"waiting for the verify of {who}, position {len(ahead) + 1} in the queue"),
+                print(redact_secrets(f"waiting for the verify of {who}, position {len(ahead) + 1} in the queue"),
                       file=sys.stderr, flush=True)
                 notice = current + VERIFY_NOTICE_SECONDS
             _sleep(VERIFY_POLL_SECONDS)
@@ -414,4 +414,4 @@ def _stale(lock: dict[str, Any]) -> bool:
 
 def _write(path: Path, lock: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    system.write_atomic(path, mask_secrets(json.dumps(lock, indent=2, ensure_ascii=False)) + "\n")
+    system.write_atomic(path, redact_secrets(json.dumps(lock, indent=2, ensure_ascii=False)) + "\n")
