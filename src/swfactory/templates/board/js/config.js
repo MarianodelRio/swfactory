@@ -11,10 +11,10 @@ function configButton(btn) {
   if (key === configBtnKey && btn.children && btn.children.length) return;
   configBtnKey = key;
   btn.title = title;
-  btn.replaceChildren(
+  btn.replaceChildren(...[
     ICON.gear(),
     dotLevel ? h("i", { class: "btn-dot " + dotLevel, "aria-hidden": "true" }) : null,
-  );
+  ].filter(Boolean));
 }
 
 function setConfigOpen(open) {
