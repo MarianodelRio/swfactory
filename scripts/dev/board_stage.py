@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 from typing import Any
@@ -227,8 +228,8 @@ def design_attention(c):  # board._change_attention
 
 
 def _why(code: str, who: str, text: str, since: str | None = None) -> dict[str, Any]:
-    return {"code": code, "text": text, "msg": None, "who": who, "next": "", "next_msg": None,
-            "command": None, "since": since, "refs": {}, "partial": False}
+    return {"code": code, "text": text, "msg": {"key": text}, "who": who, "next": "", "next_msg": None,
+            "command": None, "since": since, "refs": [], "partial": False}
 
 
 def change_why(c: dict[str, Any]) -> dict[str, Any]:
@@ -283,8 +284,10 @@ def staged_why(t: dict[str, Any]) -> dict[str, Any]:
             "Ready to start." if t.get("todo") else "Ready; not in To do.")
     else:
         code, who, text = "waiting_dependency", "person", t.get("reason") or "Waiting."
-    return {"code": code, "text": text, "msg": None, "who": who, "next": "", "next_msg": None,
-            "command": None, "since": t.get("updated_at"), "refs": {}, "partial": False}
+    deps = re.findall(r"CHG-\d+\.\d+", t.get("reason") or "") if code == "waiting_dependency" else []
+    return {"code": code, "text": text, "msg": {"key": text}, "who": who, "next": "", "next_msg": None,
+            "command": None, "since": t.get("updated_at"), "refs": [{"type": "task", "id": d} for d in deps],
+            "partial": False}
 
 
 def board_json(state: dict[str, Any] = S):
@@ -376,7 +379,8 @@ def post(route, body, state: dict[str, Any] = S):
     ok: dict[str, Any] = {"ok": True, "data": {}, "warnings": []}
     if route == "/api/ideas/add":
         state["ideas"] = [
-            {"id": "I-1", "title": None, "text": body["text"], "created_at": now(), "state": "open", "designing": None}
+            {"id": "I-1", "title": body.get("title") or None, "text": body["text"], "created_at": now(),
+             "state": "open", "designing": None}
         ]
     elif route == "/api/ideas/design":
         state["ideas"][0].update(
@@ -412,6 +416,8 @@ def post(route, body, state: dict[str, Any] = S):
             attempts=1,
         )
         set_runs(t, agent("R-lead", "lead", body["agent"], "working", task="CHG-1.1"))
+    elif route == "/api/tasks/merge":
+        one(body["task"], state).update(state="done", column="done", attention=None, merged_at=now(), updated_at=now())
     return ok
 
 

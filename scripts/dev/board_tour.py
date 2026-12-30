@@ -164,7 +164,7 @@ def record_tour() -> None:
             "s.textContent='.usage{display:flex !important}';document.head.append(s)})"
         )  # 1100 px hides it
         page.goto(ORIGIN + "/")
-        page.wait_for_selector("#idea-input")
+        page.wait_for_selector("button.idea-add")
         tour = Tour(page)
         loc = page.locator
 
@@ -180,10 +180,12 @@ def record_tour() -> None:
         # 1. write the idea
         tour.say(1, "Write an idea")
         tour.hold(1000)
-        tour.click(loc("#idea-input"), wait=200)
+        tour.click(loc("button.idea-add"), wait=300)
+        tour.click(loc("#idea-title-input"), wait=200)
         type_into("Waitlist for full rooms")
-        page.keyboard.press("Enter")
-        tour.hold(900)
+        tour.click(loc("#idea-input"), wait=200)
+        type_into("When a room is full, people join a waitlist", steps=4)
+        tour.click(loc("form.idea-composer button[type=submit]"), wait=900)
 
         # 2. press Design, pick the agent
         tour.say(2, "Press Design and pick the agent")
@@ -193,29 +195,28 @@ def record_tour() -> None:
         tour.sync()
         tour.hold(900)
 
-        # 3. the designer asks: amber row, question, Open terminal
-        tour.say(3, "The designer asks: open its terminal to answer")
+        # 3. the designer asks: its question is on the card; the answer goes in its terminal
+        tour.say(3, "The designer asks: answer in its terminal")
         S["designer"] = agent("R-design", "designer", "claude", "asking", Q_DESIGN, can_reply=True)
         tour.sync()
-        tour.hold(1400)
-        tour.click(loc("button[data-key='term:I-1']"), wait=500)
-        tour.hold(1000)
+        tour.hold(2400)
 
-        # 4. the design arrives: summary first, scroll, approve
+        # 4. the design arrives: summary first, then approve
         tour.say(4, "The design arrives: read the summary, then Approve")
         S["ideas"] = []
         S["designer"] = None
         S["change"] = change("awaiting_approval", proposed=PROPOSED)
         tour.sync()
         tour.hold(900)
-        tour.click(loc("button", has_text="Read design"), wait=800)
+        tour.click(loc(".feat-row").first, wait=500)
+        tour.click(loc("button.link", has_text="Read the design").first, wait=800)
         tour.hold(1700)
         page.mouse.wheel(0, 260)
         tour.hold(1300)
         page.mouse.wheel(0, -2000)
         tour.hold(300)
-        tour.click(loc("#drawer button", has_text="Approve CHG-1"), wait=300)
-        tour.click(loc("#drawer button", has_text="Confirm: approve CHG-1"), wait=900)
+        tour.click(loc("#drawer button", has_text="Approve").first, wait=300)
+        tour.click(loc("#drawer button", has_text="Confirm").first, wait=900)
         tour.hold(700)
         tour.click(loc("#drawer button[aria-label='Close']"), wait=500)
 
@@ -254,7 +255,7 @@ def record_tour() -> None:
         tour.hold(900)
 
         # 7. the lead asks on its card
-        tour.say(7, "The lead asks: open its terminal to answer")
+        tour.say(7, "The lead asks on its card: answer in its terminal")
         set_runs(t, agent("R-lead", "lead", "claude", "asking", Q_LEAD, can_reply=True, task="CHG-1.1"))
         t.update(
             needs_you=True,
@@ -262,9 +263,7 @@ def record_tour() -> None:
             attention={"kind": "needs_you", "text": "An agent asks you: " + Q_LEAD},
         )
         tour.sync()
-        tour.hold(1400)
-        tour.click(loc(".card button[data-key='term:CHG-1.1']"), wait=500)
-        tour.hold(1000)
+        tour.hold(2400)
 
         # 8. another agent reviews
         tour.say(8, "Another agent reviews it")
@@ -275,7 +274,7 @@ def record_tour() -> None:
         tour.hold(1700)
 
         # 9. ready to merge (teal), open the PR from the card
-        tour.say(9, "Ready to merge: open its PR from the card")
+        tour.say(9, "Ready to merge: press Merge")
         set_runs(
             t,
             agent("R-lead", "lead", "claude", "ended", active=False, task="CHG-1.1"),
@@ -294,12 +293,10 @@ def record_tour() -> None:
         )
         tour.sync()
         tour.hold(1500)
-        tour.click(loc(".card a.tag", has_text="PR #12"), wait=300)
-        tour.hold(500)
+        tour.click(loc(".card button", has_text="Merge").first, wait=300)
 
         # 10. merged
-        tour.say(10, "Merged on GitHub: the board moves it to Done")
-        t.update(state="done", column="done", attention=None, merged_at=now(), updated_at=now())
+        tour.say(10, "Merged: the board moves it to Done")
         tour.sync()
         tour.hold(2400)
         browser.close()
