@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from importlib import resources
@@ -338,12 +339,25 @@ def test_snapshot_with_missing_folder_raises_usage_error(tmp_path) -> None:
     assert exc.value.code == "usage_error" and exc.value.exit_code == EXIT_USAGE
 
 
+def _calls(text: str, name: str) -> list[tuple[int, str]]:
+    """Each `name(...)` call in `text` with its line, its arguments read up to the matching parenthesis."""
+    found = []
+    for match in re.finditer(re.escape(name) + r"\(", text):
+        depth, end = 1, match.end()
+        while depth and end < len(text):
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        found.append((text.count("\n", 0, match.start()) + 1, text[match.end():end - 1]))
+    return found
+
+
 def test_no_null_child_is_given_to_replace_children() -> None:
-    # `replaceChildren(null)` writes the text "null" (unlike `h()`, which skips null children).
+    # `replaceChildren(null)` writes the text "null" (unlike `h()`, which skips null children), also when
+    # the call spans several lines.
     for path in _board_dir().joinpath("js").iterdir():
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "replaceChildren(" in line:
-                assert ": null" not in line.split("replaceChildren(", 1)[1], f"{path.name}:{number}"
+        for number, args in _calls(path.read_text(encoding="utf-8"), "replaceChildren"):
+            filtered = args.strip().endswith(".filter(Boolean)")  # `...[a, b ? c : null].filter(Boolean)`
+            assert filtered or ": null" not in args, f"{path.name}:{number}"
 
 
 _PAGE_JS_CASES: list[tuple[str, str]] = [

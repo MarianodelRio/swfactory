@@ -1562,6 +1562,13 @@ def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypa
     data = collect(working, home)
     task = task_in(data)
     assert task["why"]["code"] == "ci_failed"
+    # Its lead is alive and busy: it fixes the CI in its session, so the card does not call the person.
+    assert (task["card"]["state"], task["card"]["cause"]) == ("Working", "The lead fixes the CI.")
+    assert data["counts"]["development"] == 0
+    runs.update(store.root, lead_run(working), lambda r: r.update(agent_state="idle"))
+    watch.ci_cache.clear()
+    data = collect(working, home)
+    assert task_in(data)["card"]["cause"] != "The lead fixes the CI."
     assert data["counts"]["development"] == 1
 
     ci_reply = {"status": "passed", "failed": [], "pending": []}

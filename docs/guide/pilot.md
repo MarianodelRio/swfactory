@@ -20,9 +20,10 @@ At most one thing at a time, checking every 30 seconds:
    task, in Copilot only those you asked to merge. The base branch is merged in and re-tested, CI must be
    green on that exact commit, code that came in unreviewed is reviewed first, and `[git] code_scanning`
    applies.
-3. **Fixes CI** (Autopilot) when a task's CI failed and nobody is working on it: it relaunches the same agent
-   with the failing log, once per task (`[git] ci_fix = "once"`, the default; `"off"` turns it off), when
-   there is a free slot and quota. If CI fails again, the task waits for you.
+3. **Fixes CI** (Autopilot) when a task's CI failed and its lead is not working on it: it wakes an idle
+   lead in its session with the failing log, or relaunches a new lead if the earlier session closed,
+   once per task (`[git] ci_fix = "once"`, the default; `"off"` turns it off), when there is a free slot
+   and quota. While the lead fixes CI, Autopilot leaves it alone; if CI fails again, the task waits for you.
 4. **Starts** (Autopilot) the next To do task, in your order, when its dependencies are done, fewer tasks
    than **Tasks at once** (up to N at once) are running, and the agent's usage is below **Don't start above**
    (90 % by default, both in ⚙ Config). Tasks that are blocked or wait for you still count as running, so new

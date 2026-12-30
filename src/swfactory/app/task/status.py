@@ -127,9 +127,12 @@ def _status_read(ctx: Context, observe: bool, synced: list[str]) -> tuple[dict[s
                               scanning=scanning),
         )
         row["merge_requested"] = task["id"] in pilot_state["merge_requests"]
+        engine_fixes = cfg["git"]["ci_fix"] != "off" and not (record and record.get("ci_fix"))
         row["card"] = domain_card.card(
             row["why"], mode, "task", merge_requested=row["merge_requested"],
-            engine_fixes_ci=cfg["git"]["ci_fix"] != "off" and not (record and record.get("ci_fix")))
+            engine_fixes_ci=engine_fixes,
+            lead_fixes_ci=task_cards.lead_fixes_ci(task["id"], record, row["why"]["code"],
+                                                   run_index, engine_fixes))
         rows.append(row)
 
     counts: dict[str, int] = {}

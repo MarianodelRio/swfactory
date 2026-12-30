@@ -598,56 +598,61 @@ class Supervisor:
         return False
 
     def run(self, first_argv: Callable[[], list[str]], run: runs.Run) -> int:
-        self.install_signals()
-        self.serve()
-        wrapper: records.RunProcess = {"pid": os.getpid(), "start": system.process_start(os.getpid())}
+        with runs.hold_alive(self.root, self.run_id) as acquired:
+            if not acquired:
+                raise FactoryError("run_busy", f"{self.run_id} is already supervised by another launcher",
+                                   EXIT_CONFLICT, next=f"swfactory agent status {self.run_id}")
+            self.install_signals()
+            self.serve()
+            wrapper: records.RunProcess = {"pid": os.getpid(), "start": system.process_start(os.getpid()),
+                                           "alive": str(runs.alive_path(self.root, self.run_id))}
 
-        def claim(current: runs.Run) -> None:
-            if current["status"] == "finished" and not current.get("wrapper"):
-                # Abandoned before it started (a relaunch or a recover gave up on it): too late to claim it.
-                raise FactoryError("run_abandoned", f"{current['id']} was abandoned before it started",
-                                   EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
-            current_wrapper = current.get("wrapper")
-            if (runs.liveness(current) == "alive"
-                    and (current_wrapper.get("pid") if current_wrapper else None) != os.getpid()):
-                raise FactoryError("run_busy", f"{current['id']} is already supervised by another launcher",
-                                   EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
-            cast(dict[str, Any], current).update(
-                status="starting", wrapper=wrapper, child=None, control={"port": self.port, "token": self.token},
-                ended_at=None, end_reason=None, exit_code=None, signal=None, error=None, session_id=self.session,
-            )
+            def claim(current: runs.Run) -> None:
+                if current["status"] == "finished" and not current.get("wrapper"):
+                    # Abandoned before it started (a relaunch or a recover gave up on it): too late to claim it.
+                    raise FactoryError("run_abandoned", f"{current['id']} was abandoned before it started",
+                                       EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
+                current_wrapper = current.get("wrapper")
+                if (runs.liveness(current) == "alive"
+                        and (current_wrapper.get("pid") if current_wrapper else None) != os.getpid()):
+                    raise FactoryError("run_busy", f"{current['id']} is already supervised by another launcher",
+                                       EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
+                cast(dict[str, Any], current).update(
+                    status="starting", wrapper=wrapper, child=None, control={"port": self.port, "token": self.token},
+                    ended_at=None, end_reason=None, exit_code=None, signal=None, error=None, session_id=self.session,
+                )
 
-        runs.update(self.root, self.run_id, claim)
-        if sys.stdout.isatty():
-            self.out(title_sequence(run["title"]))
-        self.out(banner(run) + "\n")
-        if not run.get("setup") or self.setup(run):
+            runs.update(self.root, self.run_id, claim)
+            if sys.stdout.isatty():
+                self.out(title_sequence(run["title"]))
+            self.out(banner(run) + "\n")
+            if not run.get("setup") or self.setup(run):
+                try:
+                    self.spawn(first_argv())
+                except FactoryError as exc:
+                    self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
+                               error=redact_secrets(exc.message))
+                    raise
             try:
-                self.spawn(first_argv())
-            except FactoryError as exc:
-                self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
-                           error=redact_secrets(exc.message))
+                self.loop()
+            except BaseException:  # never leave the agent running with nobody watching it
+                with contextlib.suppress(Exception):
+                    self.stop_child()
+                    self.after_child()
                 raise
-        try:
-            self.loop()
-        except BaseException:  # never leave the agent running with nobody watching it
-            with contextlib.suppress(Exception):
-                self.stop_child()
-                self.after_child()
-            raise
-        finally:
-            self.closing = True
-            self.drain()
-            self.finished.set()
-            with contextlib.suppress(Exception):
-                self.patch(control=None)
-            with contextlib.suppress(Exception):
-                runs.drop_mcp_config(self.root, self.run_id)
-            # A `stop` is answered from a server thread after the loop returns: let it reach the client
-            # before this process exits and takes the daemon threads with it.
-            with self.replies:
-                self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
-        return shell_code(self._read_run())
+            finally:
+                self.closing = True
+                self.drain()
+                self.finished.set()
+                with contextlib.suppress(Exception):
+                    self.patch(control=None)
+                with contextlib.suppress(Exception):
+                    runs.drop_mcp_config(self.root, self.run_id)
+                # A `stop` is answered from a server thread after the loop returns: let it reach the client
+                # before this process exits and takes the daemon threads with it.
+                with self.replies:
+                    self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
+            return shell_code(self._read_run())
 
 
 def _mcp_file(root: Path, run_id: str, provider: str, mcp: agents.Mcp, cwd: str) -> Path | None:

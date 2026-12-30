@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from swfactory.adapters import hosts, names
-from swfactory.app import task_context
+from swfactory.app import activity, task_context
 from swfactory.app.review import status as review_status
 from swfactory.app.task_context import Context
 from swfactory.domain import limit_text, task_states
 from swfactory.domain.records import ReworkEntry
+from swfactory.store import runs
 from swfactory.store.state import State
 
 
@@ -43,6 +44,25 @@ def done_comment(verified: int, total: int, pr_number: int | None, merged: bool 
     if pr_number:
         text += f" · PR #{pr_number}"
     return f"{text} · merged" if merged else f"{text} · to merge"
+
+
+def lead_fixes_ci(
+    task_id: str,
+    record: State | None,
+    why_code: str,
+    run_index: dict[tuple[str, str], list[runs.Run]],
+    engine_fixes_ci: bool,
+) -> bool:
+    """Whether the task's lead is fixing CI (busy on `ci_failed` with `ci_fix` ready, or working on a CI rework)."""
+    if why_code == "ci_failed":
+        if not engine_fixes_ci:
+            return False
+        lead = activity.lead_run(record, run_index.get(("task", task_id), []))
+        return lead is not None and runs.liveness(lead) == "alive" and not runs.is_idle(lead)
+    if why_code == "changes_requested":
+        rework = (record.get("rework") if record else None) or []
+        return bool(rework and rework[-1].get("source") == "ci")
+    return False
 
 
 def card_detail(record: State, pending: bool = False) -> str | None:
