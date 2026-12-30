@@ -156,6 +156,8 @@ def test_provider_conversation_tokens_and_limits_contract(
     assert isinstance(provider.usage_args, tuple)
     assert provider.usage_source is None or isinstance(provider.usage_source, str)
     assert isinstance(provider.usage_windows({}), dict)
+    local = provider.local_usage(home, {})
+    assert local is None or isinstance(local, dict)
 
 
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)
