@@ -408,7 +408,8 @@ def test_verify_prints_one_line_and_the_compact_shape(claimed, store, capsys, tm
     assert main(["task", "verify", TASK, "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
     assert data == {"status": "pass", "ran": [], "reused": ["check:test", "ac:AC-01"], "failed": [],
-                    "acceptance": {"verified": 1, "deferred": 0, "total": 2, "pending": ["AC-02"]}, "seconds": data["seconds"]}
+                    "acceptance": {"verified": 1, "deferred": 0, "total": 2, "pending": ["AC-02"]},
+                    "seconds": data["seconds"]}
 
 
 def test_verify_failure_is_one_line_with_the_end_of_the_output_on_stderr(claimed, store, capsys, tmp_path):
