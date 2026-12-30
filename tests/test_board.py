@@ -1301,6 +1301,20 @@ def test_a_board_that_dies_while_answering_its_health_check_is_not_running():
         listener.close()
 
 
+def test_daemon_running_matches_differently_spelled_equal_repo_path(tmp_path, monkeypatch):
+    main_checkout = tmp_path / "repo"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    info = {"pid": 123, "port": 9999}
+    (state_dir / daemon.INFO_FILE).write_text(json.dumps(info), encoding="utf-8")
+    monkeypatch.setattr(
+        daemon, "_health",
+        lambda _info: {"factory_board": True, "pid": 123, "repo": str(tmp_path / "x" / ".." / "repo")},
+    )
+    assert daemon.running(main_checkout, state_dir) == info
+    assert (state_dir / daemon.INFO_FILE).exists()
+
+
 def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(live):
     url, _, _ = live
     request = urllib.request.Request(url + "stop", data=b"", method="POST", headers={daemon.TOKEN_HEADER: "café"})
