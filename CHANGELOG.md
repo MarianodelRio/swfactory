@@ -9,6 +9,110 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-30
+
+### Upgrading
+
+This version removes commands, `status --json` keys and settings that nothing needs any more (see
+**Removed**). Scripts that call them must change; old settings in `.factory/config.toml` are ignored,
+except a design that still says `integrate`, which is refused. The shipped skills changed: run
+`/factory-init` in each repository to update them.
+
+### Added
+
+- Without Orca, the board shows Codex's 5-hour and weekly quota, read from its latest session (so it updates when Codex runs), and the Pilot's **Don't start above** threshold uses it (#187)
+- `[[environments]]` `deploy_command` now accepts `{tag}` for the first version tag containing the merged commit, and asks to tag a release first when none contains it yet (#493)
+- The board's ⚙ Config lets you choose which agent implements and which reviews on this computer; Autopilot, Start and task launches use it (#504)
+- `swfactory doctor` warns when the checks were never tried, changed since the last trial or failed in it, and `/factory-init` always proposes, announces and runs them (#505)
+- `swfactory doctor` now reports a `setup_hint` from the root lockfile when `[workspace] setup` is unset, and `/factory-init` proposes it (#539)
+- `/factory-init` offers to save allow rules for Antigravity, and with them the agents swfactory launches run `swfactory` and `git add`, `commit` and `switch` outside its sandbox every time without stopping to ask (#542)
+- A design now says which acceptance-criterion commands cannot run (a missing script, Makefile target or package script, and more) before you approve it (#548)
+- When a review ends, swfactory tells the task's idle lead agent the result and the next step, and the board asks for you when no lead is running (#567)
+- Run records keep the prompt digest, the swfactory version and the session's tokens, which survive the agent deleting its session (#652).
+
+### Changed
+
+- Two modes: Copilot (you start tasks and ask to merge them) and Autopilot (starts and merges them); every finished task gets its pull request, and `swfactory task merge <task>` asks to merge one in either mode (#475)
+- Code arriving from the base branch is reviewed again only when it changes a file the task also changed; dependencies, configuration or `scope` paths the task did not touch only make it verify again (#477)
+- The board no longer stops by itself after a while without visits: it runs until you close it, so Autopilot and requested merges keep working (#483)
+- Idle agents no longer pile up: with `git.cleanup` on (now `true`/`false`, default `true`; replace an old `ask`, `always` or `never`), 10 minutes after a merge swfactory stops the task's idle agents and removes its clean workspace; `task cleanup`, a new lead and a CI fix retire them first (#485)
+- Every card on the board says one state, has at most one button (Design, Approve, Start, Approve category, Merge) and notifies you only when it needs you; a failed merge shows as Stopped with its reason, and `status --json` reads the same `card` fields (#494)
+- Simplified the board header with a two-click mode pill, Autopilot pause/resume button, a Config drawer (quota, theme, browser alerts, parallel tasks, cleanup after merge, and analysis), an Activity dropdown beside the mode pill, and a Quick changes dropdown (#499).
+- Cards on the board show their ID, title, one state and at most one button, and ideas are cards with a short title and text; `swfactory idea add --from` now needs a separate `--title` (#500)
+- Starting the board in Autopilot now starts it paused until you resume (#511)
+- Approving a design is no longer blocked while its designer works: it approves the version you saw, and refuses with `design_changed` if the design has changed since (`design approve --digest` in the CLI) (#517)
+- Unknown `swfactory` commands now list the group's real verbs and suggest the closest command or redirect in `next`, while internal `agent` and `agent-event` groups are hidden from `--help` (#521).
+- Init proposes better checks: Python tools run through the project's `uv run`, `poetry run` or `pdm run`, tools declared only as dependencies or in their own config file count, the team's `make` or `just` targets come first, and Go, Rust and bun projects get their usual commands (#530)
+- The board no longer recomputes every task at once each minute: rows refresh spread over the minute, so a large board stays responsive (#533)
+- Activity says board failures in plain, translated words, and a card says when its CI could not be read (#538)
+- The board answers clicks at once; GitHub is asked in the background (#540)
+- Designers present a short summary in your words before the details, ask you to approve only after you answer it, and title tasks by their outcome; the design critic flags tasks too big for one agent; init keeps `[verify] exclusive` for shared resources and proposes `max_parallel` otherwise (#546)
+- Init offers `[verify] after_update = "ci"` (and `quick`) when CI runs the checks on every pull request, even if GitHub does not require them, since swfactory never merges past a failing or running CI; this avoids re-running the whole suite locally each time the base moves (#551)
+- The board and `swfactory status` / `task show` ask git each read-only question once per refresh or command, so large boards refresh with far fewer git processes (#580)
+- Board refreshes check each running agent once instead of about eight times (each check is a `ps` on macOS), keep their rows for the full 60 s, and spread the sensitive-file checks over several refreshes (#581)
+- Commands such as `swfactory --version`, `env status` and the agents' hook calls start faster: each one now loads only what it needs (#591)
+- Hiding secrets before every write is about three times faster, which speeds up large state and log writes (#594)
+- The board no longer makes a refresh wait for a recompute every 15–60 s when GitHub answered the same as before, and `swfactory status` asks GitHub about the tasks to merge three at a time (#600)
+- Boards with many tasks refresh faster: the task list is read once per refresh instead of once per task for the review checks, unchanged task lists and designs awaiting approval are not read again, and agent transcripts are not re-read when unchanged (#615)
+- A task whose criteria are left to the PR's CI now says so: "0/1 AC verified · 1 in CI" on its card, "Acceptance criteria · 0/1 · 1 in CI" in the board, with its own mark on each such criterion, and `acceptance.deferred` in the JSON.
+- The Tokens panel shows a Codex task's helpers as unknown, with the reason, instead of "—": their tokens are not counted, as a helper's session may repeat the parent's.
+
+### Fixed
+
+- Pilot starts dependent tasks once their dependencies are done, shows a failed or running CI instead of asking to review new code, keeps a merge it set aside, and no longer reports a finished merge as failed or resets the publish time on every try (#466)
+- A design cannot be approved while its critical review runs, an agent can no longer record a review verdict without having run a critic, and a task waiting for a requested design change stays blocked until a changed design is approved (#467)
+- Validate `deploy_command` only when deploying or running `doctor`, refuse unpushed `quick finish` and unverified `task merged` without `--confirm`, and pass Antigravity's sandbox note to `designer` and `analyst` runs (#468)
+- The board no longer claims "Designer needs you" after a design is approved while its designer session is merely idle, keeps Pilot set-aside tasks visible after switching to Copilot, preserves details in Spanish action errors alongside translated messages, and shows recovery actions for closed pull requests (#469).
+- Quick changes now create and work in their own worktree on a `quick/<slug>` branch, running the `[workspace] setup` hook there, instead of switching branches in the main checkout, and `quick finish` / `quick drop` remove that worktree once pushed or dropped (#476)
+- A merge of the base branch made by hand (such as a resolved conflict) after a task finished is now verified locally before swfactory merges the pull request, and is not merged if that verify fails (#478)
+- The board no longer shows "approve" or "designer needs you" while the designer is working or waiting on an open subagent, ignores non-permission designer states after approval, and closes an idle designer once its design is approved (#486)
+- Antigravity agents now show as asking or waiting on the board when they call `ask_question`, end a turn with a question, or wait for confirmation (#489)
+- Launched agents (lead, designer, reviewer, analyst, and CI fix) are now told in their prompt to write to the person in the language configured under `[language] person` (asked by `/factory-init`, defaulting from `[language] artifacts`) and in plain functional words (#492)
+- The board starts on a free port when its configured port is busy, instead of failing (#503)
+- `swfactory task verify` now validates a changed `.factory/config.toml` in the task's workspace and fails with `config_invalid` when the installed swfactory refuses it (#506)
+- The design skill asks for an explicit "approve CHG-N" reply before approving a design (#507)
+- A task can no longer be reworked while it is being published or merged, and a task that changes during a publish is not merged (#518)
+- Board background job failures, warnings, and unexpected endpoint errors are now isolated, masked, and logged to `board.log` and the Activity feed (#519).
+- Task store locking now validates task IDs before building mutex file paths, preventing path-traversal ids from creating lock files outside `.factory/state/` (#520)
+- Reviewers are no longer closed mid-turn right after recording their review, and Antigravity agents are told to search with `grep` when `rg` is missing (#531)
+- A task that renames a file now also counts as touching its old name, so a change to that file on the base still reaches its review, scope and approval checks (#549)
+- A repository with `[workspace.env]` can review and finish tasks again: they always answered "memory/freshness policy changed: verify again" (#555)
+- Board page: an idea is no longer saved twice, a tab left open across a restart says to reload, an open panel keeps its History current, and links, Config and design views recover after errors or late answers (#557)
+- The board names a design that is not UTF-8 instead of failing, masks titles, keeps notes with Unicode line separators in History, shows sensitive categories after a new edit, gives a valid snapshot whatever its text, and waits for a running action before it stops (#558)
+- `swfactory task claim` now recovers from an orphaned or unreadable claim lock left by an interrupted claim, unreadable claim files raise `state_corrupted` instead of crashing, and `swfactory task cleanup` leaves the worktree before removing it (#559)
+- The board's "Cleanup after merge" switch no longer rewrites values in `.factory/config.toml` as `[redacted]`, and keeps the file's permissions and line endings (#560)
+- A review requested by an agent running in Antigravity opens its window again on Linux and macOS: the terminal now starts in its own session, so it survives when the agent's command ends (#563)
+- `doctor` and init warn about trust and allow rules only for the agents you use, a reviewer whose window never opened says so, the evidence status is posted once per commit, and the board no longer writes a stray line to its log when it stops (#566)
+- Masking no longer breaks JSON output or task history when a text ends like `password:`, and it now also hides secret keys, URL passwords with no user or with `@`, `Authorization: token`, npm, Hugging Face, PyPI, Azure and PGP private keys. (#568)
+- The setup hook run before the first agent of a task gets the configured passwords and `[workspace.env]` values again, instead of `[redacted]` (#569)
+- In an agent's terminal, Ctrl+Z no longer freezes the agent, Ctrl+C ends a hung setup hook, and a reply, restart or resume after `/clear` continues the new conversation, not the one before (#570)
+- A quoted `swfactory design "approve"` from an Antigravity agent still asks you; Claude's MCP settings, with any tokens, go in a private file instead of the command line, where other local users could see them; and code scanning reads every open alert, not only the first 100 (#571)
+- Init's `--json` keeps every trust and permission item, `design register` accepts a Windows path ending in `\` as `task verify` does, and a comment inside `[templates]` no longer leaves old entries behind on a re-run of init (#575)
+- The activity panel names the same designer as the card when both an idea and its change have one: the change's own (#586)
+- The design command check names a `Makefile` or `justfile` as it is on disk on macOS and Windows (#588)
+- A design with problems now shows as still being designed in `swfactory status`, as on the board, instead of awaiting approval (#603)
+- A task waiting on a dependency the Pilot could not start, resume or merge now says so in `swfactory status` and `task show` too, as on the board, instead of "Ready to start" (#612)
+- Short task ids such as `1.1` now work in `swfactory pilot retry`, and `report` counts tasks of the repository it was run for. (#618)
+- Board page: the change row's Send to To do button now shows it is busy while its tasks are sent, rejected designs open with Space, a design or board read that gets an error page no longer breaks the drawer, and the design drawer's button keeps its place (#619)
+- On Windows, a check's environment settings now replace variables whatever their case, and `swfactory init` keeps backslashes in Windows paths when it suggests quiet flags. On Windows and macOS, `board` no longer starts a second board when the same repository path is spelled differently.
+- Resumed reviewers now receive the full `review-complete` command, Antigravity's lead instructions match its sandbox note on `git` writes, and `task redesign` checks the composed designer message length up front (#650).
+- On Windows, a long prompt for any agent no longer fails to launch; it is handed over in a file. (#656)
+- When `swfactory pilot mode autopilot --confirm` or `swfactory pilot continue` starts the board, its message now says that Autopilot starts paused and how to continue it, instead of saying it runs.
+- On a phone the board's header fits again: the logo is hidden and the execution mode shows as its coloured dot, so **Planning**, **Development** and ⚙ are no longer cut off.
+- A lead running in a sandbox that hides other processes (such as Codex's) no longer sees live reviewers as ended, so it no longer cancels them: on Linux and macOS each run's launcher keeps a lock file that anyone can check.
+- When a task's CI fails, its lead fixes it in its own session in both modes; Autopilot only wakes an idle lead with the CI log, or relaunches a closed one, and the card says "The lead fixes the CI." meanwhile.
+- The board header no longer shows the text "null" on the Config and Quick changes buttons.
+- With `CODEX_HOME` set to another folder, swfactory now finds Codex's sessions, subagents, usage limits and token counts there too (as well as in `~/.codex` and in Orca's Codex accounts).
+
+### Removed
+
+- The Pilot mode, `git.integrate`, `git.pr_on_done` and the `integrate` field of a design are gone: the mode decides how work lands, and a design that still says `integrate` is refused (#475)
+- The `[freshness] extra_risky_paths` setting is gone; a config that still has it loads and it does nothing (#477)
+- The `board.idle_minutes` setting is gone (#483)
+- The separate "needs you" words and card buttons of the board, and the `attention`, `needs_you` and `needs_note` keys of `status --json`: read `card` instead (#494)
+- The recovery and terminal buttons left the board (resume, relaunch, recover, unblock, publish, request changes, reject, clean up, open terminal): use chat or the CLI; only Merge stays after a failed merge (#500)
+- Commands nothing used are gone: `design group` (use the menu of a feature on the board), `idea edit` and `idea drop` (use the idea's panel on the board), `improve start` (use **Analyze** on the board or `/factory-improve`), `task session-attach` (nothing to do: run records already identify sessions), `agent stop` and `agent restart` (use **Stop** on the board or `task resume`). (#529)
+
 ## [4.3.1] - 2026-12-27
 
 4.3.0 was tagged but never published to PyPI: its release checks found the problem below. Upgrade from 4.2.0 straight to 4.3.1 (see 4.3.0 for everything new, and run `/factory-init` in each repository after upgrading).
@@ -797,7 +901,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.3.1...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.4.0...HEAD
+[4.4.0]: https://github.com/MarianodelRio/swfactory/compare/v4.3.1...v4.4.0
 [4.3.1]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...v4.2.0
