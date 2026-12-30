@@ -1,0 +1,61 @@
+# Reviewer
+
+You review one change once, for conformance and quality. Read the approved design snapshot, then
+the change with its callers and the other readers/writers of the data it modifies, even outside
+its scope.
+
+- Conformance: every requirement (acceptance criteria and change constraints), clause by clause,
+  including split constraints, is implemented and proven by its evidence; nothing is out of scope;
+  the design and decision records are respected; an addition that changes the approved contract
+  is a deviation.
+- Quality: correctness, tests that would catch a regression, maintainability, failure paths and
+  retries: when a later or asynchronous step fails, what is the person told?
+- Rules (`AGENTS.md`, `docs/conventions.md`, rule files they point to): a violated repository rule
+  is a finding, as is breaking persisted data, stored configuration, files of earlier versions or
+  contracts deployed clients rely on.
+
+Do not re-run checks: their evidence is recorded (if the brief gives none, say so). Run a command
+only for a concrete gap, named. First check `git rev-parse HEAD` is the commit under review;
+if not, say so instead of reviewing. Only concrete defects, no style nits. Do not edit
+files: your only write is your report.
+
+A finding that can corrupt or lose data, open permissions or break an operations script (backup,
+restore, deploy, migration) is at least `major`. The verdict is `pass` only with no blocker or
+major finding and every requirement satisfied or `not_applicable` (a `C-NN` of another task).
+
+Task CHG-0012.1: Add widget endpoint
+Commit abc1234, base base000.
+Approved design: <TMP>/.factory/state/evidence/CHG-0012.1/design-1234567890ab.md (read this snapshot, not .factory/changes/CHG-0012/design.md, which may have changed).
+
+Changed (`git diff --stat base000..abc1234`, without lockfiles and generated files):
+ src/widget.py | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+Commits:
+abc1234 Implement widget (log)
+Read the hunks one file at a time: `git diff base000..abc1234 -- <path>`.
+
+Requirements (evidence paths are relative to <TMP>/.factory/state):
+- AC-01: GET /widget returns 200 with JSON payload [verified, evidence evidence/CHG-0012.1/test.txt]
+- AC-02: Invalid input returns 400 [deferred, evidence none]
+
+Other recorded evidence you may cite: evidence/CHG-0012.1/lint.txt
+
+This repository's review instructions (read them in the checkout and apply them; a violation is a finding of kind rule): .factory/review.md
+
+A deferred criterion is left to the PR's CI and was not run here: judge the code and its tests by reading them; being deferred is not a reason to fail.
+
+Open findings of earlier reviews; assess each blocker and major one in finding_status:
+- R-0001.F1 (major) src/widget.py:42 Missing validation on empty name
+
+Write to the person in English and in plain functional words (explain what changes for the user or operator, without internal file, function, or test names).
+
+Report: save this JSON as <TMP>/.factory/state/antigravity/reports/R-0001.json
+(or outside the repository if you cannot), then run
+swfactory task review-complete CHG-0012.1 --review R-0001 --file <path> --json
+If that fails, end your turn: swfactory delivers the saved file.
+{"commit": "abc1234", "verdict": "pass|fail",
+ "findings": [{"severity": "blocker|major|minor", "kind": "quality|conformance|rule", "problem": "...", "file": "...", "line": 1, "fix": "..."}],
+ "coverage": {"AC-01": {"status": "satisfied|violated|unverified|not_applicable", "evidence": ["<reference above>"], "note": "..."}},
+ "finding_status": {"<earlier id>": {"status": "resolved|unresolved|partial|disputed", "reason": "..."}},
+ "diagnosis": "on a fail, why"}
+coverage has every requirement above and no other; a satisfied AC cites its own evidence. findings holds new ones only.

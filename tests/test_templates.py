@@ -11,6 +11,11 @@ def test_roles_exist_with_mark(name):
     assert text.startswith(f"<!-- factory-template: roles/{name}@")
 
 
+def test_prompts_exist_with_mark():
+    text = template("prompts/reviewer.md")
+    assert text.startswith("<!-- factory-template: prompts/reviewer@")
+
+
 def role(name):
     return " ".join(template(f"roles/{name}.md").split())
 

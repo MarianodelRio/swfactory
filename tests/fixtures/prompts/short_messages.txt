@@ -1,0 +1,44 @@
+=== RESUME_LEAD ===
+The usage limit has reset. Continue CHG-0012.1 where you left off; check `swfactory task show CHG-0012.1 --json --full` first.
+
+=== RESUME_INTERRUPTED ===
+Your previous session was interrupted. Continue CHG-0012.1 where you left off; check `swfactory task show CHG-0012.1 --json --full` and the workspace state first.
+
+=== RESUME_REVIEWER ===
+The usage limit has reset. Continue review R-0001 of CHG-0012.1 and deliver it with `swfactory task review-complete CHG-0012.1 --review R-0001 --file <path> --json`.
+
+=== RELAUNCHED ===
+Relaunched after a usage limit: the previous lead (attempt 2) stopped at 2026-01-01T00:00:00Z; its unfinished reviews were cancelled. Continue from the task's state (`swfactory task show CHG-0012.1 --json --full`), do not start over.
+
+=== frame_reply.answer ===
+The person answers from the board (run run-1). This is their own reply to your question or message, not an approval of anything: Yes, proceed.
+
+=== frame_reply.changes ===
+The person asks for changes from the board (run run-1). This is their message, not an approval of anything: Rename the flag.
+
+=== frame_reply.note ===
+Note from swfactory (run run-1): Design updated.
+
+=== person_language_note.en ===
+Write to the person in English and in plain functional words (explain what changes for the user or operator, without internal file, function, or test names).
+
+=== person_language_note.es ===
+Write to the person in Spanish and in plain functional words (explain what changes for the user or operator, without internal file, function, or test names).
+
+=== antigravity.prompt_note.lead ===
+In Antigravity, run `swfactory`, `git` writes (such as `switch`, `commit`, `push`) and `gh` outside the sandbox (BypassSandbox: true) from the start: inside it they cannot write to git or see the project's state. `rg` may be missing: search with `grep`.
+
+=== antigravity.prompt_note.designer ===
+In Antigravity, run `swfactory`, `git` writes (such as `switch`, `commit`, `push`) and `gh` outside the sandbox (BypassSandbox: true) from the start: inside it they cannot write to git or see the project's state. `rg` may be missing: search with `grep`.
+
+=== antigravity.prompt_note.analyst ===
+In Antigravity, run `swfactory` and `gh` outside the sandbox (BypassSandbox: true) from the start: inside it they cannot see the project's state. `rg` may be missing: search with `grep`.
+
+=== antigravity.prompt_note.reviewer ===
+Antigravity: run `swfactory` commands with `BypassSandbox: true`; read diffs one file at a time (`agy` cuts long output). `rg` may be missing: search with `grep`.
+
+=== antigravity.prompt_note.design_critic ===
+<None>
+
+=== antigravity.prompt_note.planner ===
+<None>
