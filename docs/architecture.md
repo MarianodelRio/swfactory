@@ -53,6 +53,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/why_base.py` — what a `why` is, and the one rule for an agent that needs the person (tasks, designers, the analyst).
 - `domain/why.py` — deterministic task explanation (`why` code, text, next step, and actor).
 - `domain/why_planning.py` — deterministic change and idea explanations for Planning and `status`.
+- `domain/why_steps.py` — which `why` codes belong to the same situation (for Pilot hysteresis) and step-level `agent_closed` messages.
 
 ### `adapters/` (layer 2)
 
@@ -60,6 +61,7 @@ External tools, OS terminals, agent CLIs, and session files; may import `core/` 
 
 - `adapters/agents/` — `AgentProvider` port (`base.py`), `PROVIDERS` registry (`__init__.py`), thin `commands.py` facade (pure argv/hook settings, no process started), and provider adapters (`claude.py`, `codex.py`, `antigravity.py`).
 - `adapters/git.py` / `adapters/github.py` / `adapters/orca.py` — the only modules that run `git`, `gh`, and `orca`, respectively; always with argument lists (`adapters/git.py`, `adapters/github.py`) or `--json` (`adapters/github.py`, `adapters/orca.py`), never a shell string.
+- `adapters/git_cache.py` — per-operation read-only memoisation scope (`reading()`) for pure Git ref queries.
 - `adapters/hosts.py` — registries for `TerminalOpener` (`NAMED`, `AUTO_FIRST`) and `WorkspaceHost` (`HOSTS`).
 - `adapters/names.py` — display names of the agent providers.
 - `adapters/runner.py` — runs one check or AC command: time limit, output saved as it arrives.
@@ -74,10 +76,13 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 
 - `store/config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `store/designs.py` — the only reader of a change's files under `.factory/changes/` (`read_change_meta`: design text and digest, approval, rejection).
+- `store/json_file.py` — shared locked, secret-masked, atomic JSON state file I/O.
 - `store/critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only writer).
 - `store/locks.py` — exclusive TTL-based per-environment locks in `.factory/state/locks/`, `task verify` OS locks, and landing turn locks.
 - `store/paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `store/pilot.py` — `pilot.json`, bounded `pilot-log.jsonl` (1000→500 lines, masked), and `locks/pilot.lock` / `locks/pilot.holder`.
+- `store/planning.py` — `<state_dir>/planning.json` store I/O (`ideas`, `groups`, `todo`).
+- `store/quick.py` — `<state_dir>/quick.json` store I/O (`entries`).
 - `store/runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer); liveness is the record plus the wrapper's pid and start time, never a terminal.
 - `store/state.py` — the only module that writes task state files in `.factory/state/`.
 - `store/trial.py` — the last `init --trial` in `.factory/state/init-trial.json` (the only writer): what was tried, as a digest, and pass or fail; no output.
@@ -85,14 +90,18 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 
 ### `app/` (layer 4)
 
-Application workflows and use cases; may import `core/` through `store/`.
+Application workflows and use cases; may import `core/` through `store/`. Organized into domain
+packages plus shared modules directly under `app/`:
 
-- **Tasks & context**: `app/task_context.py`, `app/task/catalog.py`, `app/task/claim.py`, `app/task/launch.py`, `app/task/branch.py`, `app/task/blocks.py`, `app/task/recover.py`, `app/task/resume.py`, `app/task/finish.py`, `app/task/publish.py`, `app/task/merges.py`, `app/task/cleanup.py`, `app/task/show.py`, `app/task/status.py`, `app/task/views.py`, `app/task/cards.py`, `app/why.py`, `app/snapshot.py` (the records `why` and the Pilot pass around).
-- **Verification, freshness & approvals**: `app/task/execution.py`, `app/task/verify.py`, `app/task/evidence.py`, `app/task/approvals.py`, `app/task/remote_checks.py`, `app/task/freshness.py` (ADR 0002 incoming-file rule, runs no `git` itself), `app/memory.py` (`swfactory memory check`).
-- **Reviews & landing**: `app/review/reviews.py`, `app/review/prompt.py` (the reviewer's prompt), `app/review/status.py`, `app/review/reviewers.py`, `app/task/landing.py` (serial per-repo PR merge), `app/task/pr_body.py`, `app/sync.py`.
-- **Design, planning & quick mode**: `app/design/design.py` (with `command_check.py`), `app/design/planning.py`, `app/quick/quick.py`, `app/quick/records.py`.
-- **Agent runs, events & measurement**: `app/agents/spawn.py` (creates run record, `runs/<id>.prompt`, opens terminal), `app/agents/run_control.py` (client half of the launcher control channel), `app/agents/replies.py` (`swfactory agent reply`), `app/agents/events.py` (`swfactory agent-event`), `app/activity.py`, `app/agents/limits.py`, `app/agents/tokens.py`, `app/agents/models.py`, `app/improve/improve.py`, `app/improve/run.py`.
-- **Setup, doctor, workspaces & report**: `app/init/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/init/facts.py`, `app/init/trust.py`, `app/init/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot/pilot.py` (with `pilot_facts.py`, `pilot_actions.py`).
+- `app/task/` — task lifecycle (`catalog`, `claim`, `launch`, `branch`, `blocks`, `recover`, `resume`, `finish`, `publish`, `merges`, `cleanup`, `show`, `status`, `views`, `cards`), verification and freshness (`execution`, `verify`, `evidence`, `approvals`, `remote_checks`, `freshness` — ADR 0002 incoming-file rule, runs no `git` itself), and landing (`landing`, `pr_body`).
+- `app/review/` — managed review reservation and completion (`reviews.py`), prompt assembly (`prompt.py`), freshness/status (`status.py`), and reviewer selection (`reviewers.py`).
+- `app/init/` — repository setup and doctor (`init.py`, `detect.py`, `facts.py`, `warnings.py`, `skills.py`, `plan.py`, `docs.py`, `config.py`, `apply.py`, `files.py`, `command_check.py`, `trust.py`, `trial.py`).
+- `app/design/` — design workflow (`design.py`) and planning/ideas (`planning.py`).
+- `app/quick/` — quick-mode changes (`quick.py`, `records.py`).
+- `app/pilot/` — Pilot automation loop (`pilot.py`, `facts.py`, `actions.py`).
+- `app/agents/` — agent runs and telemetry (`spawn.py`, `run_control.py`, `replies.py`, `events.py`, `limits.py`, `tokens.py`, `models.py`).
+- `app/improve/` — extracting and running `/factory-improve` evidence (`improve.py`, `run.py`).
+- Shared modules directly in `app/`: `activity.py`, `env.py`, `memory.py` (`swfactory memory check`), `report.py`, `snapshot.py` (the records `why` and the Pilot pass around), `sync.py`, `task_context.py`, `why.py`, `workspaces.py`.
 
 ### `supervisor/` (layer 5)
 
@@ -140,7 +149,7 @@ where every default means "nothing") living under `src/swfactory/adapters/agents
 - **Launch & prompts**: `chooses_session_id`, `supports_mcp`, `supports_effort`, `launch_args()`, `resume_args()`,
   `prompt_note()`, `warnings()`.
 - **Hooks & events**: `hook_settings()`, `prepare_launch()`, `answers_without_run`, `handle_event()`.
-- **Conversations & tokens**: `transcript_entries()`, `session_roots()`, `session_files()`, `subagents()`, `tokens()`, `helper_files()`.
+- **Conversations & tokens**: `session_roots()`, `session_files()`, `subagents()`, `tokens()`, `helper_files()`.
 - **Limits & usage**: `limit_sessions()`, `limit_window()`, `usage_args`, `usage_source`, `usage_windows()`.
 - **Models**: `accepts_catalog_model()`, `complete_model()`, `resolve_unlisted_model()`.
 - **Trust**: `trust_id`, `requires_trust_dir`, `trust_files()`, `trust_key()`, `edit_trust()`, `trust_fix_hint()`.
@@ -213,6 +222,19 @@ diagram (design → approve → build → verify → review → publish → done
    answer that it cannot; a manual run says where to run it again). Orca needs to be installed only when it is
    the opener: `orca.ready` (short probes, cached for 30 s) decides whether its extras (cards, PR links,
    showing the workspaces, the board's browser tab) are tried at all, and they stay best effort.
+
+### How prompts reach agents and run records
+
+Prompts for lead, designer, and analyst runs are assembled with `spawn.launch_prompt`; reviewer prompts
+are built in `app/review/prompt.py` from `templates/roles/reviewer.md` and `templates/prompts/reviewer.md`.
+`spawn.start` writes the unmasked prompt to `runs/<id>.prompt`, which the launcher (`supervisor/launcher.py`)
+reads and deletes on first launch. If a prompt exceeds `runs.PROMPT_LIMIT` (24 KiB), `store/runs.py`
+(`deliverable_prompt`) writes a masked copy to `runs/<id>.prompt.md` and passes the agent a pointer;
+otherwise the adapters pass the prompt as a command-line argument.
+
+Each run record (`runs/<id>.json`) stores the masked `prompt`, `prompt_digest`, and `swfactory_version` at
+creation. When the run finishes, `supervisor/launcher.py` calls `app/agents/tokens.py` (`session_tokens`) to
+store the `tokens` counts on the record so they survive later session deletion.
 
 ## Integrations
 

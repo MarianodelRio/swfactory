@@ -16,7 +16,7 @@ Closes #
 
 - [ ] Touched tests (and `-m unit` for shared changes), `uv run ruff check .` and `uv run mypy src` pass; CI runs the full suite
 - [ ] A `changes/` fragment, if the change is user-visible
-- [ ] Skill or role template changed: its `@N` mark is bumped
+- [ ] Skill, role or prompt template changed: its `@N` mark is bumped
 
 ## AI disclosure
 

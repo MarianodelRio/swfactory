@@ -52,16 +52,18 @@ run and asks the reviewer to check the tree at the target commit against the req
 
 ## The prompt
 
-The prompt is the [reviewer role](../../src/swfactory/templates/roles/reviewer.md) plus what the
+`app/review/prompt.py` builds the prompt from the [reviewer role](../../src/swfactory/templates/roles/reviewer.md)
+and the [reviewer prompt template](../../src/swfactory/templates/prompts/reviewer.md), adding what the
 reviewer cannot get cheaply: the task, commit and base; the path of the design snapshot; the
 `git diff --stat` (without lockfiles and files marked `linguist-generated`) and `git log --oneline`
 of the change, with the command to read hunks file by file; each requirement with its status and
-evidence path; the open findings of earlier reviews; for Antigravity reviewers, a note to run
+evidence path; the open findings of earlier reviews; any repository `[review] instructions` files; the
+person-language note (`spawn.person_language_note`); for Antigravity reviewers, a note to run
 `swfactory` commands with `BypassSandbox: true`, read diffs one file at a time (since `agy` cuts
 long command output), and search with its search tool or `grep` (`rg` may not be installed); and the
 report command and schema. It is a few
-kilobytes. Over 24 KB it is written to `review-<run id>.md` next to the evidence and a short prompt
-pointing there is launched.
+kilobytes. Over 24 KB (`runs.PROMPT_LIMIT`) the launcher writes it to `runs/<run id>.prompt.md` and passes
+a short pointer instead (`store/runs.py` `deliverable_prompt`).
 
 At reservation, the approved `design.md` is written (secrets masked) once per design digest to
 `.factory/state/evidence/<task>/design-<first 12 hex digits>.md`; the run records that path,
@@ -130,8 +132,8 @@ is the older name, read only when it is absent, and counts failures the same way
 use `max_failed_rounds`. An authorized `task unblock` after a review-limit block starts a new period,
 preserving reports and findings. Older-period results remain historical.
 
-New findings receive stable ids. The next reviewer sees `previous_findings` in the request and
-returns `finding_status`, mapping each outstanding major/blocker id to `status` (`resolved`,
+New findings receive stable ids. The next reviewer sees the open findings (`previous_findings`) in its
+prompt and returns `finding_status`, mapping each outstanding major/blocker id to `status` (`resolved`,
 `unresolved`, `partial`, `disputed`) and an evidence-backed `reason`. Assess old findings rather
 than introducing them under new ids. A pass requires prior major/blocker findings to be resolved.
 
