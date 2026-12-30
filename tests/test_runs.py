@@ -481,3 +481,22 @@ def test_session_start_updates_session_id_after_clear(tmp_path):
                       {"session_id": "after-clear", "source": "clear", "transcript_path": "/x/after-clear.jsonl"})
     now = runs.read(tmp_path, run["id"])
     assert (now["session_id"], now["transcript_path"]) == ("after-clear", "/x/after-clear.jsonl")
+
+
+def test_create_records_unmasked_prompt_digest_and_swfactory_version(tmp_path):
+    import hashlib
+
+    from swfactory import __version__
+
+    secret = "ghp_" + "a" * 36
+    prompt = f"run with {secret}"
+    expected_digest = "sha256:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+
+    run = create(tmp_path, prompt=prompt)
+    assert secret not in run["prompt"]
+    assert run["prompt_digest"] == expected_digest
+    assert run["swfactory_version"] == __version__
+
+    # Overwriting prompt with an excerpt (as replies/redesigns do) keeps the launch prompt_digest
+    runs.update(tmp_path, run["id"], lambda r: r.update(prompt="short excerpt"))
+    assert runs.read(tmp_path, run["id"])["prompt_digest"] == expected_digest

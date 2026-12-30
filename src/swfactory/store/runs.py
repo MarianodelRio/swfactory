@@ -15,6 +15,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -154,15 +155,19 @@ def create_run(root: Path, spec: RunSpec) -> Run:
     With `setup` (`{"command", "env", "exit_code": None, "at": None}`) its launcher runs that hook in `cwd`
     first, records how it ended there, and only starts the agent if it succeeded."""
     stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{spec.subject['id']}-{spec.role}")
+    from swfactory import __version__  # looked up on first use: it costs about 50 ms
+
     with system.exclusive_lock(_dir(root) / ".create.mutex"):
         sweep_prompts(root)
         taken = {int(m.group(1)) for p in _dir(root).glob(f"{stem}-*.json")
                  if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
         run_id = f"{stem}-{max(taken, default=0) + 1}"
+        prompt_digest = "sha256:" + hashlib.sha256(spec.prompt.encode("utf-8")).hexdigest()[:16]
         run: Run = {
             "schema_version": SCHEMA_VERSION, "id": run_id, "subject": cast(RunSubject, dict(spec.subject)),
             "role": spec.role, "review_id": spec.review_id, "attempt": spec.attempt, "provider": spec.provider,
-            "model": spec.model, "effort": spec.effort, "mcp": spec.mcp, "prompt": spec.prompt, "cwd": spec.cwd,
+            "model": spec.model, "effort": spec.effort, "mcp": spec.mcp, "prompt": spec.prompt,
+            "prompt_digest": prompt_digest, "swfactory_version": __version__, "cwd": spec.cwd,
             "title": spec.title, "created_at": now(), "status": "created",
             "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
