@@ -62,10 +62,10 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
             timed_out = _follow(process, log, header, timeout_minutes * SECONDS_PER_MINUTE)
         except BaseException:
             system.kill_tree(process)
-            raise
-        finally:
             _remask(log)
-    head, mark, body = log.read_text(encoding="utf-8", errors="replace").partition(OUTPUT_MARK)
+            raise
+    raw = mask_secrets(log.read_text(encoding="utf-8", errors="replace"))
+    head, mark, body = raw.partition(OUTPUT_MARK)
     output = body[-TAIL_CHARS:]
     if timed_out:
         note = f"timed out after {timeout_minutes} minute{'s' if timeout_minutes != 1 else ''}\n"
@@ -76,7 +76,7 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
     else:
         status = "passed" if process.returncode == 0 else "failed"
         result = f"exit code: {process.returncode}\n"
-    log.write_text(f"{head}{result}{mark}{body}", encoding="utf-8")
+    log.write_text(mask_secrets(f"{head}{result}{mark}{body}"), encoding="utf-8")
     return Run(status, output, timed_out, None if timed_out else process.returncode)
 
 
@@ -94,7 +94,7 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
     done = threading.Lock()  # held while writing, so nothing is written after we stop listening
     listening = True
     with log.open("w", encoding="utf-8") as handle:
-        handle.write(mask_secrets(f"{header}\n--- output ---\n"))
+        handle.write(mask_secrets(f"{header}{OUTPUT_MARK}"))
         handle.flush()
 
         def read(stream: TextIO) -> None:
