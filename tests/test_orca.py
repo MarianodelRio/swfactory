@@ -180,3 +180,8 @@ def test_accounts_returns_plan_when_present(repo, fake_orca):
     assert "plan" not in found["antigravity"]
     assert "email" not in str(found["claude"])
 
+
+def test_window_rejects_booleans() -> None:
+    assert orca._window({"usedPercent": True}) is None
+    assert orca._window({"usedPercent": 10, "resetsAt": True}) == {"used_percent": 10, "resets_at": None}
+

@@ -279,7 +279,8 @@ def _translate_title(payload: dict[str, Any], current_state: str | None,
 
 def translate(event: str, payload: dict[str, Any],
               current_state: str | None = None,
-              *, transcript_path: str | None = None) -> tuple[str, dict[str, Any]] | None:
+              *, transcript_path: str | None = None,
+              pre_tool_response: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]] | None:
     """Turn an Antigravity hook or Title payload into `(runs_event, runs_payload)`, or None to ignore."""
     if event == "Title":
         return _translate_title(payload, current_state, transcript_path=transcript_path)
@@ -305,7 +306,8 @@ def translate(event: str, payload: dict[str, Any],
     if event == "PreInvocation":
         return ("UserPromptSubmit", base)
     if event == "PreToolUse":
-        if pre_tool_use(payload).get("decision") == "force_ask":
+        decision = (pre_tool_response if pre_tool_response is not None else pre_tool_use(payload)).get("decision")
+        if decision == "force_ask":
             return ("PermissionRequest", base)
         tool_call = payload.get("toolCall")
         if isinstance(tool_call, dict):
@@ -368,9 +370,8 @@ def _saved_rules() -> list[str]:
         return []
 
 
-def _leaves_sandbox(command: str, windows: bool) -> bool:
-    """Whether `command` is only a `swfactory` command or a local git write the person saved an allow rule for."""
-    words = _simple_words(command, windows)
+def _leaves_sandbox(words: list[str]) -> bool:
+    """Whether `words` is only a `swfactory` command or a local git write the person saved an allow rule for."""
     program = words[0] if words else ""
     if program == "swfactory":
         rule = "command(swfactory)"
@@ -395,7 +396,7 @@ def pre_tool_use(payload: dict[str, Any], *, launched: bool = False,
         return {}
     is_windows = os.name == "nt" if windows is None else windows
     words = _simple_words(command, is_windows)
-    bypass = launched and _leaves_sandbox(command, is_windows)
+    bypass = launched and _leaves_sandbox(words)
     if DESIGN_DECISION.search(command) or (words and DESIGN_DECISION.search(" ".join(words))):
         answer: dict[str, Any] = {"decision": "force_ask", "reason": FORCE_ASK_REASON}
     elif bypass:
@@ -437,10 +438,10 @@ class Antigravity(AgentProvider):
         return [rule for rule in PERMISSION_RULES if rule not in allow]
 
     def add_permissions(self, text: str | None, file: Path) -> str | None:
-        missing = self.missing_permissions(text, file)
+        data, allow = _settings_data(text, file)
+        missing = [rule for rule in PERMISSION_RULES if rule not in allow]
         if not missing:
             return None
-        data, allow = _settings_data(text, file)
         data.setdefault("permissions", {})["allow"] = [*allow, *missing]
         return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
@@ -501,7 +502,8 @@ class Antigravity(AgentProvider):
         response = pre_tool_use(payload, launched=launched) if event == "PreToolUse" else None
         return EventOutcome(
             response=response,
-            record=translate(event, payload, current_state, transcript_path=transcript_path),
+            record=translate(event, payload, current_state, transcript_path=transcript_path,
+                             pre_tool_response=response),
         )
 
     def tokens(self, path: Path) -> dict[str, float]:
@@ -569,7 +571,7 @@ class Antigravity(AgentProvider):
         hooks_path = ".agents/hooks.json"
         hook_name = "swfactory-approvals"
         hook_entry: dict[str, Any] = {"PreToolUse": [{"matcher": "run_command", "hooks": [
-            {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": 10}]}]}
+            {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": HOOK_TIMEOUT}]}]}
         current = read(hooks_path)
         try:
             hooks = json.loads(current) if current and current.strip() else {}

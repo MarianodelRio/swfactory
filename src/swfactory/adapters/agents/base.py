@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypeGuard
 
 from swfactory.adapters import transcripts
 from swfactory.core import clock, system
@@ -119,7 +119,7 @@ def jsonl_entries(path: Path, size: int | None = None, *, tail: bool = False) ->
     return list(entries)
 
 
-def is_number(value: Any) -> bool:
+def is_number(value: Any) -> TypeGuard[int | float]:
     """Whether `value` is a usable token count."""
     return type(value) in (int, float) and value >= 0
 
