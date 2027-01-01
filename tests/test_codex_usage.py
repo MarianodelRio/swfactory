@@ -16,6 +16,7 @@ from swfactory.adapters.agents import get
 from swfactory.app import task_context
 from swfactory.app.pilot import facts as pilot_facts
 from swfactory.board import collect as board_collect
+from swfactory.core import system
 from swfactory.core.clock import iso
 from swfactory.domain import pilot as domain_pilot
 from swfactory.store.state import TaskStore
@@ -171,6 +172,7 @@ def test_codex_local_usage_drops_stale_window(tmp_path: Path) -> None:
         ],
         mtime=time.time() + 10,
     )
+    system._listings.clear()  # Windows may keep the day folder's mtime, so its cached listing would hide the file
     assert codex.local_usage(home, {}) is None
 
 
