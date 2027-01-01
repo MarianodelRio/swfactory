@@ -22,7 +22,7 @@ def read(
 ) -> dict[str, Any]:
     """Read a JSON object file with defaults filled in; a missing file returns `defaults()`."""
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
+        loaded = json.loads(system.read_text(path))
     except FileNotFoundError:
         return dict(defaults())
     except (OSError, ValueError) as exc:

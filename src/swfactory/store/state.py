@@ -133,7 +133,7 @@ class TaskStore:
         """The current state, rebuilt from the events if the JSON is missing or corrupted; None if
         the task has no state at all."""
         try:
-            state: State = json.loads(self._json(task_id).read_text(encoding="utf-8"))
+            state: State = json.loads(system.read_text(self._json(task_id)))
             return state
         except FileNotFoundError:
             if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
@@ -276,7 +276,7 @@ class TaskStore:
 
     def _load(self, task_id: str) -> State:
         try:
-            state: State = json.loads(self._json(task_id).read_text(encoding="utf-8"))
+            state: State = json.loads(system.read_text(self._json(task_id)))
             return state
         except FileNotFoundError:
             if self._events(task_id).stat().st_size == 0:

@@ -260,3 +260,25 @@ def test_task_ids_lists_recorded_tasks_in_sorted_order(tmp_path):
     store.update_task("CHG-2.1", lambda s: s, "create")
     store.update_task("CHG-1.1", lambda s: s, "create")
     assert store.task_ids() == ["CHG-1.1", "CHG-2.1"]
+
+
+def test_read_task_waits_while_windows_reports_the_state_file_busy(tmp_path, monkeypatch):
+    from swfactory.core import system
+
+    store = TaskStore(tmp_path)
+    written = store.update_task(TASK, lambda s: s, "create")
+    monkeypatch.setattr(system, "WINDOWS", True)
+    monkeypatch.setattr(system, "RETRY_SECONDS", 0)
+    real = Path.read_text
+    busy = [2]
+
+    def read_text(self, *args, **kwargs):
+        if self.name == f"{TASK}.json" and busy[0]:
+            busy[0] -= 1
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(store, "rebuild_from_events", lambda task_id: pytest.fail("must not rebuild"))
+    assert store.read_task(TASK) == written
+    assert busy == [0]
