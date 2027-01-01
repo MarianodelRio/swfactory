@@ -308,3 +308,44 @@ def test_caching_process_starts_memoizes_within_scope_only(monkeypatch):
         raise RuntimeError("boom")
     assert system.process_start(20) == "start-20"
     assert probes == [10, 10, 20, 20]
+
+
+def _busy_for(monkeypatch, times: int) -> list[Path]:
+    """Path.read_text raises PermissionError `times` times (Windows: a writer is replacing the file)."""
+    calls: list[Path] = []
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        calls.append(self)
+        if len(calls) <= times:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(system, "RETRY_SECONDS", 0)
+    return calls
+
+
+def test_read_text_waits_while_windows_reports_the_file_busy(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    path.write_text('{"a": 1}', encoding="utf-8")
+    monkeypatch.setattr(system, "WINDOWS", True)
+    calls = _busy_for(monkeypatch, 2)
+    assert system.read_text(path) == '{"a": 1}'
+    assert len(calls) == 3
+
+
+def test_read_text_gives_up_after_the_retries_and_at_once_elsewhere(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(system, "WINDOWS", True)
+    calls = _busy_for(monkeypatch, system.RETRIES)
+    with pytest.raises(PermissionError):
+        system.read_text(path)
+    assert len(calls) == system.RETRIES
+
+    monkeypatch.setattr(system, "WINDOWS", False)
+    calls.clear()
+    with pytest.raises(PermissionError):
+        system.read_text(path)
+    assert len(calls) == 1

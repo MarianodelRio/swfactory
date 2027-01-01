@@ -153,6 +153,19 @@ def replace(source: Path, target: Path) -> None:
             time.sleep(RETRY_SECONDS)
 
 
+def read_text(path: Path) -> str:
+    """`path`'s UTF-8 text, retried while Windows reports it busy (a writer is replacing it right now)."""
+    attempt = 0
+    while True:
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            attempt += 1
+            if not WINDOWS or attempt == RETRIES:
+                raise
+            time.sleep(RETRY_SECONDS)
+
+
 def temp_file(directory: Path, text: str, newline: str | None = None) -> Path:
     """A new hidden file in `directory` holding `text`, flushed to disk; `newline` as in `open`."""
     fd, name = tempfile.mkstemp(dir=directory, prefix=".", suffix=".tmp")

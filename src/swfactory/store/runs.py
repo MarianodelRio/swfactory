@@ -305,17 +305,11 @@ def _is_run(value: Any) -> TypeGuard[Run]:
 
 def read(root: Path, run_id: str) -> Run | None:
     """The run's record, or None if there is none (or it is unreadable: a reader never waits)."""
-    for attempt in range(system.RETRIES):
-        try:
-            data = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
-            return data if _is_run(data) else None
-        except PermissionError:  # Windows: the writer is replacing the file right now
-            if not system.WINDOWS or attempt == system.RETRIES - 1:
-                return None
-            time.sleep(system.RETRY_SECONDS)
-        except (OSError, ValueError):
-            return None
-    return None
+    try:
+        data = json.loads(system.read_text(_path(root, run_id)))
+    except (OSError, ValueError):
+        return None
+    return data if _is_run(data) else None
 
 
 def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
