@@ -26,6 +26,14 @@ own documentation, which changes fast, and open an issue if something here is wr
   end in its own workspace, aiming to run unattended. swfactory is a software factory too, but it
   keeps you at the approval (and the merge by default), and you steer it from its own live board
   (with an optional Autopilot mode).
+- **Team workspaces for agents** such as [Multica](https://github.com/multica-ai/multica): a shared
+  board where a team assigns issues to named agents across many CLIs (31 today), with a lead agent
+  that splits goals into issues, scheduled jobs, chat, run logs and cost per run; a Go server with
+  PostgreSQL, in their cloud or self-hosted, plus a daemon on each machine that runs the agents. It
+  is built for several people sharing agents; its own README suggests a local tool for one developer
+  running a few agents. swfactory is that local tool for one person: no server or database, its
+  state in the repository, and "done" means a design you approved, every criterion proven on the
+  final commit, an independent review and a merged pull request.
 
 ## What swfactory adds
 
@@ -57,5 +65,7 @@ swfactory focuses on what happens between your approval and the merge:
 - You want the agent to code more carefully, one session at a time → a skill pack such as
   Superpowers.
 - You mainly want good specs before coding → Spec Kit or OpenSpec.
+- A team shares agents and wants one hosted or self-hosted board, with roles and chat integrations
+  → Multica.
 - You lead several agents on a real codebase and want "done" to mean approved, proven and
   reviewed, with a record you can audit → swfactory.
