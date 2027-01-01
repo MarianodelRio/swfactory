@@ -46,7 +46,8 @@ def test_the_agents_of_an_old_copy_count_as_opened_now(tmp_path):
     runs_dir = first / "project" / ".factory" / "state" / "runs"
     for folder in (runs_dir, second, snapshots):
         folder.mkdir(parents=True)
-    old = {"id": "r", "status": "created", "created_at": "2026-01-01T00:00:00Z", "opened_at": None}
+    old = {"id": "r", "status": "created", "created_at": "2026-01-01T00:00:00Z", "opened_at": None,
+           "subject": {"kind": "task", "id": "T-1"}}
     (runs_dir / "r.json").write_text(json.dumps(old), encoding="utf-8")
     assert runs.liveness(old) == "finished"
     save_snapshot(snapshots, "s", first)
