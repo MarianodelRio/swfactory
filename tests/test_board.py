@@ -2479,3 +2479,12 @@ def test_each_agent_state_has_its_why_and_card(working, home):
     runs.update(state, r_chg["id"], lambda r: r.update(agent_state="waiting", notification="Allow edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
     assert chg["why"]["code"] == "designer_permission"
+
+
+def test_board_and_pilot_status_ignore_mcp_side_file(working, home, capsys):
+    state = working.root / ".factory" / "state"
+    runs.put_mcp_config(state, lead_run(working), '{"mcpServers": {}}')
+    data = collect(working, home)
+    assert task_in(data)["lead_run"] == lead_run(working)
+    code, out = cli(capsys, "pilot", "status")
+    assert code == 0 and out["ok"] is True

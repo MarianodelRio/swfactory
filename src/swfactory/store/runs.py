@@ -28,7 +28,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeGuard, cast
 
 from swfactory.core import clock, system
 from swfactory.core.clock import now as now
@@ -61,6 +61,7 @@ RATE_LIMIT_ERRORS = ("rate_limit",)
 ACCOUNT_ERRORS = ("oauth_org_not_allowed", "authentication_failed", "billing_error",
                   "account_on_hold", "cloud_credential_error")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+MCP_SUFFIX = ".mcp.json"
 STATE_VARIABLE = "SWFACTORY_STATE"
 RUN_VARIABLE = "SWFACTORY_RUN"
 
@@ -235,7 +236,7 @@ def drop_prompt(root: Path, run_id: str) -> None:
 
 
 def _mcp_path(root: Path, run_id: str) -> Path:
-    return _dir(root) / f"{_path(root, run_id).stem}.mcp.json"
+    return _dir(root) / f"{_path(root, run_id).stem}{MCP_SUFFIX}"
 
 
 def alive_path(root: Path, run_id: str) -> Path:
@@ -266,13 +267,13 @@ def drop_mcp_config(root: Path, run_id: str) -> None:
 def sweep_prompts(root: Path) -> None:
     """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
     cutoff = time.time() - CREATED_GRACE_SECONDS
-    for pattern in ("*.prompt", "*.prompt.md", "*.mcp.json", "*.alive"):
+    for pattern in ("*.prompt", "*.prompt.md", f"*{MCP_SUFFIX}", "*.alive"):
         for path in _dir(root).glob(pattern):
             try:
                 if path.stat().st_mtime > cutoff:
                     continue
                 run_id = (path.name.removesuffix(".prompt.md").removesuffix(".prompt")
-                          .removesuffix(".mcp.json").removesuffix(".alive"))
+                          .removesuffix(MCP_SUFFIX).removesuffix(".alive"))
                 run = read(root, run_id)
                 if run is None or liveness(run) == "finished":
                     path.unlink(missing_ok=True)
@@ -295,12 +296,19 @@ def abandon(root: Path, run_id: str) -> None:
     drop_mcp_config(root, run_id)
 
 
+def _is_run(value: Any) -> TypeGuard[Run]:
+    return (isinstance(value, dict)
+            and isinstance(value.get("id"), str)
+            and isinstance(value.get("created_at"), str)
+            and isinstance(value.get("subject"), dict))
+
+
 def read(root: Path, run_id: str) -> Run | None:
     """The run's record, or None if there is none (or it is unreadable: a reader never waits)."""
     for attempt in range(system.RETRIES):
         try:
-            run: Run = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
-            return run
+            data = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
+            return data if _is_run(data) else None
         except PermissionError:  # Windows: the writer is replacing the file right now
             if not system.WINDOWS or attempt == system.RETRIES - 1:
                 return None
@@ -337,7 +345,7 @@ def list_runs(root: Path, subject: RunSubject | None = None) -> list[Run]:
     updates: dict[str, tuple[int, int, Run]] = {}
     found: list[Run] = []
     for entry in entries:
-        if not entry.name.endswith(".json"):
+        if not entry.name.endswith(".json") or entry.name.endswith(MCP_SUFFIX):
             continue
         stem = entry.name[:-5]
         if not RUN_ID.fullmatch(stem):

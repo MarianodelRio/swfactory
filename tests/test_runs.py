@@ -404,6 +404,30 @@ def test_list_runs_skips_stray_non_run_id_files(tmp_path):
     assert [r["id"] for r in runs.list_runs(tmp_path)] == [run["id"]]
 
 
+def test_list_runs_and_indexes_skip_mcp_side_files(tmp_path):
+    run = create(tmp_path)
+    runs.put_mcp_config(tmp_path, run["id"], '{"mcpServers": {}}')
+    assert [r["id"] for r in runs.list_runs(tmp_path)] == [run["id"]]
+    assert [r["id"] for r in runs.list_runs(tmp_path, SUBJECT)] == [run["id"]]
+    assert [r["id"] for r in runs.for_subject(tmp_path, SUBJECT["kind"], SUBJECT["id"])] == [run["id"]]
+    assert [r["id"] for r in runs.by_subject(tmp_path)[(SUBJECT["kind"], SUBJECT["id"])]] == [run["id"]]
+
+    warm = tmp_path / "warm"
+    warm_run = create(warm)
+    assert [r["id"] for r in runs.by_subject(warm)[(SUBJECT["kind"], SUBJECT["id"])]] == [warm_run["id"]]
+    runs.put_mcp_config(warm, warm_run["id"], '{"mcpServers": {}}')
+    assert [r["id"] for r in runs.by_subject(warm)[(SUBJECT["kind"], SUBJECT["id"])]] == [warm_run["id"]]
+
+
+def test_list_runs_and_read_ignore_non_run_json_files(tmp_path):
+    run = create(tmp_path)
+    (tmp_path / "runs" / "X-1.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    (tmp_path / "runs" / "X-2.json").write_text("[1, 2, 3]", encoding="utf-8")
+    assert runs.read(tmp_path, "X-1") is None
+    assert runs.read(tmp_path, "X-2") is None
+    assert [r["id"] for r in runs.list_runs(tmp_path)] == [run["id"]]
+
+
 def test_by_subject_caches_unchanged_run_files(tmp_path, monkeypatch):
     r1 = create(tmp_path, subject={"kind": "task", "id": "CHG-1.1"})
     r2 = create(tmp_path, subject={"kind": "task", "id": "CHG-1.2"})
@@ -566,3 +590,19 @@ def test_sweep_prompts_cleans_finished_alive_files_and_keeps_live_ones(tmp_path)
         runs.sweep_prompts(tmp_path)
         assert live_alive.exists()
         assert not done_alive.exists()
+
+
+def test_sweep_prompts_cleans_finished_mcp_side_files_and_keeps_live_ones(tmp_path):
+    live = create(tmp_path)
+    done = create(tmp_path)
+    runs.update(tmp_path, live["id"], lambda r: r.update(
+        status="running", wrapper={"pid": os.getpid(), "start": system.process_start(os.getpid())}))
+    runs.update(tmp_path, done["id"], lambda r: r.update(status="finished"))
+    live_mcp = runs.put_mcp_config(tmp_path, live["id"], '{"mcpServers": {}}')
+    done_mcp = runs.put_mcp_config(tmp_path, done["id"], '{"mcpServers": {}}')
+    old = 1_000_000_000.0
+    os.utime(live_mcp, (old, old))
+    os.utime(done_mcp, (old, old))
+    runs.sweep_prompts(tmp_path)
+    assert live_mcp.exists()
+    assert not done_mcp.exists()
