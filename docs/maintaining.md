@@ -162,7 +162,10 @@ code scanning and the repository's GitHub settings answer "not available".
 Both use Playwright with staged data: no agent, `gh` or real `.factory/` state. Install Chromium
 once with `uv run --with playwright playwright install chromium`.
 
-- `uv run --with playwright --with pillow python scripts/dev/board_tour.py` regenerates the
-  README's `docs/assets/board-tour.gif` after a visible board change.
+- `uv run --with playwright --with pillow --with imageio-ffmpeg python scripts/dev/board_tour.py`
+  regenerates the README's board tour, `docs/assets/board-tour.mp4` (dark theme, 2x; `--out x.gif` or
+  `--theme light` for the others), after a visible board change. GitHub plays only uploaded videos:
+  drag the MP4 into a comment box on github.com, copy the `github.com/user-attachments/...` link it
+  gives without posting, and put it in the README.
 - `uv run --with playwright python scripts/dev/board_shots.py [--out DIR]` saves screenshots of the
   main views, an open task, the dark theme and a phone width, to look at a UI change.

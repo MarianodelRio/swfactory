@@ -31,7 +31,13 @@ evidence for every acceptance criterion.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex or
   Antigravity), in any terminal or in Orca, followed from a live board.
 
-![A feature from idea to merge on the swfactory board: write an idea, design it, approve, start, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
+<!-- The board tour (docs/assets/board-tour.mp4, from scripts/dev/board_tour.py), uploaded on github.com:
+     GitHub plays a github.com/user-attachments link on its own line; PyPI shows it as a link. -->
+https://github.com/user-attachments/assets/4ec98e09-9fd7-4848-8899-03001b528145
+
+On your phone, the same board:
+
+<img src="https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-phone.png" alt="The swfactory board on a phone, with a task open" width="260">
 
 ## Getting started
 
