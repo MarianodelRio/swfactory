@@ -1,24 +1,26 @@
-"""Builds docs/assets/board-tour.gif from the real board page and staged data.
+"""Builds docs/assets/board-tour.mp4 from the real board page and staged data.
 
 What it is:
-    Renders an animated GIF tour of the swfactory board using the real board HTML
-    and staged API responses (no agent, orca, gh, or real .factory state is touched).
+    Renders a video tour (MP4, or a GIF with `--out x.gif`) of the swfactory board using the real
+    board HTML and staged API responses (no agent, orca, gh, or real .factory state is touched).
 
 When to use it:
-    Run this after a visible change to the board UI or workflow to refresh docs/assets/board-tour.gif.
+    Run this after a visible change to the board UI or workflow to refresh docs/assets/board-tour.mp4,
+    then upload the MP4 on github.com (drag it into an issue comment) and put the
+    `github.com/user-attachments/...` link it gives in the README: GitHub plays only uploaded videos.
 
 How to run it:
     uv run --with playwright playwright install chromium   # once
-    uv run --with playwright --with pillow python scripts/dev/board_tour.py
+    uv run --with playwright --with pillow --with imageio-ffmpeg python scripts/dev/board_tour.py
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import io
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -38,6 +40,7 @@ from board_stage import (  # noqa: E402
     agent,
     change,
     make_handler,
+    mk,
     now,
     one,
     set_runs,
@@ -45,7 +48,9 @@ from board_stage import (  # noqa: E402
 
 from swfactory.board import page as board_html  # noqa: E402  (only its page() is used: the real HTML)
 
-W, H, CAP = 1100, 500, 52
+W, H, CAP = 1100, 500, 52  # CSS pixels: the page, and the caption bar under it
+SCALE = 2  # device pixels per CSS pixel: sharp text
+FPS = 30
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -72,35 +77,37 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         return ImageFont.load_default()
 
 
-FONT = _load_font(22)
-BADGE = _load_font(19)
+FONT = _load_font(22 * SCALE)
+BADGE = _load_font(19 * SCALE)
 
 
-frames: list[tuple[Image.Image, int]] = []  # (PIL image, ms)
+# A frame is what to draw, not the drawing: (screenshot PNG, caption, cursor, ring, ms). Frames share
+# their screenshot, so a long tour at 2x stays small in memory; `compose` draws each one when written.
+Frame = tuple[bytes, tuple[int, str], tuple[float, float], bool, int]
+frames: list[Frame] = []
 cursor = [60.0, 300.0]
-last: list[Image.Image | None] = [None]
+last: list[bytes | None] = [None]
 
 
-def compose(shot, caption, cur=None, ring=False):
-    img = Image.new("RGB", (W, H + CAP), (17, 17, 17))
-    img.paste(shot, (0, 0))
+@functools.lru_cache(maxsize=4)
+def _decode(shot: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(shot)).convert("RGB")
+
+
+def compose(frame: Frame) -> Image.Image:
+    shot, (n, text), (cx, cy), ring, _ms = frame
+    k = SCALE
+    img = Image.new("RGB", (W * k, (H + CAP) * k), (17, 17, 17))
+    img.paste(_decode(shot), (0, 0))
     d = ImageDraw.Draw(img)
-    n, text = caption
-    d.ellipse((16, H + 11, 46, H + 41), fill=(217, 119, 87))
-    d.text((31, H + 26), str(n), font=BADGE, fill="white", anchor="mm")
-    d.text((62, H + 26), text, font=FONT, fill="white", anchor="lm")
-    if cur:
-        x, y = cur
-        if ring:
-            d.ellipse((x - 16, y - 16, x + 16, y + 16), outline=(217, 119, 87), width=4)
-        d.polygon(
-            [
-                (x, y), (x, y + 21), (x + 5, y + 16), (x + 9, y + 25),
-                (x + 13, y + 23), (x + 9, y + 15), (x + 16, y + 15),
-            ],
-            fill="white",
-            outline="black",
-        )
+    d.ellipse((16 * k, (H + 11) * k, 46 * k, (H + 41) * k), fill=(217, 119, 87))
+    d.text((31 * k, (H + 26) * k), str(n), font=BADGE, fill="white", anchor="mm")
+    d.text((62 * k, (H + 26) * k), text, font=FONT, fill="white", anchor="lm")
+    x, y = cx * k, cy * k
+    if ring:
+        d.ellipse((x - 16 * k, y - 16 * k, x + 16 * k, y + 16 * k), outline=(217, 119, 87), width=4 * k)
+    arrow = [(0, 0), (0, 21), (5, 16), (9, 25), (13, 23), (9, 15), (16, 15)]
+    d.polygon([(x + ax * k, y + ay * k) for ax, ay in arrow], fill="white", outline="black", width=k)
     return img
 
 
@@ -108,13 +115,13 @@ class Tour:
     def __init__(self, page):
         self.page, self.caption, self.n = page, (1, ""), 0
 
-    def shot(self):
-        return Image.open(io.BytesIO(self.page.screenshot())).convert("RGB")
+    def shot(self) -> bytes:
+        return self.page.screenshot()
 
     def add(self, ms, ring=False, shot=None):
         shot = shot or self.shot()
         last[0] = shot
-        frames.append((compose(shot, self.caption, tuple(cursor), ring), ms))
+        frames.append((shot, self.caption, (cursor[0], cursor[1]), ring, ms))
         return shot
 
     def say(self, n, text):
@@ -137,7 +144,7 @@ class Tour:
             t = i / frames_n
             t = t * t * (3 - 2 * t)
             cursor[:] = [sx + (tx - sx) * t, sy + (ty - sy) * t]
-            frames.append((compose(base, self.caption, tuple(cursor)), 35))
+            frames.append((base, self.caption, (cursor[0], cursor[1]), False, 35))
         self.page.mouse.move(tx, ty)
         self.page.wait_for_timeout(200)
         self.add(160)
@@ -150,11 +157,29 @@ class Tour:
         self.add(120)
 
 
-def record_tour() -> None:
+def stage_other_feature() -> None:
+    """A second feature already under way: one task being built, one being reviewed."""
+    S["more_changes"] = [{**change("in_development", ["CHG-2.1", "CHG-2.2"]), "id": "CHG-2",
+                          "title": "Search rooms by size", "summary": "Filter rooms by capacity."}]
+    S["more_tasks"] = [
+        mk("CHG-2.1", "in_progress", change="CHG-2", title="Filter rooms by capacity", agent="antigravity",
+           reviewer="claude", liveness="alive", attempts=1, started_at=now(), updated_at=now(),
+           last_checkpoint={"at": now(), "done": ["capacity filter written"], "next": "tests"},
+           acceptance={"verified": 1, "total": 2}, column="in_progress",
+           runs=[agent("R-lead-2", "lead", "antigravity", "working", "writing capacity tests", task="CHG-2.1")]),
+        mk("CHG-2.2", "in_review", change="CHG-2", title="Show free rooms first", agent="claude",
+           reviewer="codex", liveness="alive", attempts=1, started_at=now(), updated_at=now(),
+           review_status={"review": "running"}, acceptance={"verified": 1, "total": 1}, column="in_review",
+           runs=[agent("R-lead-3", "lead", "claude", "ended", active=False, task="CHG-2.2"),
+                 agent("R-rev-3", "reviewer", "codex", "working", "checking the sort tests", task="CHG-2.2")]),
+    ]
+
+
+def record_tour(theme: str) -> None:
     page_html = board_html.page(token="stub-token")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(viewport={"width": W, "height": H}, color_scheme="light", device_scale_factor=1)
+        ctx = browser.new_context(viewport={"width": W, "height": H}, color_scheme=theme, device_scale_factor=SCALE)
         page = ctx.new_page()
 
         ctx.route("**/*", make_handler(page_html))
@@ -224,6 +249,7 @@ def record_tour() -> None:
         tour.say(5, "Send the first task to To do, press Start")
         tour.click(loc("button", has_text="Send to To do").first, wait=700)
         tour.hold(500)
+        stage_other_feature()  # Development is not empty: another feature is already being built
         tour.click(loc("#tab-development"), wait=600)
         tour.hold(800)
         tour.click(loc(".card button", has_text="Start").first, wait=500)
@@ -302,18 +328,44 @@ def record_tour() -> None:
         browser.close()
 
 
-def write_gif(out: Path, frames_dir: Path) -> None:
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    for old in frames_dir.glob("f*.png"):
-        old.unlink()
-    merged: list[list] = []
-    for img, ms in frames:  # identical neighbours become one longer frame
-        if merged and merged[-1][0].tobytes() == img.tobytes():
-            merged[-1][1] += ms
+def _merged() -> list[tuple[Frame, int]]:
+    """Identical neighbours become one longer frame."""
+    merged: list[tuple[Frame, int]] = []
+    for frame in frames:
+        if merged and merged[-1][0][:4] == frame[:4]:
+            merged[-1] = (merged[-1][0], merged[-1][1] + frame[4])
         else:
-            merged.append([img, ms])
-    for i, (img, _ms) in enumerate(merged):
-        img.save(frames_dir / f"f{i:03d}.png")
+            merged.append((frame, frame[4]))
+    return merged
+
+
+def write_video(out: Path) -> None:
+    """An H.264 MP4 (or any container ffmpeg knows by its suffix) at FPS, each frame held for its time."""
+    import imageio_ffmpeg  # only the video needs it
+
+    merged = _merged()
+    size = (W * SCALE, (H + CAP) * SCALE)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix == ".webm":
+        codec, params = "libvpx-vp9", ["-b:v", "0", "-crf", "34"]
+    else:
+        codec, params = "libx264", ["-preset", "slow", "-crf", "22", "-tune", "stillimage", "-movflags", "+faststart"]
+    writer = imageio_ffmpeg.write_frames(str(out), size, fps=FPS, codec=codec, pix_fmt_out="yuv420p",
+                                         output_params=params, macro_block_size=2)
+    writer.send(None)
+    shown = 0.0  # frames are placed on the FPS grid by their cumulative time, so no drift
+    for frame, ms in merged:
+        data = compose(frame).tobytes()
+        start, shown = round(shown * FPS / 1000), shown + max(20, ms)
+        for _ in range(max(1, round(shown * FPS / 1000) - start)):
+            writer.send(data)
+    writer.close()
+    print(f"{len(merged)} frames, {shown / 1000:.1f} s, {out.stat().st_size / 1e6:.2f} MB -> {out}")
+
+
+def write_gif(out: Path) -> None:
+    """A GIF at 1x (256 colours at most: text is softer than in the video)."""
+    merged = [(compose(f).resize((W, H + CAP), Image.Resampling.LANCZOS), ms) for f, ms in _merged()]
     key = [
         "#0d74ce", "#0090ff", "#0d7a72", "#12a594", "#218358", "#30a46c", "#ab6400", "#f5a524",
         "#ce2c31", "#e5484d", "#d97757", "#21201c", "#f9f9f8", "#ffffff", "#e9e8e6",
@@ -341,27 +393,18 @@ def write_gif(out: Path, frames_dir: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build docs/assets/board-tour.gif from staged board data.")
+    parser = argparse.ArgumentParser(description="Build docs/assets/board-tour.mp4 from staged board data.")
     parser.add_argument(
         "--out",
         type=Path,
-        default=REPO / "docs" / "assets" / "board-tour.gif",
-        help="Output GIF path (default: docs/assets/board-tour.gif)",
+        default=REPO / "docs" / "assets" / "board-tour.mp4",
+        help="Output path; its suffix picks the format: .mp4 (default), .webm or .gif",
     )
-    parser.add_argument(
-        "--frames",
-        type=Path,
-        default=None,
-        help="Optional directory to keep intermediate f*.png frames (default: a temporary directory)",
-    )
+    parser.add_argument("--theme", choices=("dark", "light"), default="dark", help="Board theme (default: dark)")
     args = parser.parse_args()
 
-    record_tour()
-    if args.frames is not None:
-        write_gif(args.out, args.frames)
-    else:
-        with tempfile.TemporaryDirectory(prefix="board-tour-frames-") as tmp:
-            write_gif(args.out, Path(tmp))
+    record_tour(args.theme)
+    (write_gif if args.out.suffix == ".gif" else write_video)(args.out)
 
 
 if __name__ == "__main__":

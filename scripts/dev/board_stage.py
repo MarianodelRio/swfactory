@@ -299,11 +299,12 @@ def board_json(state: dict[str, Any] = S):
         idea = {**i, "agent": shown_agent(a), "attention": designer_attention(a)}
         ideas.append(with_card(idea, idea_why(i, a), "idea", mode))
     changes = []
-    if state["change"]:
-        c = dict(state["change"])
-        c["attention"] = design_attention(c)
-        changes.append(with_card(c, change_why(c), "change", mode))
-    tasks = [with_card(t, staged_why(t), "task", mode) for t in state["tasks"]]
+    for staged in [state["change"], *state.get("more_changes", [])]:  # more_: other features, already running
+        if staged:
+            c = dict(staged)
+            c["attention"] = design_attention(c)
+            changes.append(with_card(c, change_why(c), "change", mode))
+    tasks = [with_card(t, staged_why(t), "task", mode) for t in [*state["tasks"], *state.get("more_tasks", [])]]
     return {
         "repo": "bookings-api",
         "path": "bookings-api",
