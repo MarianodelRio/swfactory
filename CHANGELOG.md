@@ -9,6 +9,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.4.1] - 2027-01-01
+
+### Fixed
+
+- The board and `pilot status` no longer fail with `KeyError: 'created_at'` while a Claude agent runs with its own MCP config (#712).
+- On Windows, reading a task's state while another swfactory process replaces it no longer fails with `PermissionError`: readers wait, as writers already did (#722).
+
 ## [4.4.0] - 2026-12-30
 
 ### Upgrading
@@ -901,7 +908,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.4.1...HEAD
+[4.4.1]: https://github.com/MarianodelRio/swfactory/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/MarianodelRio/swfactory/compare/v4.3.1...v4.4.0
 [4.3.1]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...v4.3.0
