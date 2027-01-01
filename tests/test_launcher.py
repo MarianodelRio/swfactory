@@ -468,8 +468,8 @@ def test_claude_mcp_reaches_the_launched_agent(tmp_path):
     seen = tmp_path / "seen.json"
     wrapper = start_waiting_agent(state, run["id"], FAKE_AGENT_OUT=str(seen))
     try:
-        wait_for(seen.exists, what="the agent to write argv")
-        argv = without_hooks(json.loads(seen.read_text())["argv"])
+        written = wait_for(lambda: seen.exists() and seen.read_text() or None, what="the agent to write argv")
+        argv = without_hooks(json.loads(written)["argv"])
         idx = argv.index("--mcp-config")
         assert argv[idx - 1] == "--strict-mcp-config"
         mcp_path = Path(argv[idx + 1])
