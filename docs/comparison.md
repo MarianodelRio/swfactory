@@ -34,23 +34,14 @@ own documentation, which changes fast, and open an issue if something here is wr
   running a few agents. swfactory is that local tool for one person: no server or database, its
   state in the repository, and "done" means a design you approved, every criterion proven on the
   final commit, an independent review and a merged pull request.
-- **[Topping Out](https://github.com/kaithoughtarchitect/toppingout)**: the closest project to
-  swfactory we know, "a spec-driven software factory for Claude Code, Codex and Antigravity". You
-  talk to one bot in Orca, the Superintendent: it turns a measurable goal into a board of jobs and
-  runs them one after the other. A job has a master builder (one strong model plans and builds) or a
-  foreman that plans and checks and a faster or cheaper builder that writes the code. It asks you
-  only what is yours to decide, and nothing merges before a model from another company has
-  inspected it. Each requirement gets its evidence in an acceptance ledger, the merged tree must be
-  the reviewed one, and it adds rehearsals (trying the product as a user would, before the merge)
-  and spending limits. Its site teaches the method in eight lessons. Without Orca it runs in an
-  ordinary agent session, but you carry each order to the builder by hand, and unattended runs need
-  Orca. swfactory differs in four ways: it runs in any terminal, with Orca optional; you drive it
-  from its own live board, where you approve, start and merge (on your phone too), over a CLI that
-  keeps the state in the repository; it builds several tasks at once, one worktree each, where Topping
-  Out does one job at a time (two lanes on two machines are optional and not yet tried on a real
-  project); and each criterion's proof is recorded with the commit it ran on. Both let you keep the
-  merge or hand it over. What Topping Out does better: one chat to run a whole goal, the split
-  between an expensive model and a cheap one, and a site that teaches the method.
+- **[Topping Out](https://github.com/kaithoughtarchitect/toppingout)**: the closest to swfactory we
+  know. You give one bot in Orca, the Superintendent, a measurable goal; it plans a board of jobs and
+  runs them one after the other, each with one strong model or a planner plus a cheaper builder, and
+  nothing merges before another company's model has inspected it. Without Orca you carry its orders
+  by hand. swfactory runs in any terminal, builds several tasks at once in their own worktrees, and
+  you drive it from its live board (on your phone too, through Orca mobile) over a CLI that keeps the
+  state in the repository. Topping Out does some things better: one chat for a whole goal, and the
+  split between an expensive model and a cheap one.
 
 ## What swfactory adds
 
