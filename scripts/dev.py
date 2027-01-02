@@ -6,7 +6,10 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
         [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
     uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity|grok] [--model M]
-        [--effort E] [--read-only] [--brief FILE]
+        [--effort E] [--read-only] [--brief FILE] [--no-wait]
+    uv run scripts/dev.py start [<issue>|-] <slug> --brief FILE [--issue N]
+        [--type feat|fix|docs|test|chore|refactor|perf] [--agent A] [--model M]
+        [--effort E] [--read-only] [--no-wait]
     uv run scripts/dev.py review <worktree> --agent claude|codex|antigravity|grok [--model M]
         [--effort E] [--same]
     uv run scripts/dev.py read <worktree> [--lines N]
@@ -16,6 +19,7 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean] [--detach]
     uv run scripts/dev.py wait [<pr>...] [--main] | <worktree> [--timeout S]
     uv run scripts/dev.py status
+    uv run scripts/dev.py reports [--close-done]
     uv run scripts/dev.py check <worktree> [--no-unit]
     uv run scripts/dev.py changelog [--write]
     uv run scripts/dev.py link
@@ -32,6 +36,8 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
       orca         = "<path-to-orca>"         (default: "orca")
       agy_settings = "<path-to-json>"         (optional Antigravity settings template)
       grok_rules   = "<path-to-json>"         (optional Grok deny rules, {"deny": [...]})
+      min_free_mb  = 1200                     (wait to launch while free memory is below this MB)
+      max_load     = 8.0                      (wait to launch while 1m load exceeds this; default 2x cores)
     [git]
       trailers     = ["Co-Authored-By: ..."]  (extra commit trailers for `pr`)
     [queue]
@@ -190,22 +196,37 @@ def _repo_name(main_root: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def cmd_assign(args: argparse.Namespace) -> int:
-    current_root, main_root, common_dir = _repo_roots()
-    cfg = _load_config(current_root, main_root)
+def _copy_tool_caches(main_root: Path, wt_path: Path) -> None:
+    for name in (".mypy_cache", ".ruff_cache"):
+        src = main_root / name
+        dst = wt_path / name
+        if src.is_dir() and not dst.exists():
+            try:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            except (OSError, shutil.Error):
+                pass
+
+
+def _assign_worktree(
+    args: argparse.Namespace,
+    current_root: Path,
+    main_root: Path,
+    common_dir: Path,
+    cfg: dict[str, Any],
+) -> Path | None:
     worker_cfg = cfg.get("worker", {})
     opener = str(worker_cfg.get("opener", "terminal"))
 
     if args.second is not None:
         if args.issue:
             print("Cannot specify both positional issue and --issue", file=sys.stderr)
-            return 1
+            return None
         issue = None if args.first == "-" else args.first
         slug = args.second
     else:
         if args.first == "-":
             print("Missing slug", file=sys.stderr)
-            return 1
+            return None
         issue = None if args.issue in (None, "-") else args.issue
         slug = args.first
 
@@ -229,7 +250,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
         )
         if res.returncode != 0:
             print(res.stderr or res.stdout or "orca worktree create failed", file=sys.stderr)
-            return 1
+            return None
         payload = json.loads(res.stdout)
         wt_path = Path(payload["result"]["worktree"]["path"]).resolve()
     else:
@@ -239,6 +260,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
         _git("worktree", "add", "-b", branch, str(wt_path), "origin/main", cwd=main_root)
 
     _uv("sync", "-q", cwd=wt_path)
+    _copy_tool_caches(main_root, wt_path)
 
     template = main_root / "scripts" / "dev" / "assignment.md"
     if not template.is_file():
@@ -250,14 +272,22 @@ def cmd_assign(args: argparse.Namespace) -> int:
         brief_path = Path(args.brief)
         if not brief_path.is_file():
             print(f"Brief file not found: {brief_path}", file=sys.stderr)
-            return 1
+            return None
         parts.append(brief_path.read_text(encoding="utf-8").rstrip())
 
     assignment_file = wt_path / ".dev" / "assignment.md"
     assignment_file.parent.mkdir(parents=True, exist_ok=True)
     assignment_file.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     _ensure_git_exclude(common_dir, ".dev/")
+    return wt_path
 
+
+def cmd_assign(args: argparse.Namespace) -> int:
+    current_root, main_root, common_dir = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    wt_path = _assign_worktree(args, current_root, main_root, common_dir, cfg)
+    if wt_path is None:
+        return 1
     print(str(wt_path))
     return 0
 
@@ -367,6 +397,59 @@ def _build_agent_command(
     raise ValueError(f"Unsupported agent: {agent}")
 
 
+def _free_memory_mb(proc_dir: Path = Path("/proc")) -> float | None:
+    meminfo = proc_dir / "meminfo"
+    try:
+        text = meminfo.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    mem_free_kb: int | None = None
+    for line in text.splitlines():
+        if line.startswith("MemAvailable:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1]) / 1024.0
+        elif line.startswith("MemFree:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                mem_free_kb = int(parts[1])
+    return mem_free_kb / 1024.0 if mem_free_kb is not None else None
+
+
+def _load_avg_1m(proc_dir: Path = Path("/proc")) -> float | None:
+    loadavg = proc_dir / "loadavg"
+    try:
+        first = loadavg.read_text(encoding="utf-8").split()[0]
+        return float(first)
+    except (OSError, IndexError, ValueError):
+        pass
+    if hasattr(os, "getloadavg"):
+        try:
+            return float(os.getloadavg()[0])
+        except OSError:
+            return None
+    return None
+
+
+def _wait_for_resources(worker_cfg: dict[str, Any], *, proc_dir: Path = Path("/proc")) -> None:
+    min_free_mb = float(worker_cfg.get("min_free_mb", 1200))
+    default_max_load = float(2 * (os.cpu_count() or 1))
+    max_load = float(worker_cfg.get("max_load", default_max_load))
+    poll_seconds = float(worker_cfg.get("resource_poll_seconds", 5))
+    while True:
+        reasons: list[str] = []
+        free_mb = _free_memory_mb(proc_dir)
+        if free_mb is not None and free_mb < min_free_mb:
+            reasons.append(f"free memory {free_mb:.0f} MB < {min_free_mb:.0f} MB")
+        load_1m = _load_avg_1m(proc_dir)
+        if load_1m is not None and load_1m > max_load:
+            reasons.append(f"1m load {load_1m:.2f} > {max_load:.2f}")
+        if not reasons:
+            return
+        print(f"Waiting for resources: {', '.join(reasons)}", file=sys.stderr, flush=True)
+        time.sleep(poll_seconds)
+
+
 def _launch_worker(
     wt_path: Path,
     main_root: Path,
@@ -401,6 +484,11 @@ def _launch_worker(
         agent_file = wt_path / ".dev" / "agent"
         agent_file.parent.mkdir(parents=True, exist_ok=True)
         agent_file.write_text(f"{agent}\n", encoding="utf-8")
+        ro_file = wt_path / ".dev" / "read-only"
+        if read_only:
+            ro_file.write_text("1\n", encoding="utf-8")
+        else:
+            ro_file.unlink(missing_ok=True)
 
     if opener == "orca":
         res = _orca(
@@ -451,6 +539,33 @@ def cmd_launch(args: argparse.Namespace) -> int:
         print(f"Assignment file not found: {assignment}", file=sys.stderr)
         return 1
 
+    if not getattr(args, "no_wait", False):
+        _wait_for_resources(worker_cfg)
+    agent = str(args.agent or worker_cfg.get("agent") or "claude")
+    return _launch_worker(
+        wt_path,
+        main_root,
+        cfg,
+        agent=agent,
+        model_arg=args.model,
+        effort_arg=args.effort,
+        read_only=bool(args.read_only),
+        prompt=ASSIGNMENT_PROMPT,
+        title=wt_path.name,
+        record_builder=True,
+    )
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    current_root, main_root, common_dir = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worker_cfg = cfg.get("worker", {})
+    wt_path = _assign_worktree(args, current_root, main_root, common_dir, cfg)
+    if wt_path is None:
+        return 1
+    if not getattr(args, "no_wait", False):
+        _wait_for_resources(worker_cfg)
+    print(str(wt_path))
     agent = str(args.agent or worker_cfg.get("agent") or "claude")
     return _launch_worker(
         wt_path,
@@ -1354,6 +1469,14 @@ def _orca_terminal_done(wt_path: Path, cfg: dict[str, Any], main_root: Path) -> 
     return None
 
 
+def _report_ready(wt_path: Path) -> bool:
+    report_file = wt_path / ".dev" / "report.md"
+    assign_file = wt_path / ".dev" / "assignment.md"
+    return report_file.is_file() and (
+        not assign_file.is_file() or report_file.stat().st_mtime_ns > assign_file.stat().st_mtime_ns
+    )
+
+
 def _wait_worktree(wt_path: Path, timeout: float | None, cfg: dict[str, Any], main_root: Path) -> int:
     if not wt_path.is_dir():
         print(f"Worktree not found: {wt_path}", file=sys.stderr)
@@ -1363,12 +1486,9 @@ def _wait_worktree(wt_path: Path, timeout: float | None, cfg: dict[str, Any], ma
     poll_seconds = float(worker_cfg.get("poll_seconds", queue_cfg.get("poll_seconds", 2)))
     deadline = time.monotonic() + timeout if timeout is not None else None
     report_file = wt_path / ".dev" / "report.md"
-    assign_file = wt_path / ".dev" / "assignment.md"
 
     while True:
-        report_done = report_file.is_file() and (
-            not assign_file.is_file() or report_file.stat().st_mtime_ns > assign_file.stat().st_mtime_ns
-        )
+        report_done = _report_ready(wt_path)
         term_reason = None if report_done else _orca_terminal_done(wt_path, cfg, main_root)
         if report_done or term_reason:
             reason = "report.md" if report_done else term_reason
@@ -1541,6 +1661,64 @@ def cmd_status(_args: argparse.Namespace) -> int:
         print("  (none)")
     for name, state, last in rows:
         print(f"  {name} {state}: {last}")
+    return 0
+
+
+def cmd_reports(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worktrees = [wt for wt in _list_worktrees(main_root) if wt[0] != main_root]
+    if not worktrees:
+        print("(none)")
+        return 0
+
+    close_done = bool(getattr(args, "close_done", False))
+    for path, branch in worktrees:
+        agent_file = path / ".dev" / "agent"
+        agent = agent_file.read_text(encoding="utf-8").strip() if agent_file.is_file() else "-"
+        ready = _report_ready(path)
+        is_ro = (path / ".dev" / "read-only").is_file()
+
+        pr_info: dict[str, Any] | None = None
+        if branch:
+            res = _gh(
+                "pr", "list", "--head", branch, "--state", "all",
+                "--json", "number,state,statusCheckRollup",
+                cwd=main_root,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                found = json.loads(res.stdout)
+                if found:
+                    pr_info = found[0]
+
+        if pr_info is not None:
+            num = pr_info.get("number")
+            pr_state = str(pr_info.get("state", "")).upper()
+            if pr_state == "MERGED":
+                status = f"PR #{num} merged"
+            else:
+                ci = _summarize_rollup(pr_info.get("statusCheckRollup") or [])
+                status = f"PR #{num} {pr_state.lower()} ({ci})"
+        elif ready:
+            status = "report ready"
+        else:
+            done_reason = _orca_terminal_done(path, cfg, main_root)
+            status = done_reason if done_reason else "running"
+
+        closed_note = ""
+        if close_done and ready and is_ro:
+            term_file = path / ".dev" / "terminal"
+            handle = term_file.read_text(encoding="utf-8").strip() if term_file.is_file() else ""
+            if handle:
+                close_res = _orca(
+                    "terminal", "close", "--terminal", handle, "--json",
+                    cfg=cfg, cwd=main_root, check=False,
+                )
+                if close_res.returncode == 0:
+                    term_file.unlink(missing_ok=True)
+                    closed_note = " [closed]"
+
+        print(f"{path.name}\t{agent}\t{status}{closed_note}")
     return 0
 
 
@@ -1942,7 +2120,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--read-only", action="store_true",
                           help="Use read-only permissions (Codex, Antigravity, Grok)")
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
+    p_launch.add_argument("--no-wait", action="store_true", help="Skip the memory and load guard before launching")
     p_launch.set_defaults(func=cmd_launch)
+
+    p_start = sub.add_parser("start", help="Assign a worktree, wait for resources, and launch a worker")
+    p_start.add_argument("first", metavar="issue_or_slug", help="Issue number (or '-' for none), or slug")
+    p_start.add_argument("second", nargs="?", metavar="slug", help="Short kebab-case slug when issue is given")
+    p_start.add_argument("--issue", help="Issue number")
+    p_start.add_argument("--type", choices=BRANCH_TYPES, default="feat", help="Branch type (default: feat)")
+    p_start.add_argument("--brief", required=True, help="Path to a markdown brief appended to the shared rules")
+    p_start.add_argument("--agent", choices=AGENTS, help="Worker agent")
+    p_start.add_argument("--model", help="Model name/id")
+    p_start.add_argument("--effort", help="Reasoning effort (low, medium, high...); not for Antigravity")
+    p_start.add_argument("--read-only", action="store_true",
+                         help="Use read-only permissions (Codex, Antigravity, Grok)")
+    p_start.add_argument("--no-wait", action="store_true", help="Skip the memory and load guard before launching")
+    p_start.set_defaults(func=cmd_start)
 
     p_review = sub.add_parser("review", help="Launch a read-only second-provider reviewer on a worktree")
     p_review.add_argument("worktree", help="Path to the worker worktree")
@@ -1990,6 +2183,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="Show open PRs, worktrees, and main CI")
     p_status.set_defaults(func=cmd_status)
+
+    p_reports = sub.add_parser("reports", help="Show one-line worker report and PR status per worktree")
+    p_reports.add_argument(
+        "--close-done", action="store_true",
+        help="Close Orca terminals of read-only workers whose .dev/report.md is ready",
+    )
+    p_reports.set_defaults(func=cmd_reports)
 
     p_check = sub.add_parser("check", help="Run ruff, mypy, marks, the touched tests and the unit tier on a worktree")
     p_check.add_argument("worktree", help="Path to the worker worktree")
