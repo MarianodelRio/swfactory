@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import gzip
 import json
 import os
 import secrets
@@ -217,8 +218,15 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, "application/json", json.dumps(health).encode("utf-8"))
         if path == "/":
             lang = board_page_mod.repo_language(state.main_checkout)
-            html = board_page_mod.page(token=state.action_token, lang=lang).encode("utf-8")
-            return self._send(200, "text/html; charset=utf-8", html)
+            raw, gz, etag = board_page_mod.page_encoded(token=state.action_token, lang=lang)
+            want_gz = _accepts_gzip(self.headers.get("Accept-Encoding"))
+            headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+            if self.headers.get("If-None-Match") == etag:
+                return self._send(304, "text/html; charset=utf-8", b"", headers)
+            if want_gz:
+                headers["Content-Encoding"] = "gzip"
+                return self._send(200, "text/html; charset=utf-8", gz, headers)
+            return self._send(200, "text/html; charset=utf-8", raw, headers)
         if path == "/api/board":
             try:
                 want_gz = _accepts_gzip(self.headers.get("Accept-Encoding"))
@@ -240,7 +248,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/design", exc)
-            return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            return self._send_json(found)
         if path == "/api/tokens":
             if not self._valid_token(state.action_token):
                 return self._send(403, "text/plain", b"forbidden")
@@ -252,7 +260,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/tokens", exc, with_code=True)
-            return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            return self._send_json(found)
         if path == "/api/timeline":
             if not self._valid_token(state.action_token):
                 return self._send(403, "text/plain", b"forbidden")
@@ -264,8 +272,16 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(_http_status(exc), "application/json", refused)
             except Exception as exc:  # noqa: BLE001
                 return self._send_unexpected("/api/timeline", exc, with_code=True)
-            return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            return self._send_json(found)
         self._send(404, "text/plain", b"not found")
+
+    def _send_json(self, payload: Any) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+        if _accepts_gzip(self.headers.get("Accept-Encoding")):
+            body = gzip.compress(body, compresslevel=1)
+            headers["Content-Encoding"] = "gzip"
+        self._send(200, "application/json", body, headers)
 
     def _send_unexpected(self, route: str, exc: Exception, *, with_code: bool = False) -> None:
         msg = redact_secrets(f"{type(exc).__name__}: {exc}")
