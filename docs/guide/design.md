@@ -85,7 +85,8 @@ therefore silences these.
   `"approve CHG-1"` (or `"apruebo CHG-1"`).
 - The agent shows what you are approving (criteria, tasks, risks and the critical review status:
   running, open blockers, or saw another version — no raw digest prefix unless asked). Then **your client asks you for permission** to run the approval: in Claude
-  Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`, in Antigravity through a hook in `.agents/hooks.json`. If you
+  Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`, in Antigravity through a hook in `.agents/hooks.json`, in Grok through a hook in
+  `~/.grok/hooks/swfactory.json`. If you
   decline, nothing is approved.
 - The approval is a commit on the base branch that contains only the change folder
   (`approval.json` with your literal message, and `tasks.yaml`). Before committing, swfactory

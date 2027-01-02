@@ -2,7 +2,7 @@
 
 ## Project
 
-swfactory is a local software factory for coding agents (Claude Code, Codex, Antigravity), in any
+swfactory is a local software factory for coding agents (Claude Code, Codex, Antigravity, Grok), in any
 terminal or in Orca: agent skills, a live board in the browser and the `swfactory` CLI underneath, to design, approve,
 implement, review and publish with recorded evidence. This repository is swfactory's own source. It is not developed with swfactory itself: changes go through ordinary
 branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-pull-requests.md`).
@@ -38,7 +38,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - `adapters/git.py`/`adapters/github.py`/`adapters/orca.py` are the only modules that run `git`/`gh`/`orca`, and `adapters/terminals.py`
   the only one that runs terminal programs (wt, gnome-terminal, osascript, xdotool...); always with argument
   lists, never a shell string, and `orca`/`gh` always with `--json`.
-- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`), and `store/runs.py` the
+- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`, `grok`), and `store/runs.py` the
   only one that writes `.factory/state/runs/`; `adapters/agents/` only builds their command lines and hook settings.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.

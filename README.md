@@ -10,6 +10,7 @@ They run on their own; you see the proof before anything merges.
 [![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=claude&logoColor=white)](https://claude.com/claude-code)
 [![Codex](https://img.shields.io/badge/Codex-FFFFFF?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjIgMiAxMiAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMjEyMDFDIiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNNC41IDUuNSA3IDhsLTIuNSAyLjVNOC41IDEwLjVoMyIvPjwvc3ZnPg%3D%3D)](https://developers.openai.com/codex)
 [![Antigravity](https://img.shields.io/badge/Antigravity-4285F4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yMS43NTEgMjIuNjA3YzEuMzQgMS4wMDUgMy4zNS4zMzUgMS41MDgtMS41MDhDMTcuNzMgMTUuNzQgMTguOTA0IDEgMTIuMDM3IDEgNS4xNyAxIDYuMzQyIDE1Ljc0LjgxNSAyMS4xYy0yLjAxIDIuMDA5LjE2NyAyLjUxMSAxLjUwNyAxLjUwNiA1LjE5Mi0zLjUxNyA0Ljg1Ny05LjcxNCA5LjcxNS05LjcxNCA0Ljg1NyAwIDQuNTIyIDYuMTk3IDkuNzE0IDkuNzE1eiIvPjwvc3ZnPg%3D%3D)](https://antigravity.google/)
+[![Grok Build](https://img.shields.io/badge/Grok_Build-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik05LjI3IDE1LjI5bDcuOTc4LTUuODk3Yy4zOTEtLjI5Ljk1LS4xNzcgMS4xMzcuMjcyLjk4IDIuMzY5LjU0MiA1LjIxNS0xLjQxIDcuMTY5LTEuOTUxIDEuOTU0LTQuNjY3IDIuMzgyLTcuMTQ5IDEuNDA2bC0yLjcxMSAxLjI1N2MzLjg4OSAyLjY2MSA4LjYxMSAyLjAwMyAxMS41NjItLjk1MyAyLjM0MS0yLjM0NCAzLjA2Ni01LjUzOSAyLjM4OC04LjQybC4wMDYuMDA3Yy0uOTgzLTQuMjMyLjI0Mi01LjkyNCAyLjc1LTkuMzgzLjA2LS4wODIuMTItLjE2NC4xNzktLjI0OGwtMy4zMDEgMy4zMDV2LS4wMUw5LjI2NyAxNS4yOTJNNy42MjMgMTYuNzIzYy0yLjc5Mi0yLjY3LTIuMzEtNi44MDEuMDcxLTkuMTg0IDEuNzYxLTEuNzYzIDQuNjQ3LTIuNDgzIDcuMTY2LTEuNDI1bDIuNzA1LTEuMjVhNy44MDggNy44MDggMCAwMC0xLjgyOS0xQTguOTc1IDguOTc1IDAgMDA1Ljk4NCA1LjgzYy0yLjUzMyAyLjUzNi0zLjMzIDYuNDM2LTEuOTYyIDkuNzY0IDEuMDIyIDIuNDg3LS42NTMgNC4yNDYtMi4zNCA2LjAyMi0uNTk5LjYzLTEuMTk5IDEuMjU5LTEuNjgyIDEuOTI1bDcuNjItNi44MTUiLz48L3N2Zz4%3D)](https://x.ai/cli)
 
 [![PyPI](https://img.shields.io/pypi/v/swfactory?cacheSeconds=3600)](https://pypi.org/project/swfactory/)
 [![CI](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml/badge.svg)](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml)
@@ -28,8 +29,8 @@ evidence for every acceptance criterion.
   factory starts tasks, resumes them after a usage limit, fixes a red CI once and merges them on its own.
 - **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
   Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot.
-- **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex or
-  Antigravity), in any terminal or in Orca, followed from a live board.
+- **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex,
+  Antigravity or Grok Build), in any terminal or in Orca, followed from a live board.
 
 <!-- The board tour (docs/assets/board-tour.mp4, from scripts/dev/board_tour.py), uploaded on github.com:
      GitHub plays a github.com/user-attachments link on its own line; PyPI shows it as a link. -->
@@ -43,8 +44,9 @@ On your phone, the same board:
 
 You need Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it), Git 2.31+, and
 at least one agent: [Claude Code](https://claude.com/claude-code),
-[Codex](https://developers.openai.com/codex) or [Antigravity](https://antigravity.google/).
-[`gh`](https://cli.github.com/) is optional, to open pull requests.
+[Codex](https://developers.openai.com/codex), [Antigravity](https://antigravity.google/) or
+[Grok Build](https://x.ai/cli). Optional: [`gh`](https://cli.github.com/), to open pull requests, and
+[Orca](https://github.com/stablyai/orca).
 
 1. **Install** (once per machine):
 
@@ -58,8 +60,8 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
    Approve the design, press **Send to To do**, press **Start** on a task in Development, and
    merge its pull request when it is **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
 
-The board runs only on your machine (`127.0.0.1`). You can also do every step in the terminal with
-the skills.
+The board runs only on your machine (`127.0.0.1`). You can also do every step with the skills,
+in your agent's session.
 
 For a small change without a design, use `/factory-quick fix the typo in the login page`.
 

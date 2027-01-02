@@ -232,7 +232,7 @@ def _validate_mode_change(
             "Autopilot needs to know which agent starts the tasks",
             EXIT_PRECONDITION,
             next='choose it in the board\'s ⚙ Config, or set .factory/config.toml: [agents] lead = "claude" '
-                 "(or codex, antigravity)",
+                 "(or codex, antigravity, grok)",
         )
 
 

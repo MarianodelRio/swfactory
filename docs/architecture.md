@@ -59,7 +59,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 
 External tools, OS terminals, agent CLIs, and session files; may import `core/` and `domain/`.
 
-- `adapters/agents/` — `AgentProvider` port (`base.py`), `PROVIDERS` registry (`__init__.py`), thin `commands.py` facade (pure argv/hook settings, no process started), and provider adapters (`claude.py`, `codex.py`, `antigravity.py`).
+- `adapters/agents/` — `AgentProvider` port (`base.py`), `PROVIDERS` registry (`__init__.py`), thin `commands.py` facade (pure argv/hook settings, no process started), and provider adapters (`claude.py`, `codex.py`, `antigravity.py`, `grok.py`).
 - `adapters/git.py` / `adapters/github.py` / `adapters/orca.py` — the only modules that run `git`, `gh`, and `orca`, respectively; always with argument lists (`adapters/git.py`, `adapters/github.py`) or `--json` (`adapters/github.py`, `adapters/orca.py`), never a shell string.
 - `adapters/git_cache.py` — per-operation read-only memoisation scope (`reading()`) for pure Git ref queries.
 - `adapters/hosts.py` — registries for `TerminalOpener` (`NAMED`, `AUTO_FIRST`) and `WorkspaceHost` (`HOSTS`).
@@ -107,7 +107,7 @@ packages plus shared modules directly under `app/`:
 
 Process supervision for running agents; may import `core/` through `app/`.
 
-- `supervisor/launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is started in, records how it ends, and serves a token-protected control channel on `127.0.0.1` (`status`, `stop`, `restart`, `reply`). The only module that runs agent programs (`claude`, `codex`, `agy`).
+- `supervisor/launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is started in, records how it ends, and serves a token-protected control channel on `127.0.0.1` (`status`, `stop`, `restart`, `reply`). The only module that runs agent programs (`claude`, `codex`, `agy`, `grok`).
 
 ### `board/` (layer 6)
 
@@ -137,7 +137,7 @@ Top-level package entry point (`entry.py`, `__main__.py`); may import any layer.
 
 Each coding agent is wrapped by an adapter: a subclass of `AgentProvider` (`src/swfactory/adapters/agents/base.py`,
 where every default means "nothing") living under `src/swfactory/adapters/agents/` (`claude.py`, `codex.py`,
-`antigravity.py`) and registered in `PROVIDERS` in `src/swfactory/adapters/agents/__init__.py` (`names()`, `get()`,
+`antigravity.py`, `grok.py`) and registered in `PROVIDERS` in `src/swfactory/adapters/agents/__init__.py` (`names()`, `get()`,
 `find()`). `adapters/agents/commands.py` stays a thin facade over the registry, and
 `adapters/agents/sessions.py` reads each agent's session files in full for `swfactory improve extract`.
 

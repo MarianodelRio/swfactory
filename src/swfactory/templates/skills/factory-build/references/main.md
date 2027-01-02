@@ -1,6 +1,6 @@
 # From main
 
-1. **Providers** (`claude`, `codex` or `antigravity`; "gemini", "antigravity" and "agy" all mean
+1. **Providers** (`claude`, `codex`, `antigravity` or `grok`; "gemini", "antigravity" and "agy" all mean
    `antigravity`): "with"/"con" names the lead, "review"/"revisa" the reviewer;
    leave out what was not said (`[agents]` in the config fills it). If no lead is configured either,
    ask once; `task launch` without `--agent` reuses the task's last agent. Models and efforts are

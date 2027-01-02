@@ -29,6 +29,7 @@ body:
         - Claude Code
         - Codex
         - Antigravity
+        - Grok Build
         - Other
     validations:
       required: true

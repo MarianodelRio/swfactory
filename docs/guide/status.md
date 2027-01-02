@@ -117,7 +117,7 @@ unblock it).
 ## Usage limits
 
 On a subscription plan, agents stop when the usage limit is reached, with their terminals still
-open. swfactory reads the end of their Claude Code, Codex or Antigravity transcripts, and whoever looks first
+open. swfactory reads the end of their Claude Code, Codex, Antigravity or Grok transcripts, and whoever looks first
 (the board, `/factory-status`, `swfactory task show --full`, a lead waiting for a review) marks the task
 **blocked** (`usage_limit`) with the provider and when it resets. If you type in the agent's
 terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own, except in Autopilot.

@@ -12,7 +12,7 @@
   `PreToolUse` hook that makes it ask before approve/reject), merged into the team's own hooks; an
   invalid file is left as it is and reported. It has no `trust-antigravity` item: swfactory trusts
   the folder per launch.
-- **`trust`** (ids `trust-claude`, `trust-codex`): the agent's own settings file(s) that will mark
+- **`trust`** (ids `trust-claude`, `trust-codex`, `trust-grok`): the agent's own settings file(s) that will mark
   the main checkout as trusted, so its first launch does not stop at "do you trust this folder?".
   Show the files and the `note` (close that agent's open sessions first: Claude rewrites its file
   while it runs). It is applied only on the confirmation, with a backup next to each file; they may

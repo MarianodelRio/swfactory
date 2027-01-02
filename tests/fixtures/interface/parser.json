@@ -1,6 +1,6 @@
 {
   "help": null,
-  "description": "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity).",
+  "description": "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity, Grok).",
   "defaults": {},
   "actions": [
     {

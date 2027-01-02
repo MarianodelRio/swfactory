@@ -142,6 +142,8 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   `reviewer` `gemini-4-neon`, medium (`gemini-4-hydrogen` to spend less); `worker`
   `gemini-4-hydrogen`, low. `gemini-4-carbon` is the most expensive: not by default. Names change:
   check them in the catalog's `antigravity` entry.
+- For `grok` suggest, today: `lead` and `advisor` `grok-4.7`, `reviewer` and quick work
+  `grok-4.7-build-fast`, all at medium effort. Check them in the catalog's `grok` entry.
 - Alternatives: another model or effort per role; leave a role empty for the agent's own default;
   leave `[agents] lead` empty to be asked at each launch.
 - Changes: `[agents] lead`, `reviewer`; `[models.<provider>]` `lead`, `lead_effort`, `reviewer`,
@@ -214,7 +216,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Alternatives: no (it also changes the person's own sessions in this repository, and can be undone
   by removing the keys).
 - Changes: `env` in `.claude/settings.json`; `.codex/config.toml` (loads only in trusted projects).
-  Antigravity has no such file: nothing changes for it.
+  Antigravity and Grok have no such file: nothing changes for them.
   Values already set are kept. A "no" is `--exclude agent-settings` on apply, which records
   `[init] agent_settings = "declined"` so it is not proposed again.
 

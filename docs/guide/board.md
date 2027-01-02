@@ -70,7 +70,7 @@ The **Activity** button (a clock beside the mode pill) opens the latest 20 thing
 ## Config and usage
 
 The header's **Config** (`⚙`) button opens a drawer with:
-- **Usage & quota** (an amber dot on `⚙` from 80 %, or when usage analysis needs you, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows) and Codex's quota comes from its latest session (so it updates when Codex runs), while Claude (or Codex before any session with rate-limit data) shows a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at or above your configured threshold warns you; it does not block. You can set that threshold (**Don't start above**, 50–100 %, default 90 %).
+- **Usage & quota** (an amber dot on `⚙` from 80 %, or when usage analysis needs you, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows) and Codex's quota comes from its latest session (so it updates when Codex runs) and Grok's weekly quota comes from its local log (until then: "Grok quota shows after its next session"), while Claude (or Codex before any session with rate-limit data) shows a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at or above your configured threshold warns you; it does not block. You can set that threshold (**Don't start above**, 50–100 %, default 90 %).
 - **Agents on this computer**: which agent **Implements** and which **Reviews** here, among the installed ones. It
   is saved in `.factory/state/pilot.json`, not in the repository. Autopilot and `swfactory task launch` without
   `--agent` use it, and Copilot's **Start** dialog opens with it selected; a task with a previous attempt keeps its
@@ -193,7 +193,7 @@ notes and pauses are for `/factory-status` (or `swfactory task`). Ideas, groups 
   paragraph has a question mark, or the agent used its question tool) is *asks you*; one that ends with
   anything else is *finished*. A task with an agent that asks you, waits for a permission, hit a usage limit or
   failed is marked **Stopped**;
-- the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's are not read yet).
+- the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's and Grok's are not read yet).
 
 The board never reads Orca's files or asks Orca which agents run. The session folders are internal
 formats of Claude Code and Codex: if one can't be read, the rest of the board keeps working.

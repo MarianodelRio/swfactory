@@ -10,7 +10,7 @@ your-repo/
 ├── .claude/
 │   ├── skills/factory-*/          # the skills for Claude Code
 │   └── settings.json              # asks before approve/reject
-├── .agents/skills/factory-*/      # the same skills for Codex and Antigravity
+├── .agents/skills/factory-*/      # the same skills for Codex, Antigravity and Grok
 ├── .codex/
 │   ├── config.toml                # quieter, cheaper Codex sessions (optional, committed)
 │   └── rules/factory.rules        # asks before approve/reject in Codex

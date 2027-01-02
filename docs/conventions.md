@@ -6,7 +6,7 @@
   `cli/*.py` only wire argparse to the other modules.
 - `adapters/git.py`/`adapters/github.py`/`adapters/orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
-- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
+- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`, `grok`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.
 - Every value written to `.factory/state/` goes through `redact_secrets` (`core/output.py`), except the
   private `runs/<id>.prompt` side file (deleted as soon as the launcher reads it) and the run's random

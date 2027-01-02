@@ -27,5 +27,5 @@ Only the latest release on PyPI.
 ## Out of scope
 
 - An agent doing what the person's own permissions allow.
-- Vulnerabilities in Claude Code, Codex, Antigravity, Orca, git or gh themselves.
+- Vulnerabilities in Claude Code, Codex, Antigravity, Grok Build, Orca, git or gh themselves.
 - Attacks that need a malicious local user with write access.

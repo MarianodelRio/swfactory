@@ -75,7 +75,7 @@ When you need the person's answer, ask it with your question tool if you have on
    `swfactory task verify <task> --json` once, and again after a fix (it re-runs only what changed).
    Never run the whole suite yourself nor repeat a pass. In Claude Code, run a long verify in the
    background and end your turn with no polling, sleeps or scheduled wakeups until its single
-   notification arrives (its output is the result); in Codex and Antigravity, give the shell tool
+   notification arrives (its output is the result); in Codex, Antigravity and Grok, give the shell tool
    its longest timeout (or run it in the background and wait for its notification with no polling,
    sleeps or wakeups).
    For `manual` ACs read `manual.md`; for `ci = true` checks or `environment_not_ready`,
@@ -93,7 +93,7 @@ the current code and design. Do not change code while it runs.
 2. Wait once for the whole review: `swfactory task wait <task> --review <id> --timeout 1800 --json`
    (returns early on a result, usage limit, cancellation or stalled reviewer). In Claude Code, run
    it in the background and end your turn with no polling or sleeps until its notification arrives.
-   In Codex and Antigravity, give the shell tool its longest timeout and run the same command again
+   In Codex, Antigravity and Grok, give the shell tool its longest timeout and run the same command again
    while `pending`. Never relaunch the reviewer or schedule wakeups; silence or a timeout is never
    a verdict. Read `review-stuck.md` when:
    - it is `limited` or `stalled`, or `review_status` is `reviewer_ended`;
@@ -127,7 +127,7 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    failed or the repository has no `origin`). When a PR was opened, watch its CI:
    `swfactory task publish <task> --wait-ci 30 --json` (in Claude Code, run it in the background and
    end your turn with no polling, sleeps or scheduled wakeups until its single notification arrives —
-   its output is the result; in Codex and Antigravity, give the shell tool its longest timeout, or run
+   its output is the result; in Codex, Antigravity and Grok, give the shell tool its longest timeout, or run
    it in the background and wait for its notification with no polling, sleeps or wakeups).
 3. If a PR was opened, run `gh pr view <number> --json mergeable,mergeStateStatus`.
    If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md` (it
