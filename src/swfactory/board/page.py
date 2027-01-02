@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import functools
+import gzip
+import hashlib
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +14,12 @@ from swfactory.app.task_context import Context
 from swfactory.board import collect as board_collect
 from swfactory.board import details, timeline
 from swfactory.board import template as board_page
-from swfactory.core import languages
+from swfactory.core import languages, system
 from swfactory.core.output import EXIT_ERROR, EXIT_USAGE, FactoryError
 from swfactory.store import config
+
+_LANG_LOCK = threading.Lock()
+_LANG_CACHE: dict[Path, tuple[tuple[int, int] | None, str]] = {}
 
 
 def page(data: dict[str, Any] | None = None, token: str = "", lang: str = "en") -> str:
@@ -29,6 +36,20 @@ def page(data: dict[str, Any] | None = None, token: str = "", lang: str = "en") 
             .replace("__BOARD_DATA__", embedded))
 
 
+@functools.lru_cache(maxsize=16)
+def _cached_page(code: str, token: str) -> tuple[bytes, bytes, str]:
+    raw = page(token=token, lang=code).encode("utf-8")
+    gz = gzip.compress(raw, compresslevel=6)
+    etag = f'"{hashlib.sha256(raw).hexdigest()[:32]}"'
+    return raw, gz, etag
+
+
+def page_encoded(token: str = "", lang: str = "en") -> tuple[bytes, bytes, str]:
+    """Cached `(raw_utf8, gzip_level6, etag)` for the live board page."""
+    code = languages.resolve(lang) or "en"
+    return _cached_page(code, token)
+
+
 def _script_json(value: Any) -> str:
     """JSON safe inside <script>: no "<", ">" or "&" can end it or start a comment."""
     return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -36,11 +57,23 @@ def _script_json(value: Any) -> str:
 
 def repo_language(main_checkout: Path) -> str:
     """Configured board language code for `main_checkout`, defaulting to `"en"`."""
+    cfg_path = main_checkout / ".factory" / "config.toml"
+    stamp = system.file_stamp(cfg_path)
+    with _LANG_LOCK:
+        cached = _LANG_CACHE.get(main_checkout)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
     try:
-        cfg = config.load_config(main_checkout / ".factory" / "config.toml")
+        cfg = config.load_config(cfg_path)
     except FactoryError:
-        return "en"
-    return languages.board_language(cfg)
+        lang = "en"
+    else:
+        lang = languages.board_language(cfg)
+    with _LANG_LOCK:
+        if len(_LANG_CACHE) >= 64:
+            _LANG_CACHE.clear()
+        _LANG_CACHE[main_checkout] = (stamp, lang)
+    return lang
 
 
 def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
