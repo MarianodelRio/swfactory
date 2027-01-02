@@ -3,7 +3,8 @@ swfactory itself.
 
 Read-only, no LLM calls. `extract` reads `.factory/state/` (reused via `TaskStore`, already
 authoritative for attempts and reviews) and, for each task's workspace, the matching Claude Code /
-Codex session files on disk (and the Antigravity transcripts its run records point to) — the same
+Codex session files on disk (and the Antigravity transcripts and Grok session folders its run records
+point to) — the same
 matching primitives `activity.py` already uses (`activity.claude_project_dir`, `system.path_key`),
 read at full depth instead of the live board's thin slice. `audit` extends `memory.py`'s pattern of
 plain structural checks to swfactory's own shipped `templates/skills/*`.
@@ -49,6 +50,15 @@ RULE_MAX_CHARS = 200
 def empty_evidence() -> dict[str, Any]:
     """A fresh evidence of no sessions: each provider gets its own, nothing shared."""
     return {"sessions": 0, "tool_calls": {}, "repeated_failing_commands": [], "tokens": {}, "subagents": 0}
+
+
+# Providers whose sessions are found from run records, not by scanning the workspace.
+# (name, label, evidence, transcript path, parse)
+_FROM_RUNS = (
+    ("antigravity", "Antigravity", sessions.antigravity_evidence,
+     sessions.antigravity_transcript_path, sessions.parse_antigravity_run),
+    ("grok", "Grok", sessions.grok_evidence, sessions.grok_transcript_path, sessions.parse_grok_run),
+)
 
 
 # --- extract --------------------------------------------------------------------------------------
@@ -169,27 +179,25 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
 
     gaps: list[str] = []
     workspace = _workspace_path(record)
+    from_runs = {name: empty_evidence() for name, *_rest in _FROM_RUNS}
+    saw = False
     if workspace is None:
         gaps.append("no workspace recorded for this task")
         claude: dict[str, Any] = empty_evidence()
         codex: dict[str, Any] = empty_evidence()
-        antigravity: dict[str, Any] = empty_evidence()
     else:
         registered = record.get("sessions", [])
         claude = sessions.claude_evidence(home, workspace, gaps, registered, folders)
         selected = codex_adapter.select(index, workspace, registered, gaps)
         codex = telemetry.codex(selected, home, gaps)
-        antigravity = sessions.antigravity_evidence(task_runs, gaps)
-        has_antigravity = (
-            any(s.get("provider") == "antigravity" for s in registered)
-            or any(a.get("agent") == "antigravity" or a.get("reviewer") == "antigravity"
-                   for a in record.get("attempts") or [])
-            or any(r.get("agent") == "antigravity" for r in record.get("review_runs") or [])
-        )
-        if has_antigravity and not any(r.get("provider") == "antigravity" for r in task_runs):
-            gaps.append("this task used Antigravity but has no run record of it; its sessions are not included")
-        if not (claude["sessions"] or claude["subagents"] or codex["sessions"] or antigravity["sessions"]):
-            gaps.append("no resolvable Claude, Codex or Antigravity session for this task's workspace")
+        for name, label, evidence_fn, _path_fn, _parse_fn in _FROM_RUNS:
+            from_runs[name] = evidence_fn(task_runs, gaps)
+            if (_provider_used(record, name) and not any(r.get("provider") == name for r in task_runs)):
+                gaps.append(f"this task used {label} but has no run record of it; its sessions are not included")
+        saw = bool(claude["sessions"] or claude["subagents"] or codex["sessions"]
+                   or any(data["sessions"] for data in from_runs.values()))
+        if not saw:
+            gaps.append("no resolvable Claude, Codex, Antigravity or Grok session for this task's workspace")
         for provider, data in (("claude", claude), ("codex", codex)):
             _label_sources(data.get("sources", []), provider, record, task_runs)
         registered_ids = {(s["provider"], s["id"]) for s in registered}
@@ -206,8 +214,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
     if not lifecycle["event_coverage"]["available"]:
         gaps.append("task event history is unavailable; event-derived lifecycle counts are unknown")
     gaps = list(dict.fromkeys(gaps))
-    if workspace is None or not (claude["sessions"] or claude["subagents"] or codex["sessions"]
-                                 or antigravity["sessions"]):
+    if workspace is None or not saw:
         coverage = "missing"
     else:
         coverage = "partial" if gaps else "full"
@@ -218,8 +225,15 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
         "verifies": verifies,
         "swfactory_errors": claude.get("swfactory_errors"),
         "swfactory_errors_ambiguous": claude.get("swfactory_errors_ambiguous"),
-        "evidence": {"claude": claude, "codex": codex, "antigravity": antigravity},
+        "evidence": {"claude": claude, "codex": codex, **from_runs},
     }
+
+
+def _provider_used(record: State, name: str) -> bool:
+    """Whether the task's sessions, attempts or review runs name `name` as their provider."""
+    return (any(s.get("provider") == name for s in record.get("sessions") or [])
+            or any(a.get("agent") == name or a.get("reviewer") == name for a in record.get("attempts") or [])
+            or any(r.get("agent") == name for r in record.get("review_runs") or []))
 
 
 def _workspace_path(record: State) -> Path | None:
@@ -354,9 +368,37 @@ def _written_since(path: Path, since: datetime) -> bool:
         return True  # reading it reports the problem
 
 
+def _repo_run_sessions(name: str, path_fn: Any, parse_fn: Any, all_runs: Sequence[runs.Run], main: Path,
+                       since: datetime, until: datetime | None, gaps: list[str],
+                       items: list[dict[str, Any]]) -> None:
+    """Append one run-record provider's main-checkout sessions that started in the window."""
+    seen: set[str] = set()
+    for run in all_runs:
+        if (run.get("provider") != name or run.get("subject", {}).get("kind") == "task"
+                or not system.same_path(run.get("cwd"), main)):
+            continue
+        run_gaps: list[str] = []
+        path = path_fn(run, run_gaps)
+        if path is not None and (key := system.resolved_key(path)) in seen:
+            continue
+        if path is not None:
+            seen.add(key)
+        tally = sessions.Tally(damaged=run_gaps)
+        run_tokens: dict[str, float] = {}
+        parsed = parse_fn(run, path, tally, run_tokens, Counter(), run_gaps) if path else None
+        if _inside(_when((parsed["start"] if parsed else None) or run.get("created_at")), since, until):
+            gaps.extend(run_gaps)
+            if parsed:
+                fact = {"start": parsed["start"] or run.get("created_at"), "end": parsed["end"],
+                        "prompt": parsed["prompt"], "skills": [], "files": []}
+                items.append(_repo_item(name, str(run.get("session_id") or run.get("id")), fact,
+                                        dict(tally.tool_calls), sum(tally.command_failures.values()), None,
+                                        run_tokens or None, {c: dict(v) for c, v in tally.errors.items()}, None))
+
+
 def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders: list[Path],
                    since: datetime, until: datetime | None, all_runs: Sequence[runs.Run] = ()) -> dict[str, Any]:
-    """The Claude, Codex and Antigravity sessions of the main checkout that started in the window."""
+    """The Claude, Codex, Antigravity and Grok sessions of the main checkout that started in the window."""
     gaps: list[str] = []
     deduped: dict[str, Path] = {}
     for p in (p for d in claude_adapter.project_dirs(folders, main) for p in d.glob("*.jsonl")
@@ -393,28 +435,8 @@ def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders:
         data = telemetry.codex([row], home, gaps)
         items.append(_repo_item("codex", row["id"], fact, data["tool_calls"], data["command_outcomes"]["failure"],
                                 None, data["tokens"] or None, None, None))
-    seen_agy: set[str] = set()
-    for run in all_runs:
-        if (run.get("provider") != "antigravity" or run.get("subject", {}).get("kind") == "task"
-                or not system.same_path(run.get("cwd"), main)):
-            continue
-        run_gaps: list[str] = []
-        agy_path = sessions.antigravity_transcript_path(run, run_gaps)
-        if agy_path is not None and (key := system.resolved_key(agy_path)) in seen_agy:
-            continue
-        seen_agy.update([key] if agy_path is not None else [])
-        tally = sessions.Tally(damaged=run_gaps)
-        run_tokens: dict[str, float] = {}
-        parsed = (sessions.parse_antigravity_run(run, agy_path, tally, run_tokens, Counter(), run_gaps)
-                  if agy_path else None)
-        if _inside(_when((parsed["start"] if parsed else None) or run.get("created_at")), since, until):
-            gaps.extend(run_gaps)
-            if parsed:
-                fact = {"start": parsed["start"] or run.get("created_at"), "end": parsed["end"],
-                        "prompt": parsed["prompt"], "skills": [], "files": []}
-                items.append(_repo_item("antigravity", str(run.get("session_id") or run.get("id")), fact,
-                                        dict(tally.tool_calls), sum(tally.command_failures.values()), None,
-                                        run_tokens or None, {c: dict(v) for c, v in tally.errors.items()}, None))
+    for name, _label, _evidence_fn, path_fn, parse_fn in _FROM_RUNS:
+        _repo_run_sessions(name, path_fn, parse_fn, all_runs, main, since, until, gaps, items)
     items.sort(key=lambda item: item["start"] or "")
     costs = [claude_costs[p] for p in sessions.max_chain_costs(claude_costs, origin, facts, gaps)]
     return {"path": str(main), "sessions": items, "cost_usd": sum(costs) if costs else None,

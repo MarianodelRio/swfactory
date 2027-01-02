@@ -6,18 +6,21 @@ assumed to be zero.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from urllib.parse import quote
 
 from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import base
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.agents.base import BAD, jsonl
+from swfactory.core import clock
 from swfactory.core.output import redact_secrets
 from swfactory.domain.records import RunRecord, TaskSession
 
@@ -39,7 +42,7 @@ SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 
 @dataclass
 class Tally:
-    """What the Claude and Antigravity transcripts of one report accumulate. A resumed session repeats what it
+    """What the Claude, Antigravity and Grok transcripts of one report accumulate. A resumed session repeats what it
     continues, so `seen_tools`, `seen_usage` and `pending` can be shared between tallies; `damaged` collects gaps."""
     damaged: list[str]
     tool_calls: Counter[str] = field(default_factory=Counter)
@@ -192,6 +195,236 @@ def antigravity_evidence(task_runs: list[RunRecord], gaps: list[str]) -> dict[st
         "tokens": {**tokens, "models": dict(models),
                    "scope": "summed over the model responses of the runs' transcripts"} if tokens else {},
         "subagents": subagents,  # `invoke_subagent` calls
+    }
+
+
+# --- Grok sessions --------------------------------------------------------------------------------
+
+
+_GROK_TOKENS = (
+    ("inputTokens", "input_tokens"),  # includes cached tokens
+    ("cachedReadTokens", "cache_read_tokens"),
+    ("cacheCreationTokens", "cache_creation_tokens"),
+    ("outputTokens", "output_tokens"),
+)
+_TERMINAL_TOOL = "run_terminal_command"
+
+
+def _grok_root() -> Path:
+    return base.env_dir("GROK_HOME") or Path.home() / ".grok"
+
+
+def grok_transcript_path(run: RunRecord, gaps: list[str]) -> Path | None:
+    """`updates.jsonl` for a run: `~/.grok/sessions/<url-encoded cwd>/<session id>/` (or `$GROK_HOME`)."""
+    session_id, cwd = run.get("session_id"), run.get("cwd")
+    if not isinstance(session_id, str) or not session_id.strip() or not isinstance(cwd, str) or not cwd.strip():
+        gaps.append(f"Grok run {run.get('id')} has no session recorded; its session is not included")
+        return None
+    path = _grok_root() / "sessions" / quote(cwd, safe="") / session_id / "updates.jsonl"
+    if not path.is_file():
+        gaps.append(f"Grok transcript of run {run.get('id')} cannot be read; its session is not included")
+        return None
+    return path
+
+
+def _grok_stamp(event: dict[str, Any]) -> str | None:
+    ts = event.get("timestamp")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts < 0:
+        return None
+    try:
+        return clock.iso(ts)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _grok_tool_name(update: dict[str, Any]) -> str | None:
+    meta = update.get("_meta")
+    tool = meta.get("x.ai/tool") if isinstance(meta, dict) else None
+    name = tool.get("name") if isinstance(tool, dict) else None
+    if isinstance(name, str) and name.strip():
+        return name
+    title = update.get("title")
+    if update.get("sessionUpdate") == "tool_call" and isinstance(title, str) and title.strip():
+        return title
+    return None
+
+
+def _grok_command(raw: Any) -> str | None:
+    command = raw.get("command") if isinstance(raw, dict) else None
+    return command if isinstance(command, str) and command.strip() else None
+
+
+def _grok_text(value: Any) -> str | None:
+    """A result string, or Grok's `output` list of byte values, as text."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and value and all(type(item) is int and 0 <= item <= 255 for item in value):
+        return bytes(cast(list[int], value)).decode("utf-8", "replace")
+    return None
+
+
+def _grok_result_text(update: dict[str, Any]) -> str:
+    parts: list[str] = []
+    content = update.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            inner = block.get("content")
+            text = inner.get("text") if isinstance(inner, dict) else None
+            if not isinstance(text, str):
+                text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    elif isinstance(content, str):
+        parts.append(content)
+    if parts:
+        return "\n".join(parts)
+    raw = update.get("rawOutput")
+    if isinstance(raw, dict):
+        for key in ("output_for_prompt", "output"):
+            if text := _grok_text(raw.get(key)):
+                return text
+    return ""
+
+
+def _grok_prompt(update: dict[str, Any]) -> str | None:
+    content = update.get("content")
+    if isinstance(content, dict):
+        text = content.get("text")
+        return text if isinstance(text, str) else None
+    return content if isinstance(content, str) else None
+
+
+def _grok_tokens(path: Path, tokens: dict[str, float], models: Counter[str]) -> bool:
+    """Add the session totals from `usage.json` beside `path`. Whether any token field was a number."""
+    try:
+        data = json.loads(path.with_name("usage.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return False
+    session = data.get("session") if isinstance(data, dict) else None
+    if not isinstance(session, dict):
+        return False
+    had = False
+    for source, dest in _GROK_TOKENS:
+        value = session.get(source)
+        if base.is_number(value):
+            tokens[dest] = tokens.get(dest, 0) + value
+            had = True
+    usage = session.get("modelUsage")
+    if isinstance(usage, dict):
+        for model, row in usage.items():
+            if not isinstance(model, str) or not model:
+                continue
+            calls = row.get("modelCalls") if isinstance(row, dict) else None
+            models[model] += calls if type(calls) is int and calls >= 0 else 1
+    elif isinstance(session.get("primaryModelId"), str) and session["primaryModelId"]:
+        models[session["primaryModelId"]] += 1
+    return had
+
+
+def _count_grok_command(update: dict[str, Any], command: str, tally: Tally) -> None:
+    tally.command_counts[command] += 1
+    raw = update.get("rawOutput")
+    code = raw.get("exit_code") if isinstance(raw, dict) else None
+    if type(code) is int and code != 0:
+        tally.command_failures[command] += 1
+    elif type(code) is not int:
+        tally.unknown_results += 1
+    _note_errors(command, _grok_result_text(update), tally.errors, tally.ambiguous)
+
+
+def parse_grok_run(run: RunRecord, path: Path, tally: Tally, tokens: dict[str, float],
+                   models: Counter[str], gaps: list[str]) -> dict[str, Any] | None:
+    try:
+        rows = list(jsonl(path))
+    except OSError:
+        gaps.append(f"Grok transcript of run {run.get('id')} cannot be read; its session is not included")
+        return None
+    start = end = prompt = None
+    pending_cmds: dict[str, str] = {}
+    finished: set[str] = set()
+    if not _grok_tokens(path, tokens, models):
+        gaps.append(f"no token fields found in the Grok session of run {run.get('id')}")
+    for row in rows:
+        if row is BAD:
+            gaps.append(f"malformed line in Grok transcript of run {run.get('id')}")
+        if row is BAD or not isinstance(row, dict):
+            continue
+        if stamp := _grok_stamp(row):
+            start, end = start or stamp, stamp
+        params = row.get("params")
+        update = params.get("update") if isinstance(params, dict) else None
+        if not isinstance(update, dict):
+            continue
+        kind = update.get("sessionUpdate")
+        if kind == "user_message_chunk" and prompt is None and (text := _grok_prompt(update)):
+            if text.strip():
+                prompt = _prompt(text)
+            continue
+        if kind == "tool_call":
+            name = _grok_tool_name(update) or "unknown"
+            tally.tool_calls[name] += 1
+            tool_id = update.get("toolCallId")
+            if name == _TERMINAL_TOOL and (line := _grok_command(update.get("rawInput"))):
+                command = redact_secrets(line)
+                if isinstance(tool_id, str) and tool_id:
+                    pending_cmds[tool_id] = command
+                else:
+                    tally.command_counts[command] += 1
+                    tally.unknown_results += 1
+            continue
+        if kind != "tool_call_update" or not isinstance(update.get("status"), str) or not update["status"]:
+            continue
+        tool_id = update.get("toolCallId")
+        if isinstance(tool_id, str) and tool_id in finished:
+            continue
+        matched = pending_cmds.pop(tool_id, None) if isinstance(tool_id, str) else None
+        if matched is None and (line := _grok_command(update.get("rawOutput"))):
+            matched = redact_secrets(line)
+        if isinstance(tool_id, str) and tool_id:
+            finished.add(tool_id)
+        if matched:
+            _count_grok_command(update, matched, tally)
+    pending = len(pending_cmds)
+    for command in pending_cmds.values():
+        tally.command_counts[command] += 1
+    return {"start": start, "end": end, "subagents": 0, "prompt": prompt, "pending": pending}
+
+
+def grok_evidence(task_runs: list[RunRecord], gaps: list[str]) -> dict[str, Any]:
+    """The Grok sessions of a task, from the session folder its run records name."""
+    chosen: dict[Path, RunRecord] = {}
+    for run in task_runs:
+        if run.get("provider") == "grok" and (path := grok_transcript_path(run, gaps)):
+            chosen.setdefault(path, run)
+    tally = Tally(damaged=gaps)
+    tokens: dict[str, float] = {}
+    models: Counter[str] = Counter()
+    subagents = pending = 0
+    sources: list[dict[str, Any]] = []
+    for path, run in chosen.items():
+        if parsed := parse_grok_run(run, path, tally, tokens, models, gaps):
+            subagents += parsed["subagents"]
+            pending += parsed["pending"]
+            role = "review" if run.get("role") == "reviewer" else run.get("role")
+            sources.append({"path": str(path), "id": run.get("session_id") or run.get("id"), "parent": None,
+                            "start": parsed["start"], "end": parsed["end"], "role": role or "unknown",
+                            "attribution": "run_record", "run": run.get("id")})
+    if pending:
+        gaps.append(f"{pending} Grok commands have no recorded result")
+    failures, total = sum(tally.command_failures.values()), sum(tally.command_counts.values())
+    return {
+        "command_outcomes": {"success": total - pending - failures - tally.unknown_results, "failure": failures,
+                             "unknown": tally.unknown_results, "pending": pending},
+        "sources": sources,
+        "swfactory_errors": {c: dict(codes) for c, codes in tally.errors.items()} if sources else None,
+        "swfactory_errors_ambiguous": {c: dict(codes) for c, codes in tally.ambiguous.items()} if sources else None,
+        "sessions": len(sources), "tool_calls": dict(tally.tool_calls),
+        "repeated_failing_commands": repeated_failing(tally.command_counts, tally.command_failures),
+        "tokens": {**tokens, "models": dict(models),
+                   "scope": "summed from each run's usage.json; input_tokens includes cached tokens"} if tokens else {},
+        "subagents": subagents,
     }
 
 

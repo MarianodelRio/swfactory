@@ -182,9 +182,9 @@ the window; naive timestamps are UTC unless an offset is given, and `--json` ech
 `window`), `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
 event), or `--all` (every recorded task and its full event span). You can also launch `/factory-improve`
 directly from the board's **Analyze** button inside ⚙ Config. Besides each task's lifecycle,
-extract gives the `repo` block (the Claude, Codex and Antigravity sessions of the main checkout: first
-prompt, skills used, Factory files edited), the Claude, Codex and
-Antigravity sessions of each task with their `role` and `attribution` (`registered`, `run_record`,
+extract gives the `repo` block (the Claude, Codex, Antigravity and Grok sessions of the main checkout: first
+prompt, skills used, Factory files edited), the Claude, Codex, Antigravity and
+Grok sessions of each task with their `role` and `attribution` (`registered`, `run_record`,
 `time_window` or `unknown`), `continues` for a resumed session, `swfactory_errors` (error codes
 seen, per command; a command line that calls several swfactory commands does not say which failed,
 so its codes are under `swfactory_errors_ambiguous`), `verifies` (what each ran, the ids it reused
