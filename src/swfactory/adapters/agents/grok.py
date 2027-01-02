@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,9 @@ _BULLET = re.compile(r"^\s*([*+-])\s+(\S+)(?:\s+\(default\))?\s*$")
 _DEFAULT = re.compile(r"^Default model:\s*(\S+)\s*$")
 # A 403 spending limit or a rate limit. Other text is not a usage window.
 _LIMIT_MARKS = ("spending-limit", "rate-limit", "rate limit", "status 403")
+# The quota: `grok usage` answers only inside Grok, so it is read from the entry Grok logs when it fetches it.
+_BILLING = b"billing: fetched credits config"
+USAGE_TAIL_BYTES = 1 << 20  # the log only grows; its newest entries are at the end
 
 _models_lock = threading.Lock()
 _cached_models: list[dict[str, Any]] | None = None
@@ -73,6 +77,43 @@ def _number(session: Mapping[str, Any], key: str) -> float:
     return float(value) if is_number(value) else 0.0
 
 
+def _log_tail(path: Path) -> bytes:
+    """The last `USAGE_TAIL_BYTES` of `path`, or nothing when it cannot be read."""
+    try:
+        with path.open("rb") as log:
+            size = log.seek(0, 2)
+            log.seek(max(0, size - USAGE_TAIL_BYTES))
+            return log.read()
+    except OSError:
+        return b""
+
+
+def usage_from_log(data: bytes, now_ts: float) -> dict[str, dict[str, Any] | None] | None:
+    """`{session, weekly}` from the newest billing entry in Grok's log text, or None.
+
+    Grok's subscription has one weekly period (`currentPeriod`) and its `creditUsagePercent`; a period
+    that already ended tells nothing about the current one."""
+    for line in reversed(data.splitlines()):
+        if _BILLING not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        ctx = entry.get("ctx") if isinstance(entry, dict) else None
+        config = ctx.get("config") if isinstance(ctx, dict) else None
+        if not isinstance(config, dict):
+            continue
+        used, period = config.get("creditUsagePercent"), config.get("currentPeriod")
+        end = clock.parse_time(period.get("end")) if isinstance(period, dict) else None
+        if not is_number(used) or end is None or end.timestamp() <= now_ts:
+            return None
+        clamped = max(0.0, min(100.0, float(used)))
+        percent: int | float = int(clamped) if clamped.is_integer() else clamped
+        return {"session": None, "weekly": {"used_percent": percent, "resets_at": clock.iso(end.timestamp())}}
+    return None
+
+
 def _updates(folder: Path) -> list[Path]:
     """`updates.jsonl` files in the session folders directly under `folder`."""
     found = []
@@ -94,6 +135,7 @@ class Grok(AgentProvider):
     supports_mcp = False
     supports_effort = True
     supports_prompt_file = True
+    usage_source = "log"
 
     def home_dir(self, home: Path) -> Path:
         return env_dir("GROK_HOME") or home / ".grok"
@@ -195,6 +237,9 @@ class Grok(AgentProvider):
         if not any(mark in lowered for mark in _LIMIT_MARKS):
             return None
         return text_limit_window(text)
+
+    def local_usage(self, home: Path, accounts: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        return usage_from_log(_log_tail(self.home_dir(home) / "logs" / "unified.jsonl"), time.time())
 
     def local_models(self, timeout: float = 3.0) -> list[dict[str, Any]] | None:
         """`grok models`, once per process. None when the program is missing or the text has no models."""
