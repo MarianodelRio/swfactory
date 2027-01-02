@@ -85,14 +85,16 @@ class Jobs:
             for task_id in TaskStore(root).task_ids()
         )
 
-    def _remember(self, records: dict[str, State | None]) -> None:
-        """The earliest time each kind of check is due again, and the task files that run just saw."""
+    def _remember(self, records: dict[str, State | None], stamp: tuple[Any, ...]) -> None:
+        """The earliest time each kind of check is due again, and the task files `stamp` already saw.
+
+        `stamp` is taken before `records` is read. A task written while CI is in flight must stay
+        unseen: the due times below were computed from `records`, not from that newer file."""
         now = time.monotonic()
         root = str(self.state_dir)
         nxt_merges = self._merges_at + MERGES_SECONDS
         nxt_watch = board_merges.next_watch_due(root, records, now)
         nxt_ci = watch.next_ci_due(root, records, now)
-        stamp = self._task_stamp()
         with self._gate:
             self._next_merges, self._next_watch, self._next_ci = nxt_merges, nxt_watch, nxt_ci
             self._seen = stamp
@@ -123,6 +125,9 @@ class Jobs:
             self._run_job("task_merges.record_merges",
                           lambda: task_merges.record_merges(ctx, watched=board_merges.watched(ctx)))
             self._run_job("task_remote_checks.record_deploys", lambda: task_remote_checks.record_deploys(ctx))
+        # Before the read: a task written while `after` is read, or while CI is in flight, must not
+        # be stored as seen. The due times use this snapshot, so a newer stamp has to wake the next poke.
+        stamp = self._task_stamp()
         after = {task_id: ctx.store.read_task(task_id) for task_id in tasks}  # what the jobs above recorded
 
         def fetch_ci() -> None:
@@ -130,7 +135,7 @@ class Jobs:
 
         self._run_job("watch.fetch_ci", fetch_ci)
         self._base = ctx.known_base() or self._base
-        self._remember(after)
+        self._remember(after, stamp)
         return self._snapshot(ctx, after) != before
 
     @staticmethod

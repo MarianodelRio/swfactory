@@ -220,23 +220,80 @@ def test_a_poke_runs_only_when_a_job_is_due_or_a_task_changed(working, monkeypat
     github.asked.clear()
     monkeypatch.setattr(task_catalog, "catalog", counting)
 
-    assert not jobs._needs_run()
-    jobs.poke()  # a refresh only wakes the thread; the run itself stays asleep
-    jobs._wake.clear()
-    assert catalogs == []
+    looks: list[int] = []
+    ran: list[int] = []
+    real_needs, real_run = jobs._needs_run, jobs.run_due
 
-    now["t"] += board_merges.MERGE_WAIT_SECONDS
+    def counted_needs() -> bool:
+        looks.append(1)
+        return real_needs()
+
+    def counted_run() -> None:
+        real_run()
+        ran.append(1)
+
+    monkeypatch.setattr(jobs, "_needs_run", counted_needs)
+    monkeypatch.setattr(jobs, "run_due", counted_run)
+    jobs.start()
+    try:
+        jobs.poke()  # the thread wakes and skips the run
+        until(lambda: looks)
+        assert catalogs == [] and ran == []
+
+        now["t"] += board_merges.MERGE_WAIT_SECONDS  # merge watch only; CI and the origin fetch wait
+        assert jobs._needs_run()
+        jobs.poke()
+        until(lambda: ran)
+        assert "pr" in github.asked and "ci" not in github.asked and catalogs == [1]
+
+        github.asked.clear()
+        catalogs.clear()
+        store.update_task(TASK, lambda s: {**s, "memory": "touched"}, "x")
+        assert jobs._needs_run() and github.asked == []
+        before = len(ran)
+        jobs.poke()
+        until(lambda: len(ran) > before)
+        assert catalogs == [1]
+
+        # No pull-request number: the fast merge watch is idle. Shorten CI so it comes due
+        # while the origin fetch (MERGES_SECONDS) is still ahead.
+        monkeypatch.setattr(watch, "CI_SECONDS", 5.0)
+        store.update_task(TASK, lambda s: {**s, "pull_request": {"url": "https://example.test/pr/7"}}, "x")
+        before = len(ran)
+        jobs.poke()
+        until(lambda: len(ran) > before)
+        with jobs._gate:
+            ci_due = jobs._next_ci
+            assert jobs._next_watch == float("inf") and ci_due < jobs._next_merges
+        now["t"] = ci_due
+        assert jobs._needs_run()
+        github.asked.clear()
+        catalogs.clear()
+        before = len(ran)
+        jobs.poke()
+        until(lambda: len(ran) > before)
+        assert "ci" in github.asked and "pr" not in github.asked and catalogs == [1]
+    finally:
+        jobs.close()
+
+
+def test_a_task_written_while_ci_is_in_flight_is_not_treated_as_seen(working, monkeypatch):  # noqa: F811
+    """Due times come from the tasks read before CI. A file written while GitHub is in flight
+    must stay unseen, or the next poke skips it until the minute timer."""
+    GitHub(monkeypatch)
+    store = to_merge(working.root)
+    jobs = Jobs(working.root, store.root)
+    real_fetch = watch.fetch_ci
+
+    def fetch_and_publish(ctx, records):
+        count = real_fetch(ctx, records)
+        store.update_task(TASK, lambda s: {**s, "commits": ["abc123"]}, "x")
+        return count
+
+    monkeypatch.setattr(watch, "fetch_ci", fetch_and_publish)
+    jobs.run_due()
+    assert jobs._seen != jobs._task_stamp()
     assert jobs._needs_run()
-    jobs._wake.clear()
-    jobs.run_due()
-    assert "pr" in github.asked and catalogs == [1]
-
-    github.asked.clear()
-    catalogs.clear()
-    store.update_task(TASK, lambda s: {**s, "memory": "touched"}, "x")
-    assert jobs._needs_run() and github.asked == []
-    jobs.run_due()
-    assert catalogs == [1]
 
 
 def test_close_wakes_a_jobs_thread_that_has_nothing_due(working, monkeypatch):  # noqa: F811

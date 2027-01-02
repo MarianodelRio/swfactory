@@ -104,7 +104,8 @@ class Snapshot:
                 body = self._body
             gz = gzip.compress(body, compresslevel=1)
             with self._done:
-                if self._body == body:
+                # Identity, not equality: the lock must not walk a large JSON body.
+                if self._body is body:
                     self._body_gz = gz
                     return gz, self._etag, True
 
