@@ -6,7 +6,7 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
         [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
     uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity|grok] [--model M]
-        [--read-only] [--brief FILE]
+        [--effort E] [--read-only] [--brief FILE]
     uv run scripts/dev.py read <worktree> [--lines N]
     uv run scripts/dev.py rebase <worktree>
     uv run scripts/dev.py clean <worktree> [--force]
@@ -24,7 +24,8 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
       opener       = "terminal" | "orca"      (default: "terminal")
       worktrees    = "../<repo>-worktrees"    (for opener = "terminal")
       agent        = "claude" | "codex" | "antigravity" | "grok"
-      model        = "<model-id>"
+      model        = "<model-id>"               (for the default agent only)
+      effort       = "medium"                 (reasoning effort; Antigravity's is in its model name)
       orca         = "<path-to-orca>"         (default: "orca")
       agy_settings = "<path-to-json>"         (optional Antigravity settings template)
       grok_rules   = "<path-to-json>"         (optional Grok deny rules, {"deny": [...]})
@@ -315,11 +316,14 @@ def _build_agent_command(
     main_root: Path,
     worker_cfg: dict[str, Any],
     read_only: bool = False,
+    effort: str | None = None,
 ) -> list[str]:
     if agent == "claude":
-        return ["claude", *(["--model", model] if model else []), ASSIGNMENT_PROMPT]
+        return ["claude", *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
+                ASSIGNMENT_PROMPT]
     if agent == "codex":
-        return ["codex", *(["--model", model] if model else []), ASSIGNMENT_PROMPT]
+        return ["codex", *(["--model", model] if model else []),
+                *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), ASSIGNMENT_PROMPT]
     if agent == "antigravity":
         cmd = ["agy", "--mode", "auto"]
         if model:
@@ -333,6 +337,8 @@ def _build_agent_command(
         cmd = ["grok", "--cwd", str(wt_path.resolve()), "--trust", "--always-approve"]
         if model:
             cmd.extend(["--model", model])
+        if effort:
+            cmd.extend(["--reasoning-effort", effort])
         for rule in _grok_deny_rules(wt_path, main_root, worker_cfg, read_only):
             cmd.extend(["--deny", rule])
         return [*cmd, "--", ASSIGNMENT_PROMPT]
@@ -364,10 +370,15 @@ def cmd_launch(args: argparse.Namespace) -> int:
         return 1
 
     agent = str(args.agent or worker_cfg.get("agent") or "claude")
-    model_raw = args.model if args.model is not None else worker_cfg.get("model")
+    # The configured model belongs to the configured agent: another agent gets its own default.
+    default_model = worker_cfg.get("model") if agent == str(worker_cfg.get("agent") or "claude") else None
+    model_raw = args.model if args.model is not None else default_model
     model = str(model_raw) if model_raw else None
+    effort_raw = args.effort if args.effort is not None else worker_cfg.get("effort")
+    effort = str(effort_raw) if effort_raw else None
 
-    cmd = _build_agent_command(agent, model, wt_path, main_root, worker_cfg, read_only=bool(args.read_only))
+    cmd = _build_agent_command(agent, model, wt_path, main_root, worker_cfg, read_only=bool(args.read_only),
+                               effort=effort)
     cmd_str = _format_cmd(cmd)
 
     if opener == "orca":
@@ -1483,6 +1494,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("worktree", help="Path to the worker worktree")
     p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
     p_launch.add_argument("--model", help="Model name/id")
+    p_launch.add_argument("--effort", help="Reasoning effort (low, medium, high...); not for Antigravity")
     p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity, Grok)")
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
     p_launch.set_defaults(func=cmd_launch)
