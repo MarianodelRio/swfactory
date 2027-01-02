@@ -62,9 +62,9 @@ def configured_hooks():
     argv, found, is_agy = sys.argv[1:], {}, False
     for index, arg in enumerate(argv[:-1]):
         if arg == "--add-dir":
-            is_agy = True
             hooks_path = os.path.join(argv[index + 1], ".agents", "hooks.json")
             if os.path.isfile(hooks_path):
+                is_agy = True
                 with open(hooks_path, encoding="utf-8") as file:
                     for event, groups in json.load(file).get("swfactory", {}).items():
                         found[event] = groups[0]
