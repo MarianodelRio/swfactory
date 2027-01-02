@@ -30,6 +30,7 @@ BRAND_LITERALS: set[str] = {
     "Claude",
     "Codex",
     "GitHub",
+    "Grok",
     "Orca",
 }
 

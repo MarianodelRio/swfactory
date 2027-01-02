@@ -718,6 +718,32 @@ for (const [key, want] of [["ArrowRight", "development"], ["ArrowRight", "planni
   }
 }
 """),
+    ("grok_agent_mark_and_usage_text", """
+if (!AGENTS.grok || AGENTS.grok.name !== "Grok" || !AGENTS.grok.path || !AGENTS.grok.viewBox) {
+  throw new Error("expected AGENTS.grok with name, viewBox, and SVG path");
+}
+if (!AGENTS.grok.color || !AGENTS.grok.bg) {
+  throw new Error("expected AGENTS.grok color and bg");
+}
+if (agentName("grok") !== "Grok") throw new Error("unexpected agentName: " + agentName("grok"));
+const mark = svg(AGENTS.grok.viewBox, AGENTS.grok.path, { color: AGENTS.grok.color });
+if (!mark || !mark.attrs || mark.attrs.viewBox !== AGENTS.grok.viewBox || mark.children.length !== 1) {
+  throw new Error("expected svg() to build mark for grok");
+}
+data = {
+  providers: { installed: ["claude", "codex", "antigravity", "grok"] },
+  usage: [
+    { provider: "claude", usage_status: "not_available" },
+    { provider: "codex", usage_status: "not_available" },
+    { provider: "antigravity", usage_status: "not_available" },
+    { provider: "grok", usage_status: "not_available" },
+  ],
+};
+const panelText = usagePanel().map((n) => n.textContent).join("\\n");
+if (!panelText.includes("Grok quota shows after its next session")) {
+  throw new Error("missing grok usage reason in: " + panelText);
+}
+"""),
 ]
 
 
@@ -853,4 +879,12 @@ def test_arrow_home_and_end_keys_move_between_the_tabs(
     _page_js_results: dict[str, str | None],
 ) -> None:
     err = _page_js_results["tabs_follow_arrow_keys"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_grok_agent_mark_and_usage_text(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["grok_agent_mark_and_usage_text"]
     assert err is None, err
