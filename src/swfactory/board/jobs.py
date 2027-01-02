@@ -16,7 +16,7 @@ from swfactory.app.task import remote_checks as task_remote_checks
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import merges as board_merges
-from swfactory.board import watch
+from swfactory.board import team_kpis, watch
 from swfactory.store.state import State, TaskStore
 
 MERGES_SECONDS = 60.0  # how often origin is fetched and merged tasks recorded
@@ -90,13 +90,14 @@ class Jobs:
             watch.fetch_ci(ctx, after)
 
         self._run_job("watch.fetch_ci", fetch_ci)
+        self._run_job("team_kpis.refresh", lambda: team_kpis.refresh(self.main_checkout, self.state_dir))
         self._base = ctx.known_base() or self._base
         return self._snapshot(ctx, after) != before
 
     @staticmethod
     def _snapshot(ctx: Context, records: dict[str, State | None]) -> tuple[Any, ...]:
         root = str(ctx.store.root)
-        return watch.results(root), board_merges.results(root), records
+        return watch.results(root), board_merges.results(root), team_kpis.results(root), records
 
     def _run_job(self, name: str, fn: Callable[[], list[str] | None]) -> None:
         if self._stopping.is_set():
