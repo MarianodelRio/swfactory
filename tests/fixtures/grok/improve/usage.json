@@ -1,0 +1,13 @@
+{
+  "sessionId": "grok-1",
+  "session": {
+    "inputTokens": 6000,
+    "outputTokens": 150,
+    "cachedReadTokens": 4400,
+    "cacheCreationTokens": 100,
+    "primaryModelId": "grok-test",
+    "modelUsage": {
+      "grok-test": {"modelCalls": 3, "inputTokens": 6000, "outputTokens": 150}
+    }
+  }
+}

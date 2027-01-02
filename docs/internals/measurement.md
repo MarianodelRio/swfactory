@@ -23,7 +23,7 @@ Lifecycle counts distinguish attempts, recovery events, unblocks and recorded re
 
 `improve extract --since` selects tasks whose first event or first attempt is in the window
 (naive timestamps are parsed as UTC unless an offset is given, and `--json` echoes the resolved UTC
-`window`), and lists the main checkout's Claude, Codex and Antigravity sessions under `repo`. `--all`
+`window`), and lists the main checkout's Claude, Codex, Antigravity and Grok sessions under `repo`. `--all`
 selects every recorded task and its full event span for `repo`. A task session's `role` is the registered one
 (`attribution: registered`), else the role of the run record that launched it (`run_record`, for every
 provider); otherwise `review` when it started during a review run, `lead` when
@@ -31,8 +31,8 @@ during an attempt (`time_window`), else `unknown`; a subagent takes its parent's
 sessions that start with the same first message ids are one conversation resumed: the later one is
 marked `continues`, its copied calls and usage are not counted again, and the highest-cost entry
 in the chain (tie-break: latest end) counts so a continuation with missing or lower cost never drops
-its predecessor's total (a non-zero lower cost also emits a coverage gap). `swfactory_errors` is read from Claude and
-Antigravity transcripts; Codex has none yet. A tool result that covers a command line with several
+its predecessor's total (a non-zero lower cost also emits a coverage gap). `swfactory_errors` is read from Claude,
+Antigravity and Grok transcripts; Codex has none yet. A tool result that covers a command line with several
 different swfactory commands is counted under `swfactory_errors_ambiguous` (key: their names joined
 by ` | `), not under the first one. With `--tasks` and no `--since`, `repo` covers from the first to
 the last event of those tasks. `verifies` lists each task's `task verify` runs (with `seconds`,
@@ -51,6 +51,19 @@ only the short one exists). `PLANNER_RESPONSE` rows give the model, `input_token
 order, and the `exit_code` of a command decides its outcome (no code: `unknown`). `subagents` counts
 `invoke_subagent` calls. A run with no transcript, or one that cannot be read, is a coverage gap and no
 session, never a zero.
+
+### Grok sessions
+
+Grok keeps one folder per workspace under `~/.grok/sessions/` (or `$GROK_HOME/sessions/`): the folder
+name is the workspace path URL-encoded, and inside it the session id is the run record's `session_id`.
+`evidence.grok` is built from the run records in `<state>/runs/` (provider `grok`). The transcript is
+`updates.jsonl`: a `user_message_chunk` is the prompt, a `tool_call` names the tool, and a later
+`tool_call_update` with a `status` is that call's result (matched by `toolCallId`). A command is
+`run_terminal_command`; its `exit_code` decides the outcome (no code: `unknown`). Tokens come from the
+sibling `usage.json`: `inputTokens` (cached tokens included), `cachedReadTokens`, `cacheCreationTokens`
+and `outputTokens`, summed across the task's runs. A run with no session id, or a session that cannot
+be read, is a coverage gap and no session, never a zero. A session with no token fields is still a
+session, and the gap says the tokens are missing.
 
 ---
 

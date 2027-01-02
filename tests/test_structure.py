@@ -88,7 +88,7 @@ SIZE_LIMITS: dict[str, int] = {
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'adapters/orca.py': 3,
-    'app/improve/improve.py': 16,
+    'app/improve/improve.py': 9,
 }
 
 

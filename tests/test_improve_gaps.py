@@ -1,11 +1,12 @@
 """`improve extract` gaps: reused verifies, compound swfactory commands, a window derived from the
-tasks, and Antigravity sessions read from the run records."""
+tasks, and Antigravity and Grok sessions read from the run records."""
 
 import json
 import shutil
 from pathlib import Path
+from urllib.parse import quote
 
-from test_improve_adoption import at, session, user
+from test_improve_adoption import SINCE, UNTIL, at, session, user
 from test_improve_extract import (
     TASK,
     claude_message,
@@ -18,6 +19,7 @@ from swfactory.store import runs
 from swfactory.store.state import TaskStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "telemetry"
+GROK_FIXTURES = Path(__file__).parent / "fixtures" / "grok" / "improve"
 
 
 def error_result(tool_id, text):
@@ -147,6 +149,135 @@ def test_antigravity_without_run_records_is_a_gap(tmp_path):
     [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
     assert task["evidence"]["antigravity"]["sessions"] == 0
     assert any("Antigravity" in gap and "run record" in gap for gap in task["coverage_gaps"])
+
+
+def grok_home(monkeypatch, tmp_path):
+    root = tmp_path / "grok-home"
+    monkeypatch.setenv("GROK_HOME", str(root))
+    return root
+
+
+def place_grok_session(root, cwd, session_id, *, copy=True):
+    """The session folder Grok writes: `<root>/sessions/<url-encoded cwd>/<session id>/`."""
+    folder = root / "sessions" / quote(cwd, safe="") / session_id
+    if copy:
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy(GROK_FIXTURES / "updates.jsonl", folder / "updates.jsonl")
+        shutil.copy(GROK_FIXTURES / "usage.json", folder / "usage.json")
+    return folder
+
+
+def grok_run(store, cwd, *, session_id="grok-1", role="lead", subject=None):
+    subject = subject or {"kind": "task", "id": TASK}
+    run = runs.create(store.root, subject, role, "grok", "p", cwd, "t")
+    if session_id is not None:
+        runs.update(store.root, run["id"], lambda record, sid=session_id: record.update(session_id=sid))
+    return run
+
+
+def test_grok_sessions_are_read_from_the_run_records(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    cwd = str(tmp_path / "work" / "repo")
+    seed(store, TASK, Path(cwd), agent="grok")
+    place_grok_session(grok_home(monkeypatch, tmp_path), cwd, "grok-1")
+    grok_run(store, cwd)
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    grok = task["evidence"]["grok"]
+    assert grok["sessions"] == 1 and grok["subagents"] == 0
+    assert grok["tool_calls"] == {"run_terminal_command": 4, "read_file": 1}
+    assert grok["tokens"]["input_tokens"] == 6000 and grok["tokens"]["cache_read_tokens"] == 4400
+    assert grok["tokens"]["cache_creation_tokens"] == 100 and grok["tokens"]["output_tokens"] == 150
+    assert type(grok["tokens"]["input_tokens"]) is int and type(grok["tokens"]["output_tokens"]) is int
+    assert grok["tokens"]["models"] == {"grok-test": 3}
+    assert grok["command_outcomes"] == {"success": 2, "failure": 2, "unknown": 0, "pending": 0}
+    assert grok["swfactory_errors"] == {"task verify": {"verification_invalid": 1}}
+    assert grok["swfactory_errors_ambiguous"] == {"status | task show": {"not_a_git_repo": 1}}
+    assert {c["command"] for c in grok["repeated_failing_commands"]} >= {"swfactory task verify CHG-0020-01 --json"}
+    [source] = grok["sources"]
+    assert source["id"] == "grok-1" and source["role"] == "lead" and source["attribution"] == "run_record"
+    assert source["start"] == "2026-12-03T10:00:00Z" and source["end"] == "2026-12-03T10:02:30Z"
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in json.dumps(grok)
+    assert task["coverage"] == "partial"  # no workspace session, but its Grok one counts
+    assert not any("no resolvable" in gap or "no token" in gap for gap in task["coverage_gaps"])
+
+
+def test_a_missing_grok_session_is_a_gap_not_a_zero_or_an_error(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    cwd = str(tmp_path / "work" / "repo")
+    seed(store, TASK, Path(cwd), agent="grok")
+    grok_home(monkeypatch, tmp_path)
+    grok_run(store, cwd, session_id=None)  # no session id recorded
+    grok_run(store, cwd, session_id="grok-2", role="reviewer")  # nothing on disk
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    grok = task["evidence"]["grok"]
+    assert grok["sessions"] == 0 and grok["tokens"] == {}
+    assert task["coverage"] == "missing"
+    gaps = " ".join(task["coverage_gaps"])
+    assert "has no session recorded" in gaps and "cannot be read" in gaps and "no token" not in gaps
+
+
+def test_grok_without_run_records_is_a_gap(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    seed(store, TASK, tmp_path / "work" / "repo", agent="grok")
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    assert task["evidence"]["grok"]["sessions"] == 0
+    assert any("Grok" in gap and "run record" in gap for gap in task["coverage_gaps"])
+
+
+def test_a_grok_session_without_usage_counts_and_says_its_tokens_are_missing(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    cwd = str(tmp_path / "work" / "repo")
+    seed(store, TASK, Path(cwd), agent="grok")
+    folder = place_grok_session(grok_home(monkeypatch, tmp_path), cwd, "grok-1")
+    (folder / "usage.json").unlink()
+    grok_run(store, cwd)
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    grok = task["evidence"]["grok"]
+    assert grok["sessions"] == 1 and grok["tool_calls"]["run_terminal_command"] == 4 and grok["tokens"] == {}
+    assert any("no token fields" in gap for gap in task["coverage_gaps"])
+
+
+def test_grok_dedupes_a_shared_session(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    cwd = str(tmp_path / "work" / "repo")
+    seed(store, TASK, Path(cwd), agent="grok")
+    place_grok_session(grok_home(monkeypatch, tmp_path), cwd, "grok-1")
+    grok_run(store, cwd, session_id="grok-1")
+    grok_run(store, cwd, session_id="grok-1", role="reviewer")
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    grok = task["evidence"]["grok"]
+    assert grok["sessions"] == 1 and grok["tokens"]["input_tokens"] == 6000
+
+
+def test_a_malformed_grok_line_is_a_gap_and_the_session_still_counts(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    cwd = str(tmp_path / "work" / "repo")
+    seed(store, TASK, Path(cwd), agent="grok")
+    folder = place_grok_session(grok_home(monkeypatch, tmp_path), cwd, "grok-1", copy=False)
+    folder.mkdir(parents=True)
+    (folder / "updates.jsonl").write_text(
+        '{"timestamp": 1796292000, "params": {"update": {"sessionUpdate": "user_message_chunk", '
+        '"content": {"type": "text", "text": "hi"}}}}\nnot json\n', encoding="utf-8")
+    (folder / "usage.json").write_text('{"session": {"inputTokens": 1, "outputTokens": 2}}\n', encoding="utf-8")
+    grok_run(store, cwd)
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    assert task["evidence"]["grok"]["sessions"] == 1
+    assert any("malformed line" in gap for gap in task["coverage_gaps"])
+
+
+def test_repo_includes_grok_main_checkout_runs(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    cwd = str(main_checkout)
+    place_grok_session(grok_home(monkeypatch, tmp_path), cwd, "grok-design-1")
+    grok_run(store, cwd, session_id="grok-design-1", role="designer", subject={"kind": "idea", "id": "I-1"})
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+    assert len(repo["sessions"]) == 1
+    item = repo["sessions"][0]
+    assert item["provider"] == "grok" and item["id"] == "grok-design-1"
+    assert item["first_prompt"] == "build the thing" and item["tool_calls"]["read_file"] == 1
+    assert item["failures"] == 2
+    assert item["swfactory_errors"] == {"task verify": {"verification_invalid": 1}}
 
 
 def test_a_run_record_labels_the_role_of_a_session_of_any_provider(tmp_path):
