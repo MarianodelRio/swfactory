@@ -10,13 +10,16 @@ Raises FactoryError with the codes of `run_control.reply`, plus run_not_found an
 
 from __future__ import annotations
 
+import contextlib
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from swfactory.app import task_context
 from swfactory.app.agents import run_control, spawn
-from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError
 from swfactory.domain.records import RunReplyBy, RunReplyKind
 from swfactory.store import runs
 
@@ -38,8 +41,15 @@ def resume_in_new_run(ctx: Context, run: runs.Run, prompt: str) -> runs.Run:
     return spawn.start(ctx.store.root, spec, where)
 
 
+def _subject_lock(root: Path, run: runs.Run) -> Any:
+    subject = run["subject"]
+    slug = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject.get('kind', '')}-{subject.get('id', '')}")
+    return system.exclusive_lock(root / "locks" / f".team-reply-{slug}.mutex")
+
+
 def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kind: str = "answer",
-         by: str = "cli", expect: str | None = None) -> dict[str, Any]:
+         by: str = "cli", expect: str | None = None,
+         verify: Callable[[runs.Run], None] | None = None) -> dict[str, Any]:
     """Give `text` to the agent of the run `run_id`. `{"run", "mode": "restarted" | "new_run", "new_run"?,
     "terminal"?, "command"?}`: `restarted` in the run's own terminal, `new_run` in another that resumed the
     session (`command` when it is manual and waits for the person to run it). `root` is the state folder;
@@ -52,20 +62,48 @@ def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kin
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
                            next="swfactory agent status <run>")
-    if runs.liveness(run) == "alive":
+    guarded = run_control.is_board_stamp(expect) or verify is not None
+    lock = _subject_lock(root, run) if guarded else contextlib.nullcontext()
+    with lock:
+        if guarded:
+            run = runs.read(root, run_id)
+            if run is None:
+                raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                                   next="swfactory agent status <run>")
+            if verify is not None:
+                verify(run)
+        if runs.liveness(run) == "alive":
+            try:
+                run_control.reply(root, run_id, text, kind, by, expect)
+                return {"run": run_id, "mode": "restarted"}
+            except FactoryError as exc:
+                if exc.unconfirmed:
+                    raise FactoryError("could_not_confirm",
+                                       f"{run_id}: could not confirm whether the reply was delivered",
+                                       EXIT_UNAVAILABLE) from exc
+                if exc.code != "run_unreachable" or not run.get("session_id"):
+                    raise
+                reloaded = runs.read(root, run_id)
+                if reloaded is None:
+                    raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION) from exc
+                if runs.liveness(reloaded) != "finished":
+                    raise
+                run = reloaded
+                if verify is not None:
+                    verify(run)
+        refusal = run_control.reply_refusal(run, expect, alive=False)
+        if refusal is None and not run.get("session_id"):
+            refusal = "session_unknown"
+        if refusal:
+            raise run_control.reply_error(run_id, refusal)
         try:
-            run_control.reply(root, run_id, text, kind, by, expect)
-            return {"run": run_id, "mode": "restarted"}
+            started = resume_in_new_run(context(), run, run_control.frame_reply(kind, run_id, text))
         except FactoryError as exc:
-            if exc.code != "run_unreachable" or not run.get("session_id"):
-                raise
-            run = runs.read(root, run_id) or run  # its launcher is gone: the run is not alive after all
-    refusal = run_control.reply_refusal(run, expect, alive=False)
-    if refusal is None and not run.get("session_id"):
-        refusal = "session_unknown"
-    if refusal:
-        raise run_control.reply_error(run_id, refusal)
-    started = resume_in_new_run(context(), run, run_control.frame_reply(kind, run_id, text))
+            if exc.unconfirmed:
+                raise FactoryError("could_not_confirm",
+                                   f"{run_id}: could not confirm whether the replacement run started",
+                                   EXIT_UNAVAILABLE) from exc
+            raise
     # The new record keeps a masked excerpt of what was said, as the old one does: not the text.
     excerpt = run_control.frame_reply(kind, run_id, runs.short(text, runs.REPLY_EXCERPT))
 

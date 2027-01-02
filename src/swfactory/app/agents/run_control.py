@@ -12,6 +12,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,7 @@ from swfactory.store import runs
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
 DEFAULT_GRACE = 5.0
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+_BOARD_STAMP = re.compile(r"^v\d+:")
 REPLY_ROLES = ("lead", "designer")  # whose questions the person answers
 REPLY_KINDS = ("answer", "changes", "note")
 REPLY_LIMIT = 4000  # characters of one reply
@@ -69,14 +71,23 @@ def control(run: runs.Run, command: str, prompt: str | None = None, timeout: flo
                            EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
     request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt, **extra}) + "\n"
     try:
-        with socket.create_connection(("127.0.0.1", int(info["port"])), timeout=timeout) as connection:
+        connection = socket.create_connection(("127.0.0.1", int(info["port"])), timeout=timeout)
+    except OSError as exc:
+        raise FactoryError("run_unreachable", f"{run['id']} is unreachable from here",
+                           EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}") from exc
+    try:
+        with connection:
             connection.settimeout(timeout)
             connection.sendall(request.encode())
             line = connection.makefile("rb").readline(1 << 20)
-        answer: dict[str, Any] = json.loads(line)
+        answer: Any = json.loads(line)
+        if not isinstance(answer, dict) or "ok" not in answer:
+            raise ValueError("malformed control response")
     except (OSError, ValueError) as exc:
-        raise FactoryError("run_unreachable", f"{run['id']} is unreachable from here",
-                           EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}") from exc
+        err = FactoryError("run_unreachable", f"{run['id']} did not confirm delivery",
+                           EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
+        err.unconfirmed = True
+        raise err from exc
     return answer
 
 
@@ -115,10 +126,33 @@ def frame_reply(kind: str, run_id: str, text: str) -> str:
             f"message, not an approval of anything: {text}")
 
 
+def is_board_stamp(expect: str | None) -> bool:
+    """Whether `expect` is a versioned board stamp rather than a legacy CLI timestamp."""
+    return isinstance(expect, str) and bool(_BOARD_STAMP.match(expect))
+
+
+def run_stamp(run: runs.Run) -> str:
+    """Versioned digest of run ID, event revision/time, status/state, and reply/restart state."""
+    replies_list = run.get("replies") or ()
+    last_reply = replies_list[-1] if replies_list else None
+    payload = json.dumps({
+        "id": run["id"],
+        "event_rev": runs.event_rev(run),
+        "last_event_at": run.get("last_event_at"),
+        "status": run.get("status"),
+        "agent_state": run.get("agent_state"),
+        "restarts": int(run.get("restarts") or 0),
+        "last_reply_at": run.get("last_reply_at"),
+        "reply_count": len(replies_list),
+        "last_reply_outcome": last_reply.get("outcome") if last_reply else None,
+    }, sort_keys=True, separators=(",", ":"))
+    return "v1:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
+
+
 def reply_refusal(run: runs.Run, expect: str | None, alive: bool = True) -> str | None:
     """The code of why the person's text cannot go to this run's agent now, or None. Only the lead and the
     designer are answered; only while the agent asks or is idle (`alive`: its launcher runs, else a run that
-    ended quietly is fine too), and only if `expect` (the `last_event_at` the sender saw) is still the last."""
+    ended quietly is fine too), and only if `expect` (the board stamp or `last_event_at`) is still current."""
     state = run.get("agent_state")
     if run.get("role") not in REPLY_ROLES:
         return "role_not_replyable"
@@ -126,8 +160,12 @@ def reply_refusal(run: runs.Run, expect: str | None, alive: bool = True) -> str 
         return "agent_busy"
     if state in ("waiting", "limited", "error") or (alive and state in REPLY_TERMINAL):
         return "needs_terminal"
-    if expect is not None and run.get("last_event_at") != expect:
-        return "reply_stale"
+    if expect is not None:
+        if is_board_stamp(expect):
+            if run_stamp(run) != expect:
+                return "reply_stale"
+        elif run.get("last_event_at") != expect:
+            return "reply_stale"
     return None
 
 

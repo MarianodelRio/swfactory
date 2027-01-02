@@ -75,6 +75,11 @@ def root_from_env() -> Path | None:
     return Path(value) if value else None
 
 
+def event_rev(run: Run) -> int:
+    """Internal event revision (absent on older records means zero)."""
+    return int(run.get("event_rev") or 0)
+
+
 def short(text: object, limit: int = MESSAGE_LIMIT) -> str:
     """`text` masked and cut to `limit` characters (a message shown on the board)."""
     text = redact_secrets(str(text))
@@ -539,6 +544,7 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
     def apply(run: Run) -> None:
         if run["status"] == "finished":  # a hook that arrives after the end must not change the run
             return
+        run["event_rev"] = int(run.get("event_rev") or 0) + 1
         run["last_event"], run["last_event_at"] = event, now()
         # The first id stays, except after `/clear`, which starts a new session (Claude's SessionStart `source`).
         cleared = name == "sessionstart" and payload.get("source") == "clear"
