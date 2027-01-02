@@ -34,13 +34,6 @@ evidence for every acceptance criterion.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex,
   Antigravity or Grok Build), in any terminal or in Orca, followed from a live board.
 
-**What you get at the end**, from [a real pull request](https://github.com/MarianodelRio/autobot/pull/130)
-in a production project (it writes in Spanish): three acceptance criteria verified, the checks passed,
-and a second agent's review that found a real bug, pressing the new button twice went back to the
-menu, fixed before merging.
-
-<img src="https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/example-pr.png" alt="The acceptance criteria and reviews of a pull request opened by swfactory" width="520">
-
 <!-- The board tour (docs/assets/board-tour.mp4, from scripts/dev/board_tour.py), uploaded on github.com:
      GitHub plays a github.com/user-attachments link on its own line; PyPI shows it as a link. -->
 https://github.com/user-attachments/assets/4ec98e09-9fd7-4848-8899-03001b528145
