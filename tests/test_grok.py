@@ -169,3 +169,39 @@ def test_local_models_come_from_grok_models_once(tmp_path: Path, monkeypatch: py
     assert [m["id"] for m in listed["agents"]["grok"]] == [
         "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5",
     ]
+
+
+def _billing(used: object, end: str) -> str:
+    return json.dumps({"ts": "2027-01-02T13:37:26Z", "msg": "billing: fetched credits config",
+                       "ctx": {"config": {"creditUsagePercent": used,
+                                          "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": end}},
+                               "subscriptionTier": "SuperGrok"}})
+
+
+def test_quota_is_the_newest_billing_entry_of_grok_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok"))
+    log = tmp_path / "grok" / "logs" / "unified.jsonl"
+    log.parent.mkdir(parents=True)
+    future = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    log.write_text("\n".join([_billing(2.0, future), '{"msg": "other"}', "not json",
+                              _billing(9.5, future), '{"msg": "after"}']) + "\n", encoding="utf-8")
+    provider = grok_adapter.Grok()
+
+    usage = provider.local_usage(tmp_path)
+
+    assert provider.usage_source == "log"
+    assert usage is not None and usage["session"] is None
+    assert usage["weekly"]["used_percent"] == 9.5 and usage["weekly"]["resets_at"]
+
+
+def test_quota_is_unknown_without_a_current_billing_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok"))
+    provider = grok_adapter.Grok()
+    assert provider.local_usage(tmp_path) is None  # no log at all
+    log = tmp_path / "grok" / "logs" / "unified.jsonl"
+    log.parent.mkdir(parents=True)
+    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    log.write_text(_billing(40, past) + "\n", encoding="utf-8")
+    assert provider.local_usage(tmp_path) is None  # the period already ended
+    log.write_text(_billing("9", (datetime.now(UTC) + timedelta(days=1)).isoformat()) + "\n", encoding="utf-8")
+    assert provider.local_usage(tmp_path) is None  # not a number
