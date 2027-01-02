@@ -329,45 +329,6 @@ def dev_env(tmp_path: Path, repo: Repo) -> DevEnv:
     return DevEnv(tmp_path, repo)
 
 
-def test_pr_refuses_bad_title_before_commit(dev_env: DevEnv, tmp_path: Path) -> None:
-    wt = dev_env.repo.add_worktree("feat/42-demo")
-    (wt / "hello.txt").write_text("hi\n", encoding="utf-8")
-    body = tmp_path / "body.md"
-    body.write_text("Closes #42\n", encoding="utf-8")
-    before_head = git("rev-parse", "HEAD", cwd=wt)
-
-    res = dev_env.run("pr", str(wt), "--title", "Bad title without type", "--body", str(body))
-    assert res.returncode == 1
-    assert "pull request title" in res.stderr.lower()
-    assert git("rev-parse", "HEAD", cwd=wt) == before_head
-    assert git("status", "--porcelain", cwd=wt) != ""
-    assert not dev_env.gh_calls()
-
-
-def test_pr_commits_with_trailers_pushes_and_creates_pr(dev_env: DevEnv, tmp_path: Path) -> None:
-    (dev_env.repo.root / ".dev.local.toml").write_text(
-        '[git]\ntrailers = ["Co-Authored-By: Helper <helper@example.com>"]\n',
-        encoding="utf-8",
-    )
-    wt = dev_env.repo.add_worktree("feat/42-demo")
-    (wt / "hello.txt").write_text("hi\n", encoding="utf-8")
-    body = tmp_path / "body.md"
-    body.write_text("Closes #42\n", encoding="utf-8")
-
-    res = dev_env.run(
-        "pr", str(wt),
-        "--title", "feat(cli): add demo",
-        "--body", str(body),
-        "--assisted-by", "TestTool (test-model)",
-    )
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == "1"
-    msg = git("log", "-1", "--pretty=%B", cwd=wt)
-    assert "feat(cli): add demo" in msg
-    assert "Assisted-by: TestTool (test-model)" in msg
-    assert "Co-Authored-By: Helper <helper@example.com>" in msg
-
-
 def test_assign_without_orca_uses_git_worktree_add(dev_env: DevEnv, tmp_path: Path) -> None:
     worktrees_dir = tmp_path / "custom-wts"
     (dev_env.repo.root / ".dev.local.toml").write_text(

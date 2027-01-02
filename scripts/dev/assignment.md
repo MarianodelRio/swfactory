@@ -9,4 +9,4 @@
 - If you change a skill or role template under `src/swfactory/templates`, bump its `@N` `factory-template` mark by one (once per branch).
 - For a user-visible change add a fragment `changes/<issue>.<added|changed|fixed|removed>.md`: one line in plain words for a user, ending with `(#N)`; never edit `CHANGELOG.md`. Update `docs/` where the behaviour is described.
 - No mention of private projects in code, tests or docs.
-- End with a short report: what you changed and why (`file:line`), the commands you ran with their results, what you could not check, and any doubt. If the assignment turns out to be wrong, stop and say so instead of improvising.
+- End by writing `.dev/report.md` (short, with sections `## What and why`, `## Evidence per criterion`, `## Notes`: what changed and why (`file:line`), each criterion with the command/test and result, what you could not check, and any doubt). If the assignment turns out to be wrong, stop and say so instead of improvising.
