@@ -220,6 +220,8 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_workspace(config["workspace"])
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
+    if "director" in config["agents"]:
+        _choice("agents.director", config["agents"]["director"], AGENTS)
     _validate_agents_mcp(config["agents"]["mcp"])
     for key in OLD_MODEL_KEYS:
         _str(f"agents.{key}", config["agents"].get(key, ""))

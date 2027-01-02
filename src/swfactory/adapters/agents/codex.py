@@ -421,20 +421,25 @@ class Codex(AgentProvider):
     def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
         return any(root.is_dir() for root in _limit_roots(home, accounts))
 
-    def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
+    def _options(self, model: str | None, effort: str | None, settings: Settings,
+                 read_only: bool = False) -> list[str]:
         options = ["-m", model] if model else []
         options += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
+        if read_only:
+            options += ["-s", "read-only"]
         return options + (settings if isinstance(settings, list) else [])
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return [*self._options(model, effort, settings), prompt]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return [*self._options(model, effort, settings, read_only=read_only), prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return ["resume", session_id, "-C", cwd, *self._options(model, effort, settings), prompt]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return ["resume", session_id, "-C", cwd, *self._options(model, effort, settings, read_only=read_only), prompt]
 
     def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,
                       cwd: str | None = None, home: Path | None = None) -> list[str]:

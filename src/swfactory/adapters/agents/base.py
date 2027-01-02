@@ -213,7 +213,8 @@ class AgentProvider:
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
         """Command-line arguments after `command()` for a new interactive session.
 
         `prompt_file`, when set, is a path the provider may pass instead of `prompt`."""
@@ -221,7 +222,8 @@ class AgentProvider:
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
         """Command-line arguments after `command()` to resume an existing session."""
         return [prompt]
 

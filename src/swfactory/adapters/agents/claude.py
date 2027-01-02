@@ -256,12 +256,47 @@ class Claude(AgentProvider):
     def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
         return session_roots(home, accounts)
 
+    def _read_only_settings(self, settings: Settings) -> str:
+        data: dict[str, Any] = {}
+        if isinstance(settings, str) and settings.lstrip().startswith("{"):
+            try:
+                parsed = json.loads(settings)
+                if isinstance(parsed, dict):
+                    data = parsed
+            except json.JSONDecodeError:
+                data = {}
+        perms = data.setdefault("permissions", {})
+        if not isinstance(perms, dict):
+            perms = {}
+            data["permissions"] = perms
+        deny = list(perms.get("deny") or [])
+        for rule in ("Edit", "Write", "NotebookEdit"):
+            if rule not in deny:
+                deny.append(rule)
+        perms["deny"] = deny
+        allow = list(perms.get("allow") or [])
+        for rule in (
+            "Bash(swfactory * --json)",
+            "Bash(swfactory why*)",
+            "Bash(git log*)",
+            "Bash(git status*)",
+            "Bash(git diff*)",
+            "Bash(gh * view*)",
+            "Bash(gh * list*)",
+        ):
+            if rule not in allow:
+                allow.append(rule)
+        perms["allow"] = allow
+        return json.dumps(data, ensure_ascii=False)
+
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
-                 cwd: str | Path | None = None, mcp_file: str | Path | None = None) -> list[str]:
+                 cwd: str | Path | None = None, mcp_file: str | Path | None = None,
+                 read_only: bool = False) -> list[str]:
         options = ["--model", model] if model else []
         options += ["--effort", effort] if effort else []
-        if isinstance(settings, str) and settings:
-            options += ["--settings", settings]
+        effective_settings = self._read_only_settings(settings) if read_only else settings
+        if isinstance(effective_settings, str) and effective_settings:
+            options += ["--settings", effective_settings]
         if mcp_file is not None:
             options += ["--strict-mcp-config", "--mcp-config", str(mcp_file)]  # takes several values: see `--` below
         else:
@@ -272,15 +307,18 @@ class Claude(AgentProvider):
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
         # `--` ends the options, so none of them can take the prompt as its value.
         sid = ["--session-id", session_id] if session_id else []
-        return [*sid, *self._options(model, effort, settings, mcp, cwd, mcp_file), "--", prompt]
+        return [*sid, *self._options(model, effort, settings, mcp, cwd, mcp_file, read_only=read_only), "--", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return ["--resume", session_id, *self._options(model, effort, settings, mcp, cwd, mcp_file), "--", prompt]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return ["--resume", session_id, *self._options(model, effort, settings, mcp, cwd, mcp_file,
+                                                        read_only=read_only), "--", prompt]
 
     def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,
                       cwd: str | None = None, home: Path | None = None) -> str:

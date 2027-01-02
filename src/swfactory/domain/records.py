@@ -162,8 +162,8 @@ class PlanningDocument(TypedDict):
 # Agent runs (`<state>/runs/<run_id>.json`)
 # ---------------------------------------------------------------------------
 
-RunSubjectKind = Literal["task", "idea", "change", "improve"]
-RunRole = Literal["lead", "reviewer", "designer", "analyst"]
+RunSubjectKind = Literal["task", "idea", "change", "improve", "director"]
+RunRole = Literal["lead", "reviewer", "designer", "analyst", "director"]
 RunStatus = Literal["created", "starting", "running", "finished"]
 RunEndReason = Literal[
     "exited", "stopped", "wrapper_terminated", "terminal_closed", "launch_failed", "setup_failed"
