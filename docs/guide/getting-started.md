@@ -11,7 +11,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 - Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it, with `~/.local/bin` on your
   `PATH`; `uv tool update-shell` adds it).
 - [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex) and/or [Antigravity](https://antigravity.google/) (`agy`) and/or
-  [Grok Build](https://x.ai/cli) (`grok`).
+  [Grok Build](https://docs.grok.com/build/overview) (`grok`).
 - Optional: [`gh`](https://cli.github.com/), authenticated, to open pull requests. Without it
   swfactory pushes the task branch and leaves the PR to you.
 - Optional: [Orca](https://github.com/stablyai/orca) **1.4.244** or later, running locally (remote

@@ -142,8 +142,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   `reviewer` `gemini-4-neon`, medium (`gemini-4-hydrogen` to spend less); `worker`
   `gemini-4-hydrogen`, low. `gemini-4-carbon` is the most expensive: not by default. Names change:
   check them in the catalog's `antigravity` entry.
-- For `grok` suggest, today: `lead` and `advisor` `grok-4.7`, `reviewer` and quick work
-  `grok-4.7-build-fast`, all at medium effort. Check them in the catalog's `grok` entry.
+- For `grok` suggest, today: `advisor` `grok-4.7`, high; `lead` `grok-4.7`, medium; `reviewer` and quick
+  work `grok-4.7-build-fast`, medium; `worker` the lightest model in the catalog, low. Check them in the
+  catalog's `grok` entry.
 - Alternatives: another model or effort per role; leave a role empty for the agent's own default;
   leave `[agents] lead` empty to be asked at each launch.
 - Changes: `[agents] lead`, `reviewer`; `[models.<provider>]` `lead`, `lead_effort`, `reviewer`,

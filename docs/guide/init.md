@@ -71,14 +71,16 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    `trust-claude`, `trust-codex` and `trust-grok`, which you can leave out): the first launch of an agent in a
    new folder stops at "do you trust this folder?", which an agent nobody is watching cannot
    answer. On your confirmation, init marks the repository's main checkout as trusted in the
-   agent's own settings, and workspaces (which live beside it) inherit that:
+   agent's own settings:
    - Claude Code: `projects["<repository>"].hasTrustDialogAccepted = true` in `.claude.json`, in
      `$CLAUDE_CONFIG_DIR` if set, else in your home folder; and in the home of each Orca account
-     when agents open in Orca (Orca runs Claude with `CLAUDE_CONFIG_DIR` set to it).
+     when agents open in Orca (Orca runs Claude with `CLAUDE_CONFIG_DIR` set to it). Task workspaces
+     (which live beside the checkout) inherit it.
    - Codex: `[projects."<repository>"]` with `trust_level = "trusted"` in `config.toml`, in
-     `$CODEX_HOME` or `~/.codex` (the key Codex itself writes: the canonical path).
+     `$CODEX_HOME` or `~/.codex` (the key Codex itself writes: the canonical path). Task workspaces
+     inherit it.
    - Grok: `[folders."<repository>"]` with `trusted = true` in `trusted_folders.toml`, in
-     `$GROK_HOME` or `~/.grok`. Task workspaces are also launched with `--trust`.
+     `$GROK_HOME` or `~/.grok`. Each task workspace is trusted at launch with `--trust`.
 
    It changes nothing else in those files; before changing one, it copies it next to itself as
    `<file>.swfactory-bak-<date>-<time>` (the same permissions; they may hold credentials, so delete

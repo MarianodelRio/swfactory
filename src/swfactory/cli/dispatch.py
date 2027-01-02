@@ -70,7 +70,7 @@ def build_parser() -> Parser:
         "--full", action="store_true", default=argparse.SUPPRESS,
         help="print everything, not the compact output")
 
-    description = "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity, Grok)."
+    description = "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity, Grok Build)."
     parser = Parser(prog="swfactory", description=description, parents=[json_flag])
     parser.add_argument("--version", action=_Version, nargs=0, help="show the version and exit")
     parser.visible_verbs = tuple(entry.name.split()[-1] for entry in REGISTRY if not entry.hidden)

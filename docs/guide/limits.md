@@ -21,7 +21,7 @@ What swfactory cannot do, and the assumptions it works under.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
   are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
   that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read;
-  Grok's models come from `grok models` instead); without it, Claude and GPT names are
+  Grok's models come from `grok models`, with or without Orca); without it, Claude and GPT names are
   completed to their provider's id scheme and any other name is passed as you wrote it.
 - **One task per workspace and one lead per task.** In Copilot, `/factory-build` launches several tasks at once,
   but nothing chains them: a task that depends on another starts when you launch it, once the
@@ -73,7 +73,7 @@ What swfactory cannot do, and the assumptions it works under.
   subscription, so swfactory never runs it: every Grok agent opens in a terminal.
 - **Quota.** `grok usage` does not answer outside Grok's own service, so the board reads the weekly
   percentage and reset time from the newest entry Grok wrote in its local log
-  (`~/.grok/logs/unified.jsonl`), with or without Orca. It updates only when Grok runs; with no entry,
+  (`logs/unified.jsonl` under `$GROK_HOME` or `~/.grok`), with or without Orca. It updates only when Grok runs; with no entry,
   the board says "Grok quota shows after its next session".
 - A usage limit is recognised from the 403 or rate-limit text of a failed turn.
 - Its hooks come from one [global file](safety.md), as Grok takes no settings per launch, and MCP is
@@ -88,7 +88,7 @@ What swfactory cannot do, and the assumptions it works under.
 ## Platforms
 
 - Tested for real on Ubuntu with Claude Code. Windows, macOS and Codex are covered by automatic
-  tests only (Antigravity and Grok: see [above](#antigravity)).
+  tests only (see [Antigravity](#antigravity) and [Grok](#grok) above).
 - The Codex and Antigravity `task wait` and long-verify shell waits were not checked with the real
   agents.
 - Hooks run through PowerShell for Claude and `cmd.exe` for Codex on Windows. WSL works like Linux.
