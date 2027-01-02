@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory.domain import artifact_text, design_model, review_policy
+from swfactory.domain import artifact_text, design_model, review_policy, verification
 from swfactory.domain.records import ReviewReport
 from swfactory.store.state import State
 
@@ -41,12 +41,67 @@ def _format_finding(finding: Mapping[str, Any]) -> str:
     return f"- **{finding['severity']}**: {problem}" + (f" (`{at}`)" if at else "")
 
 
-def _ac_status(status: str, how: Any, say: Any) -> str:
-    if status == "verified" and how == "manual":
-        return str(say("manual"))
-    if status == "deferred":
-        return str(say("deferred to CI"))
-    return str(say(status))
+def _table_cell(text: str) -> str:
+    """Single-line Markdown table cell with pipe characters escaped."""
+    return " ".join(text.split()).replace("|", r"\|")
+
+
+def _code_span(text: str) -> str:
+    """Inline Markdown code span safe for a table cell."""
+    escaped = _table_cell(text)
+    runs = [len(m.group(0)) for m in re.finditer(r"`+", escaped)]
+    fence = "`" * (max(runs, default=0) + 1)
+    pad = " " if escaped.startswith("`") or escaped.endswith("`") else ""
+    return f"{fence}{pad}{escaped}{pad}{fence}"
+
+
+def _ac_proof(how: Any, entry: Mapping[str, Any] | None, task: Mapping[str, Any],
+              run_commands: Mapping[str, str], say: Any) -> str:
+    if how == "manual":
+        return _table_cell(str(say("manual")))
+    if isinstance(how, str):
+        cmd = how
+    elif (ref := verification.reference(how)) is not None:
+        kind, name = ref
+        exec_id = str(entry.get("execution") or "") if entry else ""
+        named = task.get("verification")
+        if kind == "verification" and isinstance(named, Mapping) and name in named:
+            cmd = str(named[name])
+        elif exec_id and exec_id in run_commands:
+            cmd = run_commands[exec_id]
+        elif f"{kind}:{name}" in run_commands:
+            cmd = run_commands[f"{kind}:{name}"]
+        else:
+            cmd = verification.describe(how)
+    else:
+        cmd = str(how)
+    return _code_span(cmd)
+
+
+def _acceptance_table(task: dict[str, Any], record: State, design_md: str, say: Any) -> list[str]:
+    acceptance = task["acceptance"]
+    if not acceptance:
+        return []
+    ac_texts = design_model.criteria_texts(design_md) if design_md else {}
+    run_commands = {str(run["id"]): str(run["command"]) for run in record.get("verification_runs") or []
+                    if "id" in run and "command" in run}
+    headers = (say("Criterion"), say("How it was proved"), say("Result"), say("Commit"))
+    rows = [
+        "| " + " | ".join(_table_cell(str(h)) for h in headers) + " |",
+        "| --- | --- | --- | --- |",
+    ]
+    for ac, how in acceptance.items():
+        entry = record["acceptance"].get(ac)
+        status = str(entry.get("status", "pending") if entry else "pending")
+        plain = ac_texts.get(ac, "")
+        criterion = _table_cell(f"**{ac}**: {plain}" if plain else f"**{ac}**")
+        proof = _ac_proof(how, entry, task, run_commands, say)
+        label = say("deferred to CI") if status == "deferred" else say(status)
+        result = _table_cell(("✓ " if status == "verified" else "") + str(label))
+        commit = str(entry.get("commit") or "").strip() if entry else ""
+        commit_cell = _code_span(commit[:7]) if commit else ""
+        rows.append(f"| {criterion} | {proof} | {result} | {commit_cell} |")
+    return rows
 
 
 def _review_lines(record: State, say: Any) -> list[str]:
@@ -95,18 +150,8 @@ def build(task: dict[str, Any], record: State, lang: str = "en",
         lines += ["", f"## {say('Open findings (not confirmed as fixed)')}", ""]
         lines.extend(_format_finding(finding) for finding in unfixed)
 
-    ac_texts = design_model.criteria_texts(design_md) if design_md else {}
     lines += ["", f"## {say('Acceptance criteria')}", ""]
-    for ac, how in task["acceptance"].items():
-        entry = record["acceptance"].get(ac)
-        status = str(entry.get("status", "pending") if entry else "pending")
-        mark = "✓ " if status == "verified" else ""
-        label = _ac_status(status, how, say)
-        plain = ac_texts.get(ac, "")
-        if plain:
-            lines.append(f"- {mark}**{ac}**: {plain} ({label})")
-        else:
-            lines.append(f"- {mark}**{ac}** ({label})")
+    lines.extend(_acceptance_table(task, record, design_md, say))
 
     checks = record.get("checks")
     check_status = say(str(checks.get("status", "not run") if checks else "not run"))
