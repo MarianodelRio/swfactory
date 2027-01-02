@@ -15,6 +15,7 @@ from typing import Any
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git, orca
 from swfactory.adapters import github as github_adapter
+from swfactory.adapters.agents.commands import swfactory_program
 from swfactory.app import memory
 from swfactory.app.agents import models
 from swfactory.app.init import apply as init_apply
@@ -26,6 +27,7 @@ from swfactory.app.init import files as init_files
 from swfactory.app.init import plan as init_plan
 from swfactory.app.init import skills as init_skills
 from swfactory.app.init import warnings as init_warnings
+from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import config
 
@@ -108,9 +110,38 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += init_warnings.skill_drift_warnings(root, configured=configured)
     if configured is not None:
         warnings += trial.record_warnings(root, main_checkout, configured)
+    report["hooks"], hook_warnings = _hook_reports(report["agents"])
+    warnings += hook_warnings
     report["problems"] = problems
     report["warnings"] = warnings
     return report
+
+
+def _hook_reports(installed: dict[str, bool]) -> tuple[dict[str, Any], list[str]]:
+    """For each provider that keeps a global hook file, whether that file is present and current."""
+    program = swfactory_program()
+    found: dict[str, Any] = {}
+    warnings: list[str] = []
+    for provider in agent_providers.PROVIDERS:
+        status = provider.hook_status(program, system.WINDOWS)
+        if status is None:
+            continue
+        found[provider.name] = status
+        if installed.get(provider.name) and not status["current"]:
+            warnings.append(f"{provider.label}'s hook file is not current ({status['path']}): "
+                            "it is rewritten at launch and by swfactory install-skill")
+    return found, warnings
+
+
+def install_provider_hooks(home: Path | None = None) -> list[str]:
+    """Write each provider's global hook file. The paths this call changed."""
+    program = swfactory_program()
+    written = []
+    for provider in agent_providers.PROVIDERS:
+        path = provider.install_hooks(program, system.WINDOWS, home=home)
+        if path is not None:
+            written.append(str(path))
+    return written
 
 
 GITIGNORE_LINE = ".factory/state/"
@@ -229,6 +260,7 @@ def _apply_external_actions(
     main_checkout: Path,
 ) -> _ExternalActions:
     results = []
+    install_provider_hooks()
     # The plan's own notes stay; what the doctor found is read again, so it does not list what was just fixed.
     warnings = [w for w in plan.warnings if w not in plan.report["warnings"]]
     for action in plan.orca:
@@ -331,6 +363,7 @@ def install_skill(home: Path) -> dict[str, Any]:
             if not target.exists() or target.read_text(encoding="utf-8") != content:
                 target.write_text(content, encoding="utf-8", newline="\n")
                 written.append(str(target))
+    written += install_provider_hooks(home)
     return {"installed": [str(home / base / skill.rstrip("/")) for base in init_skills.SKILL_BASES
                           for skill in USER_SKILLS],
             "written": written}

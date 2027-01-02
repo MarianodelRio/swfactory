@@ -76,7 +76,7 @@ def test_launch_argv_golden_all_providers(tmp_path: Path) -> None:
     assert agents.launch_argv("grok", "go", None, None, "sid-1") == ["grok", "-s", "sid-1", "--", "go"]
     assert agents.launch_argv("grok", "go", "grok-4.7", "high", "sid-1", cwd=tmp_path) == [
         "grok", "-s", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "high",
-        "--cwd", str(tmp_path), "--", "go",
+        "--cwd", str(tmp_path), "--trust", "--", "go",
     ]
     assert "-p" not in agents.launch_argv("grok", "go", None, None, "sid-1")
     assert "--single" not in agents.launch_argv("grok", "go", None, None, "sid-1")
@@ -119,11 +119,11 @@ def test_resume_argv_golden_all_providers(tmp_path: Path) -> None:
 
     # Grok
     assert agents.resume_argv("grok", "sid-1", "continue", None, None, str(tmp_path)) == [
-        "grok", "--resume", "sid-1", "--cwd", str(tmp_path), "--", "continue",
+        "grok", "--resume", "sid-1", "--cwd", str(tmp_path), "--trust", "--", "continue",
     ]
     assert agents.resume_argv("grok", "sid-1", "continue", "grok-4.7", "low", str(tmp_path)) == [
         "grok", "--resume", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "low",
-        "--cwd", str(tmp_path), "--", "continue",
+        "--cwd", str(tmp_path), "--trust", "--", "continue",
     ]
 
 
@@ -317,7 +317,7 @@ def test_init_plan_provider_items_fresh_and_merge(repo, fake_orca, fake_gh, monk
         "id": "agent-settings",
         "files": [".claude/settings.json", ".codex/config.toml"],
     }]
-    assert [item["id"] for item in data["trust"]] == ["trust-claude", "trust-codex"]
+    assert [item["id"] for item in data["trust"]] == ["trust-claude", "trust-codex", "trust-grok"]
 
     # Existing .agents/hooks.json and .claude/settings.json are merged rather than replaced
     (repo.root / ".agents").mkdir(exist_ok=True)

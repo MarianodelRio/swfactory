@@ -307,16 +307,19 @@ def test_config_dir_variables_decide_the_files(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(trust, "which", lambda name: name)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-home"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok-home"))
     files = {t.agent: t.file for t in trust.targets(tmp_path / "repo")}
     assert files == {"claude": tmp_path / "claude-home" / ".claude.json",
-                     "codex": tmp_path / "codex-home" / "config.toml"}
+                     "codex": tmp_path / "codex-home" / "config.toml",
+                     "grok": tmp_path / "grok-home" / "trusted_folders.toml"}
 
 
 def test_default_files_are_in_the_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trust, "which", lambda name: name)
     monkeypatch.delenv("CODEX_HOME")
     files = {t.agent: t.file for t in trust.targets(tmp_path / "repo")}
-    assert files == {"claude": Path.home() / ".claude.json", "codex": Path.home() / ".codex" / "config.toml"}
+    assert files == {"claude": Path.home() / ".claude.json", "codex": Path.home() / ".codex" / "config.toml",
+                     "grok": Path.home() / ".grok" / "trusted_folders.toml"}
     assert Path.home().is_relative_to(tmp_path.parent)  # the conftest guard: never the real home
 
 
@@ -329,7 +332,8 @@ def test_orca_account_homes_are_added(tmp_path: Path, monkeypatch: pytest.Monkey
     assert [(t.agent, t.file) for t in found] == [
         ("claude", Path.home() / ".claude.json"), ("claude", tmp_path / "acc1" / ".claude.json"),
         ("claude", tmp_path / "acc2" / ".claude.json"),
-        ("codex", Path(os.environ["CODEX_HOME"]) / "config.toml"), ("codex", tmp_path / "acc3" / "config.toml")]
+        ("codex", Path(os.environ["CODEX_HOME"]) / "config.toml"), ("codex", tmp_path / "acc3" / "config.toml"),
+        ("grok", Path.home() / ".grok" / "trusted_folders.toml")]
 
 
 def test_fix_hint_names_the_exact_key(tmp_path: Path) -> None:
