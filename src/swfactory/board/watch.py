@@ -86,6 +86,23 @@ def code_scanning(ctx: Context, task_id: str, record: State) -> dict[str, Any] |
     return scan
 
 
+def next_ci_due(root: str, records: dict[str, Any], now: float) -> float:
+    """Earliest monotonic time a to-merge task's CI or code scanning should be asked again.
+    `now` when one is already due; inf when none is waiting."""
+    nxt = float("inf")
+    for task_id, record in records.items():
+        if not record or record.get("state") != "to_merge" or not _asks_github(record):
+            continue
+        key = (root, task_id)
+        about = _about(record)
+        for cache in (ci_cache, scan_cache):
+            found = cache.get(key)
+            if found is None or found[0] != about:
+                return now
+            nxt = min(nxt, found[1] + CI_SECONDS)
+    return nxt
+
+
 def fetch_ci(ctx: Context, records: dict[str, Any]) -> int:
     """Ask the CI and code-scanning answers that are due, a few at a time; returns how many tasks."""
     due = []

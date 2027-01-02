@@ -19,6 +19,15 @@ UNSHOWN = {
 }
 
 
+def _prepared(shown: dict[str, Any]) -> tuple[bytes, str]:
+    """JSON body and ETag. Called off the snapshot lock; gzip is left to `get_encoded`."""
+    body = json.dumps(shown).encode("utf-8")
+    parts: list[str] = []
+    _hash_parts(shown, parts)
+    etag = f'"{hashlib.sha256(chr(0).join(parts).encode("utf-8")).hexdigest()[:32]}"'
+    return body, etag
+
+
 def _hash_parts(value: Any, parts: list[str]) -> None:
     """Collect canonical string tokens for `value` excluding `UNSHOWN` keys without allocating copies."""
     if isinstance(value, dict):
@@ -83,12 +92,22 @@ class Snapshot:
             return self._body, self._etag
 
     def get_encoded(self, accept_gzip: bool = False) -> tuple[bytes, str, bool]:
-        """(JSON or gzip body, its ETag, is_gzip). Raises only while there is no board at all."""
-        with self._done:
-            self._ensure_ready()
-            if accept_gzip:
-                return self._body_gz, self._etag, True
-            return self._body, self._etag, False
+        """(JSON or gzip body, its ETag, is_gzip). Raises only while there is no board at all.
+        Gzip is built on the first request that sends it, never for a plain body."""
+        while True:
+            with self._done:
+                self._ensure_ready()
+                if not accept_gzip:
+                    return self._body, self._etag, False
+                if self._body_gz:
+                    return self._body_gz, self._etag, True
+                body = self._body
+            gz = gzip.compress(body, compresslevel=1)
+            with self._done:
+                # Identity, not equality: the lock must not walk a large JSON body.
+                if self._body is body:
+                    self._body_gz = gz
+                    return gz, self._etag, True
 
     def data(self, fresh: bool = False) -> dict[str, Any]:
         """The last board dict computed. With `fresh`, a board older than the interval is recomputed
@@ -117,13 +136,14 @@ class Snapshot:
         self._done.release()
         try:
             data = self._compute()
+            body, etag = _prepared(data)
         except BaseException:
             self._done.acquire()
             self._running = False
             self._done.notify_all()
             raise
         self._done.acquire()
-        self._store(data, data, seen)
+        self._store(data, data, seen, body, etag)
 
     def _start(self) -> None:
         self._running = True
@@ -141,22 +161,18 @@ class Snapshot:
                     self._on_error(err)
                 data = self._data or {}
                 shown = {**data, "refresh_error": err}
+            body, etag = _prepared(shown)
             with self._done:
-                self._store(data, shown, seen)
+                self._store(data, shown, seen, body, etag)
         finally:  # whatever happened, `get()` must not wait for a refresh that is gone
             with self._done:
                 if self._running:
                     self._running, self._built = False, seen  # the old board stays; no retry loop
                     self._done.notify_all()
 
-    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
-        """Called holding the condition."""
-        body = json.dumps(shown).encode("utf-8")
-        parts: list[str] = []
-        _hash_parts(shown, parts)
+    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int, body: bytes, etag: str) -> None:
+        """Called holding the condition. `body` and `etag` were built before the lock was taken."""
         self._data, self._shown = data, shown
-        self._body = body
-        self._body_gz = gzip.compress(body, compresslevel=1)
-        self._etag = f'"{hashlib.sha256(chr(0).join(parts).encode("utf-8")).hexdigest()[:32]}"'
+        self._body, self._body_gz, self._etag = body, b"", etag
         self._at, self._built, self._running = self._clock(), seen, False
         self._done.notify_all()
