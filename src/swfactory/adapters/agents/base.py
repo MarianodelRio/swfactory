@@ -237,6 +237,14 @@ class AgentProvider:
     def prepare_launch(self, state: Path, program: list[str], windows: bool) -> None:
         """Prepare provider state on disk before launching an agent."""
 
+    def install_hooks(self, program: list[str], windows: bool, *, home: Path | None = None) -> Path | None:
+        """Write this provider's global hook file. The path when this call changed it, else None."""
+        return None
+
+    def hook_status(self, program: list[str], windows: bool, *, home: Path | None = None) -> dict[str, Any] | None:
+        """Whether the global hook file is present and matches `program`, or None when there is none."""
+        return None
+
     def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
         """Warnings about launch configuration (e.g. missing MCP servers)."""
         return []
