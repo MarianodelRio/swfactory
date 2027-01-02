@@ -68,20 +68,11 @@ function renderDrawer() {
   const item = kind === "task" ? taskOf(id) : kind === "idea" ? (data.ideas || []).find((i) => i.id === id) : changeOf(id);
   const change = item && kind === "task" ? changeOf(item.change) : null;
   const d = ui.design[id], tl = ui.timelines[id], tk = ui.tokens[id];
-  const itemKey = !item ? null
-    : kind === "change" ? [item.id, item.digest, item.phase, item.title, item.group, item.card, item.critique,
-      item.agent && item.agent.state, item.agent && item.agent.subagent_running, item.rejection,
-      (item.tasks || []).map((tid) => { const t = taskOf(tid); return t ? [t.id, t.state, t.card && t.card.state] : tid; })]
-    : kind === "task" ? [item.id, item.updated_at, item.state, item.card, item.column, item.title,
-      item.why && item.why.code, item.why && item.why.text, item.verify_lock && item.verify_lock.state,
-      item.pull_request && item.pull_request.number, item.sensitive, item.merge_warnings,
-      (item.runs || []).map((r) => [r.role, r.state, r.detail])]
-    : [item.id, item.state, item.title, item.text, item.card];
-  const designKey = d ? (d.loading ? "L" : d.error ? "E:" + d.error : [d.digest, d.title, d.markdown ? d.markdown.length : 0]) : null;
-  const tlKey = tl ? (tl.loading ? "L" : tl.error ? "E:" + tl.error : (tl.rounds || []).map((r) => [r.round, (r.steps || []).length])) : null;
-  const tokKey = tk ? (tk.loading ? "L" : tk.error ? "E:" + tk.error : tk.total) : null;
-  const key = JSON.stringify([ui.drawer, itemKey, change && change.title, designKey, ui.pending, ui.armed,
-    data.approval_categories, tlKey, tokKey, ui.open.has("tok:" + id), Boolean(ui.ideaEdit)]);
+  const itemKey = !item ? null : kind === "change"
+    ? [semantic(item), (item.tasks || []).map((tid) => { const t = taskOf(tid); return t ? [t.id, t.state, t.card && t.card.state] : tid; })]
+    : semantic(item);
+  const key = JSON.stringify([ui.drawer, itemKey, change && change.title, d || null, ui.pending, ui.armed,
+    data.approval_categories, tl || null, tk || null, ui.open.has("tok:" + id), Boolean(ui.ideaEdit)]);
   if (key === drawerKey) return;
   const typing = document.activeElement;
   if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;

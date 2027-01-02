@@ -76,6 +76,19 @@ def test_field_focus_preserves_keyboard_focus_ring() -> None:
     assert ".field:focus:not(:focus-visible) { outline: 0" in css
 
 
+def test_volatile_and_unshown_keys_match() -> None:
+    import json
+    import re
+
+    from swfactory.board.cache import UNSHOWN
+
+    boot_js = _board_dir().joinpath("js", "boot.js").read_text(encoding="utf-8")
+    match = re.search(r"const VOLATILE = new Set\((\[[\s\S]*?\])\);", boot_js)
+    assert match is not None, "VOLATILE set not found in boot.js"
+    array_literal = re.sub(r",\s*\]", "]", match.group(1))
+    assert set(json.loads(array_literal)) == UNSHOWN
+
+
 @pytest.mark.integration
 def test_drawer_timeline_tokens_route_unreachable_phone_focus_and_provider_fallback(tmp_path: Path) -> None:
     """Covers the board JS regressions in issue #400."""
@@ -833,6 +846,76 @@ openTask("T-1");
 await new Promise((r) => setImmediate(r));
 if (fetches !== 2) throw new Error("expected timeline refetch after updated_at changed, got fetches=" + fetches);
 """),
+    ("use_evicts_timeline_when_updated_at_is_null", """
+let fetches = 0;
+fetch = (url) => {
+  if (String(url).includes("api/timeline")) fetches++;
+  return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ rounds: [] }) });
+};
+const board = () => ({
+  repo: "r",
+  tasks: [{ id: "T-1", change: "CHG-1", title: "Task", state: "ready", column: "todo",
+    updated_at: null, card: mkCard("Ready"), runs: [], acceptance: { verified: 0, total: 0 } }],
+  changes: [], ideas: [], counts: {}, providers: { installed: [] },
+});
+renderDrawer = () => {};
+use(board());
+openTask("T-1");
+await new Promise((r) => setImmediate(r));
+ui.drawer = null;
+use(board());
+openTask("T-1");
+await new Promise((r) => setImmediate(r));
+if (fetches !== 2) throw new Error("expected timeline refetch when updated_at is null, got fetches=" + fetches);
+"""),
+    ("render_drawer_rerenders_on_task_fields_timeline_step_and_equal_length_design", """
+let drawerDraws = 0;
+const drawerEl = new Element("aside");
+drawerEl.contains = () => false;
+drawerEl.focus = () => {};
+if (!document.body.classList.contains) document.body.classList.contains = () => false;
+const origReplace = drawerEl.replaceChildren.bind(drawerEl);
+drawerEl.replaceChildren = (...args) => { drawerDraws++; return origReplace(...args); };
+const origGetById = document.getElementById;
+document.getElementById = (id) => id === "drawer" ? drawerEl : origGetById(id);
+
+const makeTask = (extra = {}) => ({
+  id: "T-1", change: "CHG-1", title: "Task", state: "ready", column: "todo",
+  updated_at: "2027-01-01T00:00:00Z", card: mkCard("Ready"), runs: [],
+  acceptance: { verified: 0, total: 0 }, can_continue: false, ...extra,
+});
+use({
+  repo: "r",
+  tasks: [makeTask()],
+  changes: [{ id: "CHG-1", title: "Feat", phase: "awaiting_approval", tasks: ["T-1"], card: mkCard("Design ready") }],
+  ideas: [], counts: {}, providers: { installed: [] },
+});
+ui.timelines["T-1"] = { rounds: [{ round: 1, steps: [{ kind: "tool", label: "step A" }] }] };
+ui.drawer = { kind: "task", id: "T-1" };
+renderDrawer();
+const initial = drawerDraws;
+if (initial !== 1) throw new Error("expected initial drawer render, got " + initial);
+
+// 1. Task field (can_continue) changes without updated_at changing.
+data.tasks[0] = makeTask({ can_continue: true });
+tasksById = new Map(data.tasks.map((t) => [t.id, t]));
+renderDrawer();
+if (drawerDraws !== 2) throw new Error("expected rerender when can_continue changed, got " + drawerDraws);
+
+// 2. Timeline step changes in place (same round and step count).
+ui.timelines["T-1"] = { rounds: [{ round: 1, steps: [{ kind: "tool", label: "step B" }] }] };
+renderDrawer();
+if (drawerDraws !== 3) throw new Error("expected rerender when timeline step changed in place, got " + drawerDraws);
+
+// 3. Equal-length design markdown edit with same digest and title.
+ui.drawer = { kind: "change", id: "CHG-1" };
+ui.design["CHG-1"] = { digest: "d1", title: "Feat", markdown: "abc" };
+renderDrawer();
+if (drawerDraws !== 4) throw new Error("expected change drawer render, got " + drawerDraws);
+ui.design["CHG-1"] = { digest: "d1", title: "Feat", markdown: "xyz" };
+renderDrawer();
+if (drawerDraws !== 5) throw new Error("expected rerender on equal-length markdown edit, got " + drawerDraws);
+"""),
 ]
 
 
@@ -1008,4 +1091,20 @@ def test_open_task_caches_timeline_until_updated(
     _page_js_results: dict[str, str | None],
 ) -> None:
     err = _page_js_results["open_task_caches_timeline_until_updated"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_use_evicts_timeline_when_updated_at_is_null(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["use_evicts_timeline_when_updated_at_is_null"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_render_drawer_rerenders_on_task_fields_timeline_step_and_equal_length_design(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["render_drawer_rerenders_on_task_fields_timeline_step_and_equal_length_design"]
     assert err is None, err

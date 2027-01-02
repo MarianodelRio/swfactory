@@ -256,7 +256,7 @@ function use(next) {
   if (hadData) notifyNeeded(prevNotices);
   const sameChange = (a, b) => a === b || (Boolean(a && b)
     && (a.digest !== undefined || b.digest !== undefined ? a.digest === b.digest : a.phase === b.phase && a.title === b.title));
-  const sameTask = (a, b) => a === b || (Boolean(a && b) && a.updated_at === b.updated_at
+  const sameTask = (a, b) => a === b || (Boolean(a && b) && a.updated_at !== null && a.updated_at === b.updated_at
     && a.state === b.state && (a.card && a.card.state) === (b.card && b.card.state));
   const openId = ui.drawer ? ui.drawer.id : null;
   for (const id of Object.keys(ui.design)) {
@@ -272,9 +272,6 @@ function use(next) {
   }
   for (const id of Object.keys(ui.tokens)) {
     if (!tasksById.has(id) && id !== openId) delete ui.tokens[id];
-  }
-  for (const id of Object.keys(ui.timelines)) {
-    if (!tasksById.has(id) && id !== openId) delete ui.timelines[id];
   }
   trimMap(ui.design, UI_CACHE_LIMIT, openId);
   trimMap(ui.tokens, UI_CACHE_LIMIT, openId);
