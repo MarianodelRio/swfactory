@@ -17,10 +17,10 @@ FAKE_AGENT = Path(__file__).parent / "fakes" / "agent"
 
 
 def fake_environment(state: Path, **extra: str) -> dict[str, str]:
-    """An environment where claude and codex are the fake agent and stopping takes one second at most."""
+    """An environment where every agent is the fake one and stopping takes one second at most."""
     program = json.dumps([sys.executable, str(FAKE_AGENT)])
     return {**os.environ, "SWFACTORY_CLAUDE": program, "SWFACTORY_CODEX": program,
-            "SWFACTORY_ANTIGRAVITY": program, "SWFACTORY_STATE": str(state),
+            "SWFACTORY_ANTIGRAVITY": program, "SWFACTORY_GROK": program, "SWFACTORY_STATE": str(state),
             "SWFACTORY_STOP_GRACE": "1", "PYTHONIOENCODING": "utf-8", **extra}
 
 

@@ -316,7 +316,8 @@
           "choices": [
             "claude",
             "codex",
-            "antigravity"
+            "antigravity",
+            "grok"
           ],
           "required": false,
           "help": null,
@@ -1015,7 +1016,8 @@
                   "choices": [
                     "claude",
                     "codex",
-                    "antigravity"
+                    "antigravity",
+                    "grok"
                   ],
                   "required": false,
                   "help": "who reviews",
@@ -1568,7 +1570,8 @@
               "choices": [
                 "claude",
                 "codex",
-                "antigravity"
+                "antigravity",
+                "grok"
               ],
               "required": false,
               "help": "default: agents.lead in the config",
@@ -2986,7 +2989,8 @@
               "choices": [
                 "claude",
                 "codex",
-                "antigravity"
+                "antigravity",
+                "grok"
               ],
               "required": false,
               "help": "default: the last attempt's, else agents.lead",
@@ -3005,7 +3009,8 @@
               "choices": [
                 "claude",
                 "codex",
-                "antigravity"
+                "antigravity",
+                "grok"
               ],
               "required": false,
               "help": "default: agents.reviewer, else the lead",
@@ -3704,7 +3709,8 @@
               "choices": [
                 "claude",
                 "codex",
-                "antigravity"
+                "antigravity",
+                "grok"
               ],
               "required": false,
               "help": null,

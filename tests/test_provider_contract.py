@@ -43,6 +43,7 @@ def isolated_provider_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> P
         "SWFACTORY_CLAUDE",
         "SWFACTORY_CODEX",
         "SWFACTORY_ANTIGRAVITY",
+        "SWFACTORY_GROK",
         "SWFACTORY_FAKEAGENT",
     ):
         monkeypatch.delenv(var, raising=False)

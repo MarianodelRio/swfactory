@@ -72,7 +72,11 @@ def agents_mcp_warning(configured: dict[str, Any] | None) -> list[str]:
             and (not reviewer or (reviewer_p is not None and reviewer_p.supports_mcp))
             and not other_models):
         return []
-    return ["agents.mcp only applies to Claude Code; Codex and Antigravity ignore it"]
+    labels = [provider.label for provider in agent_providers.PROVIDERS if not provider.supports_mcp]
+    if not labels:
+        return []
+    listed = labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+    return [f"agents.mcp only applies to Claude Code; {listed} ignore it"]
 
 
 def effort_warnings(configured: dict[str, Any] | None) -> list[str]:
