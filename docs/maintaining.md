@@ -46,9 +46,14 @@ everyone.
    commits if the tree has changes with an `Assisted-by` trailer naming the worker, pushes, and opens the pull request
    (or prints its number if one already exists). Without `--body`, it builds the body from `.dev/report.md` following
    the pull request template: what and why, `Closes #N`, and each acceptance criterion with its proof.
-7. **Land.** `uv run scripts/dev.py queue <pr>...` lands pull requests one at a time: up to date
-   with `main`, the required checks green, squash-merged. It stops on a conflict or a red check, and
-   reports macOS and Windows afterwards. Conflicts are resolved in the worktree, the touched tests are
+7. **Land.** `uv run scripts/dev.py queue <pr>...` lands the pull requests as a set. Each one is
+   squash-merged as soon as its required checks are green, in whatever order that happens. A branch is
+   updated with `main` only when GitHub reports a conflict, or when a file the pull request changes was
+   also changed on `main` since the merge base. The queue does not wait for `main`'s CI between merges;
+   after the batch it reports that check, and macOS and Windows for each merge, without failing the run
+   for them. A conflict, a red check or a timeout stops only that pull request. `queue --detach` runs
+   this in a new session and logs it under `.dev/queue/`; `status` shows each run and its last line.
+   `--clean` removes merged worktrees. Conflicts are resolved in the worktree, the touched tests are
    run again, and the pull request goes back into the queue.
 8. **Clean and tell.** Remove merged worktrees and close the workers. Report to the person, pull
    request by pull request.
@@ -126,15 +131,23 @@ What reviews of worker changes keep finding, besides the checks of `dev-review`:
 personal: the default worker agent and model, how a worker is opened, how many run at once and
 where worktrees go. Nothing personal goes into the repository.
 
-A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Antigravity and Grok run
-with deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`) and a `--read-only`
-mode for research and reviews. Grok always runs interactively: `grok -p` bills API credits, not the
-person's subscription.
+A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Codex runs interactively
+in the worktree with its workspace-write sandbox and `-a never` so approvals cannot stall it. Use
+`--read-only` for Codex, Antigravity or Grok research and review workers. Antigravity and Grok also
+use deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`). Grok always runs
+interactively: `grok -p` bills API credits, not the person's subscription.
+
+For the configured default agent, `[worker] model` selects the implementation model. When Codex is
+the default, `read_only_model` optionally selects a different model for `--read-only`; `--model` overrides either.
+The example selects `gpt-6.1-terra` and `gpt-6.2-sol` for Codex. When Codex effort is set by
+`--effort` or `[worker] effort`, launch writes an effort-specific `swfactory-effort-<effort>.config.toml`
+profile in `CODEX_HOME` (or `~/.codex`) and selects it with `-p`. A conflicting existing profile
+is left untouched and stops the launch. Codex requires a writable Codex home for this setting.
 
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests, `main`, or a worker worktree), `status`, `check`,
+  `pr`, `queue` (`--clean`, `--detach`), `wait` (for checks of pull requests, `main`, or a worker worktree), `status`, `check`,
   `changelog`, `link`:
   - `wait <worktree> [--timeout S]` — block until `.dev/report.md` is newer than the assignment or the Orca terminal is gone/idle, then print the report's first lines and `git status --short`.
   - `review <worktree> --agent <provider> [--model M] [--same]` — launch a read-only second-provider reviewer against `git diff origin/main`, writing findings to `.dev/review.md`.

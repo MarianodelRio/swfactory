@@ -30,15 +30,20 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
    test, what not to touch. One topic per assignment.
 4. **Launch**: `uv run scripts/dev.py launch <worktree>` (`read <worktree>` shows what an Orca-opened worker is doing; `wait <worktree> [--timeout S]` in the background blocks until it is done). Run as many workers as the machine takes
    (`.dev.local.toml`), one worktree each. Prefer workers whose cost the person asked for.
+   Use `--read-only` for Codex research and review workers. Codex uses its workspace-write or read-only
+   sandbox with unattended approvals; `[worker] model` and `read_only_model` set the respective models.
 5. **Review** each report (`docs/maintaining.md` § Reviewing a worker's change): read the whole diff; optionally run `uv run scripts/dev.py review <worktree> --agent <provider>` for a second-provider read-only review into `.dev/review.md`; run `uv run scripts/dev.py check <worktree>` (ruff, mypy, marks, the touched tests and the unit tier in one go); check the
    critical rules of `AGENTS.md`; verify any assumption about an outside system against real data.
    Fix small things yourself or send the worker a precise follow-up.
 6. **Pull request**: `uv run scripts/dev.py pr <worktree> --title ... [--body FILE] --assisted-by ...`.
    Without `--body`, it builds the body from `.dev/report.md` following the template: what and why for a user,
    each criterion with its proof, and the worker named.
-7. **Land**: `uv run scripts/dev.py queue [--clean] <pr>:<worktree>...`. On a conflict:
-   `uv run scripts/dev.py rebase <worktree>`, resolve what it reports, run the touched tests again, push, queue again. On a red check: read the log,
-   fix, queue again.
+7. **Land**: `uv run scripts/dev.py queue [--clean] [--detach] <pr>:<worktree>...`. Ready pull
+   requests merge as their required checks go green; a branch is updated from `main` only when GitHub
+   reports a conflict or both sides changed the same file. One failure stops that pull request only.
+   `--detach` logs under `.dev/queue/` and returns; `status` shows the run and its last line. On a
+   conflict: `uv run scripts/dev.py rebase <worktree>`, resolve what it reports, run the touched tests
+   again, push, queue again. On a red check: read the log, fix, queue again.
 8. **Clean**: `uv run scripts/dev.py clean <worktree>` closes the worker and removes the merged
    worktree and branch (`uv run scripts/dev.py status` lists them).
 
