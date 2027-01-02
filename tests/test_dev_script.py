@@ -110,6 +110,7 @@ if argv[:2] == ["pr", "view"]:
         "state": p.get("state", "OPEN"),
         "headRefName": p.get("head", ""),
         "mergeable": p.get("mergeable", "MERGEABLE"),
+        "mergeStateStatus": p.get("mergeStateStatus", "CLEAN"),
         "mergeCommit": {"oid": p["merge_sha"]} if p.get("merge_sha") else None,
     }
     print(json.dumps(out))
@@ -144,7 +145,7 @@ if argv[:2] == ["pr", "merge"]:
     if match and actual and match != actual:
         print("Head branch was modified", file=sys.stderr)
         sys.exit(1)
-    merge_sha = p.get("next_merge_sha") or f"merge{num:03d}" + "a" * 32
+    merge_sha = p.get("next_merge_sha") or f"merge{int(num):03d}" + "a" * 32
     p["state"] = "MERGED"
     p["merge_sha"] = merge_sha
     save("prs.json", prs)
@@ -437,8 +438,8 @@ def test_queue_merges_in_order_and_reports_os_status(dev_env: DevEnv) -> None:
     ])
     dev_env.write_gh("runs.json", {
         main_sha: {"id": 100, "jobs": [
-            {"name": "build", "conclusion": "success"},
-            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "build", "conclusion": "failure"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "failure"},
         ]},
         merge1_sha: {"id": 101, "jobs": [
             {"name": "build", "conclusion": "success"},
@@ -459,6 +460,7 @@ def test_queue_merges_in_order_and_reports_os_status(dev_env: DevEnv) -> None:
     lines = res.stdout.splitlines()
     assert any(line.startswith("MERGED 1111111") for line in lines)
     assert any(line.startswith("MERGED 2222222") for line in lines)
+    assert "STOP" not in res.stdout
     # Non-blocking macOS/Windows summary at the end
     assert any("1111111" in line and "success" in line and "failure" in line for line in lines)
     assert any("2222222" in line and "pending" in line for line in lines)
