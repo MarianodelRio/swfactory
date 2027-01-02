@@ -19,6 +19,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25  # a hung test fails the job instead of holding a runner for six hours
     strategy:
       fail-fast: false
       # macOS and Windows runners are slow and costly: pull requests run Linux only (fast merge
@@ -44,6 +45,7 @@ jobs:
     name: test (windows-latest)
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
