@@ -72,9 +72,17 @@ everyone.
 
 ## Running many workers
 
-- **How many.** As many as the machine takes. The local run is only the touched tests, so a worker
-  takes minutes, and CI (about two minutes on Linux) is the bottleneck, not the machine. Watch the load.
-  A full suite run locally by several workers at once is what slows everything down.
+- **How many.** As many as the machine takes. `dev.py launch` and `dev.py start` wait while free
+  memory is below `[worker] min_free_mb` (default `1200`) or the 1-minute load average exceeds
+  `[worker] max_load` (default `2` × cores); pass `--no-wait` to skip the guard. `dev.py assign`
+  copies the main checkout's `.mypy_cache` and `.ruff_cache` into new worktrees so worker checks
+  run incrementally. The local run is only the touched tests, so a worker takes minutes, and CI
+  (about two minutes on Linux) is the bottleneck, not the machine. A full suite run locally by
+  several workers at once is what slows everything down.
+- **Start and monitor.** `uv run scripts/dev.py start <issue|-> <slug> --brief <file> --agent <A> --model <M>`
+  assigns, guards, and launches in one step. `uv run scripts/dev.py reports` lists one line per
+  worker worktree (slug, agent, running / report ready / PR # and CI state); `--close-done` closes
+  the Orca terminals of read-only workers whose `.dev/report.md` is ready.
 - **Order.** Pull requests that touch the same files land one after another. Plan the order before
   assigning. A change that rewrites imports everywhere (a folder move) goes alone, with no other
   pull request open.

@@ -20,6 +20,10 @@ read_only_model = "gpt-6.2-sol"
 # agy_settings = "/path/to/agy-settings.json"
 # Optional extra Grok deny rules, added to scripts/dev/grok-rules.json: {"deny": ["Read(/private/**)"]}.
 # grok_rules = "/path/to/grok-rules.json"
+# Wait to launch a worker while free memory is below this MB (default: 1200).
+# min_free_mb = 1200
+# Wait to launch a worker while 1-minute load average exceeds this (default: 2 x cores).
+# max_load = 8.0
 
 [git]
 # Extra commit trailer lines added by `dev.py pr` (in addition to --assisted-by).
