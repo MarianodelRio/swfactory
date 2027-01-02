@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from typing import Any, cast
 
 from swfactory.app.agents import replies
@@ -148,12 +149,15 @@ def started_task(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     return task, record
 
 
-def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def note(task_id: str, text: str, pause: bool, ctx: Context, *,
+         guard: Callable[[State], None] | None = None) -> tuple[dict[str, Any], list[str]]:
     """Leave a note (or a pause) for the lead agent; it reads it at its next checkpoint or before
     its first review."""
     started_task(task_id, ctx)
 
     def apply(state: State) -> State:
+        if guard is not None:
+            guard(state)
         state["notes"].append({"at": now(), "text": text, "pause": pause, "read": False})
         return state
 

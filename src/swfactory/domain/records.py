@@ -264,6 +264,7 @@ class RunRecord(TypedDict):
     prompt_digest: NotRequired[str | None]
     swfactory_version: NotRequired[str | None]
     tokens: NotRequired[dict[str, int]]
+    event_rev: NotRequired[int]
 
 
 # ---------------------------------------------------------------------------
