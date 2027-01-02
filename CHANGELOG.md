@@ -9,6 +9,22 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.5.0] - 2027-01-02
+
+### Upgrading
+
+The shipped skills changed (Grok Build as a fourth agent): run `/factory-init` in each repository to
+update them. To use Grok, install Grok Build and run `swfactory install-skill` once.
+
+### Added
+
+- On the board, the arrow keys move between the **Planning** and **Development** tabs (Home and End go to the first and last), and Tab reaches only the active one (#698).
+- Grok Build can be chosen as an agent for designs, tasks, reviews and quick work, with its mark, models, tokens and quota on the board. (#730)
+
+### Changed
+
+- A task's pull request shows, for each acceptance criterion, the command that proved it, the result and the commit it ran on. (#738)
+
 ## [4.4.1] - 2027-01-01
 
 ### Fixed
@@ -908,7 +924,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.4.1...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/MarianodelRio/swfactory/compare/v4.4.1...v4.5.0
 [4.4.1]: https://github.com/MarianodelRio/swfactory/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/MarianodelRio/swfactory/compare/v4.3.1...v4.4.0
 [4.3.1]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...v4.3.1
