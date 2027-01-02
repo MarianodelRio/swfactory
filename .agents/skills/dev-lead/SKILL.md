@@ -28,9 +28,9 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
 3. **Assign**: `uv run scripts/dev.py assign <issue> <slug> --brief <file>`. The brief is short:
    the goal in one sentence, where to look (`file:function`), the design section to follow, what to
    test, what not to touch. One topic per assignment.
-4. **Launch**: `uv run scripts/dev.py launch <worktree>` (`read <worktree>` shows what an Orca-opened worker is doing). Run as many workers as the machine takes
+4. **Launch**: `uv run scripts/dev.py launch <worktree>` (`read <worktree>` shows what an Orca-opened worker is doing; `wait <worktree> [--timeout S]` in the background blocks until it is done). Run as many workers as the machine takes
    (`.dev.local.toml`), one worktree each. Prefer workers whose cost the person asked for.
-5. **Review** each report (`docs/maintaining.md` § Reviewing a worker's change): read the whole diff; run `uv run scripts/dev.py check <worktree>` (ruff, mypy, marks, the touched tests and the unit tier in one go); check the
+5. **Review** each report (`docs/maintaining.md` § Reviewing a worker's change): read the whole diff; optionally run `uv run scripts/dev.py review <worktree> --agent <provider>` for a second-provider read-only review into `.dev/review.md`; run `uv run scripts/dev.py check <worktree>` (ruff, mypy, marks, the touched tests and the unit tier in one go); check the
    critical rules of `AGENTS.md`; verify any assumption about an outside system against real data.
    Fix small things yourself or send the worker a precise follow-up.
 6. **Pull request**: `uv run scripts/dev.py pr <worktree> --title ... [--body FILE] --assisted-by ...`.
