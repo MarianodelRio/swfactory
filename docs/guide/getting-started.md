@@ -10,7 +10,8 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 - Linux, macOS or Windows, with Git 2.31+ (see [platform support](limits.md#platforms)).
 - Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it, with `~/.local/bin` on your
   `PATH`; `uv tool update-shell` adds it).
-- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex) and/or [Antigravity](https://antigravity.google/) (`agy`).
+- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex) and/or [Antigravity](https://antigravity.google/) (`agy`) and/or
+  [Grok Build](https://docs.grok.com/build/overview) (`grok`).
 - Optional: [`gh`](https://cli.github.com/), authenticated, to open pull requests. Without it
   swfactory pushes the task branch and leaves the PR to you.
 - Optional: [Orca](https://github.com/stablyai/orca) **1.4.244** or later, running locally (remote
@@ -29,6 +30,9 @@ Once per machine:
 uv tool install swfactory   # the `swfactory` command, in ~/.local/bin
 swfactory install-skill     # copies /factory-init and factory-swarm to ~/.claude/skills/ and ~/.agents/skills/
 ```
+
+`install-skill` also writes Grok's [hook file](safety.md), `~/.grok/hooks/swfactory.json`. Grok reads the
+skills in `~/.agents/skills`.
 
 It is a regular Python package, so `pipx install swfactory` or `pip install swfactory` (inside a
 virtual environment) work too. The skills call `swfactory`, so it has to be installed, not only run

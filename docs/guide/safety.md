@@ -22,6 +22,12 @@ guarded.
   `.agents/hooks.json`; Codex reads project rules only if you trust the project in Codex). `swfactory doctor` warns when
   Claude's own settings skip permission prompts (`bypassPermissions`); the approval rule still asks in
   that mode.
+- Grok takes no hooks per launch, so swfactory writes one global file, `~/.grok/hooks/swfactory.json`
+  (under `$GROK_HOME` if set), at launch, and from `install-skill` and `/factory-init`. Its commands
+  do nothing outside the runs swfactory starts, so your own Grok sessions are unaffected, and they do
+  not get its design approval guard either. `swfactory doctor` checks the file.
+- Grok reads a folder's hooks and `AGENTS.md` only if it trusts it: `/factory-init` trusts the main
+  checkout and swfactory passes `--trust` when it launches Grok in a task's workspace.
 - Optional Antigravity allow rules (`/factory-init`) let its agents run `swfactory` and `git add`,
   `commit` and `switch` outside its sandbox on every repository of the machine; approving and
   rejecting a design still ask.

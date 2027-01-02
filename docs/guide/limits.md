@@ -20,15 +20,16 @@ What swfactory cannot do, and the assumptions it works under.
   is not *asks you*: the review handles it. The same states mark the agent that designs an idea in Planning.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
   are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
-  that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read); without it, Claude and GPT names are
+  that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read;
+  Grok's models come from `grok models`, with or without Orca); without it, Claude and GPT names are
   completed to their provider's id scheme and any other name is passed as you wrote it.
 - **One task per workspace and one lead per task.** In Copilot, `/factory-build` launches several tasks at once,
   but nothing chains them: a task that depends on another starts when you launch it, once the
   other is merged (Autopilot starts dependent tasks once their dependencies are done).
 - **Local Orca only.** When Orca is used, remote Orca hosts are refused.
 - **MCP server filtering (`[agents] mcp`).** Only Claude Code supports per-session MCP server
-  filtering (`--strict-mcp-config --mcp-config`). Codex and Antigravity have no equivalent flag and
-  ignore `[agents] mcp`.
+  filtering (`--strict-mcp-config --mcp-config`). Codex, Antigravity and Grok have no equivalent flag
+  and ignore `[agents] mcp`.
 
 ## Antigravity
 
@@ -66,6 +67,19 @@ What swfactory cannot do, and the assumptions it works under.
   swfactory runs the unmodified `agy` CLI through its supported interfaces and never uses its
   credentials. Read [Google's terms](https://antigravity.google/terms) before you use it.
 
+## Grok
+
+- **Interactive sessions only.** `grok -p` (headless) bills your account's API credits, not your
+  subscription, so swfactory never runs it: every Grok agent opens in a terminal.
+- **Quota.** `grok usage` does not answer outside Grok's own service, so the board reads the weekly
+  percentage and reset time from the newest entry Grok wrote in its local log
+  (`logs/unified.jsonl` under `$GROK_HOME` or `~/.grok`), with or without Orca. It updates only when Grok runs; with no entry,
+  the board says "Grok quota shows after its next session".
+- A usage limit is recognised from the 403 or rate-limit text of a failed turn.
+- Its hooks come from one [global file](safety.md), as Grok takes no settings per launch, and MCP is
+  not supported yet.
+- The full cycle with Grok has not been tested for real yet; it is covered by automatic tests only.
+
 ## Codex
 
 - The tokens of Codex's helpers (subagents) are not counted: a helper's session file may repeat the parent's
@@ -74,7 +88,7 @@ What swfactory cannot do, and the assumptions it works under.
 ## Platforms
 
 - Tested for real on Ubuntu with Claude Code. Windows, macOS and Codex are covered by automatic
-  tests only (Antigravity: see [above](#antigravity)).
+  tests only (see [Antigravity](#antigravity) and [Grok](#grok) above).
 - The Codex and Antigravity `task wait` and long-verify shell waits were not checked with the real
   agents.
 - Hooks run through PowerShell for Claude and `cmd.exe` for Codex on Windows. WSL works like Linux.

@@ -28,8 +28,8 @@ external tools.
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link), and waits or stops while the head commit has not been analysed yet (`pending`); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
 | `git.ci_fix` | `once` (default), `off` | Automatic CI fix on a failed GitHub Actions PR check: `once` allows one `swfactory task rework <task> --ci` attempt until a person acts (`rework --feedback`); `off` disables `--ci` and points red CI straight to the person |
 | `git.cleanup` | `true`, `false` | After a merge: once quiet for 10 minutes, stop the task's idle agents, close their terminals and remove the clean workspace and local branch (retrying on sync or board refresh if kept); `false` leaves them open. Also toggled from the board's **Cleanup after merge** switch; old `"ask"`, `"always"` or `"never"` values fail `config_invalid` |
-| `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
-| `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
+| `agents.lead` | `""`, `claude`, `codex`, `antigravity`, `grok` | Provider that implements by default; empty means it asks. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
+| `agents.reviewer` | `""`, `claude`, `codex`, `antigravity`, `grok` | Provider that reviews by default; empty means the lead's. The board's [⚙ Config](board.md#config-and-usage) overrides this on this computer |
 | `agents.mcp` | `"all"`, `"none"`, or a list of server names | Limit MCP servers for Claude Code ([MCP servers](#mcp-servers-agents-mcp)) |
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
@@ -83,6 +83,18 @@ reviewer = "sol 6.1"
   failed twice, or when it has a real doubt it cannot settle with the code.
 - `worker`: subagents for wide reading (`/factory-swarm`).
 
+For Grok, the default model is `grok-4.7`; `/factory-init` suggests `grok-4.7-build-fast` for
+`reviewer` and for quick changes, at `medium` effort. `swfactory models` lists what `grok models`
+offers, with or without Orca.
+
+```toml
+[models.grok]
+lead = "grok-4.7"
+lead_effort = "medium"
+reviewer = "grok-4.7-build-fast"
+reviewer_effort = "medium"
+```
+
 Every key is optional: empty means the agent's own default, and an effort only counts next to its
 model. `task show` reports the lead's `advisor` and `worker` in `models`. The `agents.lead_model`,
 `lead_effort`, `reviewer_model` and `reviewer_effort` keys of 3.x are still read, as the models of
@@ -109,7 +121,7 @@ mcp = "none"                  # or ["context7", "github"]
 - A list of server names: Claude Code starts with `--strict-mcp-config` and only those servers from
   the repository's `.mcp.json`; any listed name not found there is skipped with a warning at launch.
 
-Codex and Antigravity have no per-session MCP override flag, so they ignore `[agents] mcp` (and
+Codex, Antigravity and Grok have no per-session MCP override flag, so they ignore `[agents] mcp` (and
 `swfactory doctor` warns once when it is set with them).
 
 ## Your own deploy command
@@ -260,6 +272,9 @@ Two environment variables say how to run the external tools when they are not on
 a JSON list of a program and its arguments. On Windows swfactory prefers `orca.exe` to an
 `orca.cmd` shim, runs what an npm `.cmd` points to (as with a `codex` installed with npm), and refuses
 to pass text that `cmd.exe` would reinterpret to any other `.cmd` or `.bat`.
+
+`SWFACTORY_GROK` does the same for Grok's CLI, and Grok's own `GROK_HOME` moves its folder from
+`~/.grok` (hooks, sessions, trust and logs).
 
 ### Per-workspace ports and environment (`[workspace.env]`)
 

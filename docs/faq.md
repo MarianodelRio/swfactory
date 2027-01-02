@@ -51,7 +51,7 @@ take extra turns. That is the trade for evidence; small changes can skip it with
 
 ## Which agents can build and review?
 
-Claude Code, Codex and Antigravity, in any combination: for example, Codex builds a task and Claude reviews it
+Claude Code, Codex, Antigravity and Grok Build, in any combination: for example, Codex builds a task and Claude reviews it
 (`/factory-build CHG-1.1 with codex, review claude`). "gemini", "antigravity" and "agy" all name Antigravity.
 You can also set which agent implements and which reviews on this computer in the board's **⚙ Config**.
 

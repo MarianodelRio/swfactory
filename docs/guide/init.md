@@ -68,15 +68,19 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    is the same minus these, and writes `[terminal] open = "auto"` and `[git] base` to the config.
 
    Plus the **trust** of the repository, for each installed agent that does not have it yet (items
-   `trust-claude` and `trust-codex`, which you can leave out): the first launch of an agent in a
+   `trust-claude`, `trust-codex` and `trust-grok`, which you can leave out): the first launch of an agent in a
    new folder stops at "do you trust this folder?", which an agent nobody is watching cannot
    answer. On your confirmation, init marks the repository's main checkout as trusted in the
-   agent's own settings, and workspaces (which live beside it) inherit that:
+   agent's own settings:
    - Claude Code: `projects["<repository>"].hasTrustDialogAccepted = true` in `.claude.json`, in
      `$CLAUDE_CONFIG_DIR` if set, else in your home folder; and in the home of each Orca account
-     when agents open in Orca (Orca runs Claude with `CLAUDE_CONFIG_DIR` set to it).
+     when agents open in Orca (Orca runs Claude with `CLAUDE_CONFIG_DIR` set to it). Task workspaces
+     (which live beside the checkout) inherit it.
    - Codex: `[projects."<repository>"]` with `trust_level = "trusted"` in `config.toml`, in
-     `$CODEX_HOME` or `~/.codex` (the key Codex itself writes: the canonical path).
+     `$CODEX_HOME` or `~/.codex` (the key Codex itself writes: the canonical path). Task workspaces
+     inherit it.
+   - Grok: `[folders."<repository>"]` with `trusted = true` in `trusted_folders.toml`, in
+     `$GROK_HOME` or `~/.grok`. Each task workspace is trusted at launch with `--trust`.
 
    It changes nothing else in those files; before changing one, it copies it next to itself as
    `<file>.swfactory-bak-<date>-<time>` (the same permissions; they may hold credentials, so delete
@@ -97,6 +101,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    Init also adds Antigravity's **approval guard**: a `swfactory-approvals` entry in
    `.agents/hooks.json` (a `PreToolUse` hook that makes it ask before approving or rejecting a
    design). Your other hooks stay as they are; a file that is not valid JSON is left alone and reported.
+   For Grok it writes the global [hook file](safety.md), `~/.grok/hooks/swfactory.json`.
    And the **task workspaces** of live tasks whose branch has older swfactory skills: it writes the
    current ones there and commits only those files on the task's branch, so a lead relaunched in
    that workspace (requested changes, recovery) finds `/factory-build`. swfactory's own skill
@@ -130,7 +135,7 @@ in the repository.
   `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=0`, `BASH_MAX_OUTPUT_LENGTH=12000`.
 - Codex, `.codex/config.toml` (loads only in projects Codex trusts): `tool_output_token_limit =
   12000`, `model_reasoning_summary = "none"`, `model_verbosity = "low"`.
-- Antigravity has no such file: nothing is changed for it.
+- Antigravity and Grok have no such file: nothing is changed for them.
 
 They are merged into what the file already has, with a diff and a backup. A value you set
 differently is kept and reported. Say no and `/factory-init` excludes them (`--exclude
