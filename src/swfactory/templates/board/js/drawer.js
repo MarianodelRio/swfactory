@@ -39,7 +39,7 @@ function openTask(id) {
   ui.drawer = { kind: "task", id }; setHash(); renderDrawer();
   const task = taskOf(id);
   if (!EMBEDDED && task) {
-    fetchTimeline(id);
+    if (!ui.timelines[id] || ui.timelines[id].error) fetchTimeline(id);
     if (ui.open.has("tok:" + id)) fetchTokens(id);
   }
 }
@@ -67,8 +67,12 @@ function renderDrawer() {
   const { kind, id } = ui.drawer;
   const item = kind === "task" ? taskOf(id) : kind === "idea" ? (data.ideas || []).find((i) => i.id === id) : changeOf(id);
   const change = item && kind === "task" ? changeOf(item.change) : null;
-  const key = semantic([ui.drawer, item, change && change.title, ui.design[id], ui.pending, ui.armed, data.approval_categories,
-    ui.timelines[id], ui.tokens[id], ui.open.has("tok:" + id), Boolean(ui.ideaEdit)]);
+  const d = ui.design[id], tl = ui.timelines[id], tk = ui.tokens[id];
+  const itemKey = !item ? null : kind === "change"
+    ? [semantic(item), (item.tasks || []).map((tid) => { const t = taskOf(tid); return t ? [t.id, t.state, t.card && t.card.state] : tid; })]
+    : semantic(item);
+  const key = JSON.stringify([ui.drawer, itemKey, change && change.title, d || null, ui.pending, ui.armed,
+    data.approval_categories, tl || null, tk || null, ui.open.has("tok:" + id), Boolean(ui.ideaEdit)]);
   if (key === drawerKey) return;
   const typing = document.activeElement;
   if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;

@@ -89,9 +89,11 @@ Element.prototype.querySelectorAll = function (sel) {
   return out;
 };
 Element.prototype.getBoundingClientRect = function () {
+  rectReads += 1;
   const key = this.attrs["data-key"];
   return (key && rects.get(key)) || { left: 0, top: 0, width: 200, height: 100 };
 };
+let rectReads = 0;
 Element.prototype.animate = function (keyframes, options) {
   animations.push({ key: this.attrs["data-key"], keyframes, options });
   return { cancel() {} };
@@ -160,7 +162,7 @@ renderNow();
 assertEq(animations.length, 0, "reduced motion suppresses animation");
 reducedMotion = false;
 
-// 3. View change does not animate, then moves within Planning animate.
+// 3. View change does not animate, unchanged Planning order skips layout flushes, and Planning order change animates.
 animations.length = 0;
 use(makeData(
   [{ id: "T-1", change: "CHG-1", title: "First", column: "planning", state: "ready" }],
@@ -176,6 +178,19 @@ rects.set("rejected:CHG-2", { left: 20, top: 200, width: 600, height: 40 });
 renderNow();
 assertEq(animations.length, 0, "tab switch does not animate");
 
+rectReads = 0;
+renderNow();
+assertEq(rectReads, 0, "unchanged Planning order skips getBoundingClientRect");
+assertEq(animations.length, 0, "unchanged Planning order does not animate");
+
+use(makeData(
+  [{ id: "T-1", change: "CHG-1", title: "First", column: "planning", state: "ready" }],
+  [
+    { id: "CHG-3", title: "New", phase: "awaiting_approval", tasks: [] },
+    { id: "CHG-1", title: "Feature", phase: "approved", tasks: ["T-1"] },
+  ],
+  [{ id: "CHG-2", title: "Old", reason: "No", rejected_at: "2026-12-20T00:00:00Z" }],
+));
 setNextRects([
   ["feat:CHG-1", { left: 20, top: 90, width: 600, height: 40 }],
   ["trow:T-1", { left: 40, top: 140, width: 560, height: 32 }],

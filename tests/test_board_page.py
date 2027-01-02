@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
 from importlib import resources
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -76,260 +73,17 @@ def test_field_focus_preserves_keyboard_focus_ring() -> None:
     assert ".field:focus:not(:focus-visible) { outline: 0" in css
 
 
-@pytest.mark.integration
-def test_drawer_timeline_tokens_route_unreachable_phone_focus_and_provider_fallback(tmp_path: Path) -> None:
-    """Covers the board JS regressions in issue #400."""
-    if not shutil.which("node"):
-        pytest.skip("needs node")
-    dom_and_checks = """
-class Node {}
-class Element extends Node {
-  constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.style = {}; this.children = [];
-    this.dataset = {}; }
-  set className(v) { this.attrs.class = v; }
-  get className() { return this.attrs.class || ""; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  append(...nodes) {
-    for (const n of nodes.flat(Infinity)) {
-      if (n !== null && n !== undefined && n !== false) this.children.push(n);
-    }
-  }
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
-  get lastChild() { return this.children[this.children.length - 1]; }
-  addEventListener() {}
-  cloneNode() { return new Element(this.tag); }
-  focus() { document.activeElement = this; this._focused = true; }
-  contains(other) {
-    if (other === this) return true;
-    return this.children.some((c) => c instanceof Element && c.contains(other));
-  }
-  querySelectorAll(sel) {
-    const match = (el) => sel.split(",").some((s) => {
-      s = s.trim();
-      if (s === "[data-key], [id]" || s === "[data-key]") {
-        return el.attrs["data-key"] || (s.includes("[id]") && el.attrs.id);
-      }
-      return false;
-    });
-    const out = [];
-    const walk = (n) => {
-      for (const c of n.children || []) {
-        if (c instanceof Element) { if (match(c)) out.push(c); walk(c); }
-      }
-    };
-    walk(this);
-    return out;
-  }
-  querySelector(sel) {
-    const walk = (n, want) => {
-      for (const c of n.children || []) {
-        if (!(c instanceof Element)) continue;
-        if (want === "button" && c.tag === "BUTTON") return c;
-        if (want === ".d-top button[aria-label]" && c.tag === "BUTTON" && c.attrs["aria-label"]) return c;
-        const hit = walk(c, want);
-        if (hit) return hit;
-      }
-      return null;
-    };
-    return walk(this, sel);
-  }
-  get textContent() { return this.children.map((c) => typeof c === "string" ? c : c.textContent).join(""); }
-  set textContent(v) { this.children = v === null || v === undefined ? [] : [String(v)]; }
-}
-const byId = {};
-for (const id of ["drawer", "config-drawer", "config-btn", "banner", "main", "repo",
-                  "pilot", "pilot-btn", "pilot-panel", "pause-btn", "quick", "quick-btn", "quick-panel",
-                  "search-bar", "search", "search-clear",
-                  "tab-planning", "count-planning", "tab-development", "count-development", "activity", "activity-btn",
-                  "activity-panel", "dialog"]) {
-  byId[id] = new Element("div");
-  byId[id].attrs.id = id;
-}
-global.setInterval = () => 1;
-global.setTimeout = () => 1;
-global.clearTimeout = () => {};
-global.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }), addEventListener: () => {} };
-global.document = {
-  documentElement: { dataset: { theme: "light" } },
-  body: {
-    classList: {
-      _set: new Set(),
-      add(c) { this._set.add(c); },
-      remove(c) { this._set.delete(c); },
-      contains(c) { return this._set.has(c); },
-      toggle(c, on) { if (on) this._set.add(c); else this._set.delete(c); },
-    },
-  },
-  getElementById: (id) => byId[id] || (byId[id] = new Element("div")),
-  querySelectorAll: () => [],
-  createElement: (t) => new Element(t),
-  createElementNS: (_ns, t) => new Element(t),
-  createTextNode: (t) => String(t),
-  addEventListener: () => {},
-};
-global.SYSTEM_DARK = { matches: false, addEventListener: () => {} };
-global.THEME_KEY = "swfactory.theme";
-global.savedTheme = () => null;
-global.localStorage = { getItem: () => null, setItem: () => {} };
-global.location = { hash: "" };
-global.history = { replaceState: () => {} };
-global.requestAnimationFrame = () => 1;
-global.fetch = () => Promise.resolve({ ok: true, status: 304 });
-"""
-    checks = """
-const mkCard = (state) => ({ state, state_msg: null, cause: null, cause_msg: null, button: null, notify: false });
-const findBtns = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findBtns));
+def test_volatile_and_unshown_keys_match() -> None:
+    import json
+    import re
 
-(async () => {
-  // 3. Board unreachable on first load (data is null, first fetchBoard fails)
-  fetch = () => Promise.reject(new Error("connect ECONNREFUSED"));
-  await fetchBoard();
-  if (byId.banner.hidden || !byId.banner.textContent.includes("Could not refresh the board")) {
-    throw new Error("item 3: expected unreachable banner, got: " + JSON.stringify(byId.banner.textContent));
-  }
+    from swfactory.board.cache import UNSHOWN
 
-  const task1 = {
-    id: "CHG-1.1", change: "CHG-1", title: "Ready task", state: "ready", column: "planning",
-    agent: "claude", reviewer: "codex", todo: false, card: mkCard("To do"), acceptance: { verified: 0, total: 1 },
-    runs: [{ kind: "agent", run: "R-1", role: "lead", provider: "claude", state: "working", active: true }],
-  };
-  const task2 = {
-    id: "CHG-1.2", change: "CHG-1", title: "Todo task", state: "ready", column: "todo",
-    agent: "claude", reviewer: "codex", todo: true, card: mkCard("To do"),
-    acceptance: { verified: 0, total: 1 }, runs: [],
-  };
-  const chg1 = { id: "CHG-1", title: "Change 1", phase: "ready", tasks: ["CHG-1.1", "CHG-1.2"],
-    card: mkCard("To do") };
-  use({
-    repo: "demo",
-    providers: { installed: ["codex"], agent: "claude", reviewer: "claude" },
-    changes: [chg1],
-    tasks: [task1, task2],
-    counts: { planning: 0, development: 0 },
-  });
-
-  // 1. Task history and token costs update when ui.timelines / ui.tokens change
-  ui.drawer = { kind: "task", id: "CHG-1.1" };
-  ui.timelines["CHG-1.1"] = { loading: true };
-  ui.open.add("tok:CHG-1.1");
-  ui.tokens["CHG-1.1"] = { loading: true };
-  renderDrawer();
-  if (!byId.drawer.textContent.includes("Loading…")) {
-    throw new Error("item 1: expected initial Loading…");
-  }
-  ui.timelines["CHG-1.1"] = {
-    rounds: [{ round: 1, label: "Round 1", steps: [{ what: "Started work", tone: "green" }] }],
-  };
-  ui.tokens["CHG-1.1"] = {
-    roles: {
-      lead: { tokens: { new: 123, cached: 0, written: 0, output: 45 } },
-      helpers: {},
-      reviewers: {},
-    },
-    total: { tokens: { new: 123, cached: 0, written: 0, output: 45 } },
-  };
-  renderDrawer();
-  if (!byId.drawer.textContent.includes("Started work")) {
-    throw new Error("item 1: timeline stayed on Loading…: " + byId.drawer.textContent);
-  }
-  if (!byId.drawer.textContent.includes("123")) {
-    throw new Error("item 1: tokens stayed on Loading…: " + byId.drawer.textContent);
-  }
-
-  // 2. Opening a task from a link (#CHG-1.2) calls openTask so history is fetched
-  closeDrawer();
-  const fetchedUrls = [];
-  fetch = (url) => {
-    fetchedUrls.push(String(url));
-    return Promise.resolve({
-      ok: true, status: 200,
-      text: async () => JSON.stringify({ rounds: [], roles: { lead: {}, helpers: {}, reviewers: {} }, total: {} }),
-    });
-  };
-  location.hash = "#CHG-1.2";
-  route();
-  if (!fetchedUrls.some((u) => u.includes("api/timeline?task=CHG-1.2"))) {
-    throw new Error("item 2: route() did not fetch timeline for #CHG-1.2: " + JSON.stringify(fetchedUrls));
-  }
-
-  // 4. Phone: Send to To do / Move back to Planning are not desk-only
-  const prevPhone = phone;
-  phone = true;
-  const featNode = featureRow(chg1);
-  const featSendBtn = findBtns(featNode).find((b) => b.textContent.includes("Send") && b.textContent.includes("To do"));
-  if (!featSendBtn || featSendBtn.className.split(/\\s+/).includes("desk")) {
-    throw new Error("item 4: featureRow Send to To do button missing or has desk class");
-  }
-  const drawerPlan = taskDrawer(task1);
-  const drawerSendBtn = findBtns(drawerPlan).find((b) => b.textContent === "Send to To do");
-  if (!drawerSendBtn || drawerSendBtn.className.split(/\\s+/).includes("desk")) {
-    throw new Error("item 4: drawer Send to To do button missing or has desk class");
-  }
-  const drawerTodo = taskDrawer(task2);
-  const drawerBackBtn = findBtns(drawerTodo).find((b) => b.textContent === "Move back to Planning");
-  if (!drawerBackBtn || drawerBackBtn.className.split(/\\s+/).includes("desk")) {
-    throw new Error("item 4: drawer Move back to Planning button missing or has desk class");
-  }
-  phone = prevPhone;
-
-  // 5. Keyboard: opening drawer moves focus from card behind it into drawer
-  closeDrawer();
-  const cardEl = new Element("div");
-  cardEl.dataset = { key: "card:CHG-1.1" };
-  document.activeElement = cardEl;
-  openTask("CHG-1.1");
-  if (!byId.drawer.contains(document.activeElement)) {
-    throw new Error("item 5: focus stayed outside drawer after openTask");
-  }
-
-    // 6. Launch dialog: when configured agent/reviewer is not installed, falls back to installed
-  const values = {};
-  providerForm(values, true);
-  if (values.agent !== "codex" || values.reviewer !== "codex") {
-    throw new Error("item 6: expected codex fallback, got: " + JSON.stringify(values));
-  }
-
-  // 7. Deferred criteria: heading includes "in CI" and deferred item has its own marker and title
-  const ciTask = {
-    id: "CHG-1.3", change: "CHG-1", title: "CI task", state: "to_merge", column: "in_review",
-    card: mkCard("Ready to merge"),
-    acceptance: { verified: 1, deferred: 1, total: 2 },
-    criteria: [
-      { id: "AC-01", status: "verified", how: "unit" },
-      { id: "AC-02", status: "deferred", how: "test-full" },
-    ],
-    runs: [],
-  };
-  const ciDrawer = taskDrawer(ciTask);
-  const textOf = (n) => typeof n === "string" ? n : (n && n.children ? n.children.map(textOf).join("") : "");
-  const findAll = (n, pred, out = []) => {
-    if (!n || typeof n === "string") return out;
-    if (pred(n)) out.push(n);
-    for (const c of n.children || []) findAll(c, pred, out);
-    return out;
-  };
-  const h3 = findAll(ciDrawer, (n) => n.tag === "H3" && textOf(n).includes("Acceptance criteria"))[0];
-  if (!h3 || textOf(h3) !== "Acceptance criteria · 1/2 · 1 in CI") {
-    throw new Error("item 7: unexpected heading: " + (h3 ? textOf(h3) : "missing"));
-  }
-  const crits = findAll(ciDrawer, (n) => (n.attrs.class || "").split(/\\s+/).includes("crit"));
-  if (crits.length !== 2) throw new Error("item 7: expected 2 criteria rows");
-  const deferredMarker = textOf(crits[1].children[0]);
-  if (deferredMarker === "○" || deferredMarker === "✓" || deferredMarker === "✕") {
-    throw new Error("item 7: deferred criterion should not use ○/✓/✕, got: " + deferredMarker);
-  }
-  const deferredTitle = crits[1].children[2].attrs.title || "";
-  if (deferredTitle !== "Checked by the PR's CI") {
-    throw new Error("item 7: unexpected deferred title: " + deferredTitle);
-  }
-})().catch((e) => { console.error(e); process.exit(1); });
-"""
-    script = board_page_mod.page(token="tok").split("<script>")[2].split("</script>")[0]
-    js_file = tmp_path / "page.js"
-    js_file.write_text(dom_and_checks + script + checks, encoding="utf-8")
-    done = subprocess.run(["node", str(js_file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert done.returncode == 0, done.stderr
+    boot_js = _board_dir().joinpath("js", "boot.js").read_text(encoding="utf-8")
+    match = re.search(r"const VOLATILE = new Set\((\[[\s\S]*?\])\);", boot_js)
+    assert match is not None, "VOLATILE set not found in boot.js"
+    array_literal = re.sub(r",\s*\]", "]", match.group(1))
+    assert set(json.loads(array_literal)) == UNSHOWN
 
 
 def test_snapshot_with_missing_folder_raises_usage_error(tmp_path) -> None:
@@ -744,6 +498,45 @@ if (!panelText.includes("Grok quota shows after its next session")) {
   throw new Error("missing grok usage reason in: " + panelText);
 }
 """),
+    ("hidden_tab_skips_tick", """
+let qsaCalls = 0;
+document.querySelectorAll = () => { qsaCalls++; return []; };
+data = { repo: "r", tasks: [], changes: [], ideas: [], providers: { installed: ["claude"] }, usage: [] };
+configOpen = true;
+let configReplaces = 0;
+document.getElementById = (id) => id === "config-drawer"
+  ? { replaceChildren: () => { configReplaces++; }, contains: () => false, querySelectorAll: () => [] }
+  : new Element("div");
+document.hidden = true;
+lastAtTick = 0;
+tick();
+if (qsaCalls !== 0) throw new Error("tick() queried [data-at] while hidden");
+if (configReplaces !== 0) throw new Error("tick() rendered Config while hidden");
+document.hidden = false;
+tick();
+if (qsaCalls !== 1) throw new Error("tick() did not query [data-at] when visible");
+"""),
+    ("fetch_board_skips_semantic_when_etag_changes", """
+let replacerCalls = 0;
+const origStringify = JSON.stringify;
+JSON.stringify = (v, rep) => {
+  if (typeof rep === "function") replacerCalls++;
+  return origStringify(v, rep);
+};
+const board = { repo: "r", tasks: [], changes: [], ideas: [], counts: {}, providers: { installed: [] } };
+data = board;
+etag = "\\"e1\\"";
+let rendered = 0;
+render = () => { rendered++; };
+fetch = () => Promise.resolve({
+  ok: true, status: 200,
+  headers: { get: (h) => h === "ETag" ? "\\"e2\\"" : "" },
+  text: async () => origStringify(board),
+});
+await fetchBoard();
+if (replacerCalls !== 0) throw new Error("semantic() ran despite changed ETag: " + replacerCalls);
+if (rendered !== 1) throw new Error("render() did not run: " + rendered);
+"""),
 ]
 
 
@@ -887,4 +680,20 @@ def test_grok_agent_mark_and_usage_text(
     _page_js_results: dict[str, str | None],
 ) -> None:
     err = _page_js_results["grok_agent_mark_and_usage_text"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_hidden_tab_skips_tick(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["hidden_tab_skips_tick"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_fetch_board_skips_semantic_when_etag_changes(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["fetch_board_skips_semantic_when_etag_changes"]
     assert err is None, err

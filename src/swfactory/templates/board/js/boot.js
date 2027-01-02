@@ -30,13 +30,53 @@ function keepingFocus(root, replace) {
   found.focus({ preventScroll: true });
   try { found.setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ }
 }
-let frame = 0, renderedView = "", renderedDevOrder = "";
+let frame = 0, renderedView = "", renderedOrder = "";
 const CARD_KEYS = '[data-key^="card:"], [data-key^="feat:"], [data-key^="trow:"], [data-key^="rejected:"]';
 const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 function devOrderKey() {
   if (!data) return "";
   const list = visibleDevTasks();
   return COLUMNS.map(([c]) => c + ":" + columnTasks(list, c).map((t) => t.id).join(",")).join("|");
+}
+function planOrderKey() {
+  if (!data) return "";
+  const parts = [];
+  if (!ui.folded.has("ideas")) {
+    for (const i of data.ideas || []) {
+      if (matches(i.id, i.title, i.text)) parts.push("card:" + i.id);
+    }
+  }
+  const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
+    .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
+  const groups = new Map();
+  for (const name of data.groups || []) groups.set(name, []);
+  for (const change of changes) {
+    const key = change.group || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(change);
+  }
+  const sections = [...groups.entries()].filter(([, list]) => list.length)
+    .sort(([a], [b]) => (a === "") - (b === ""));
+  for (const [name, list] of sections) {
+    const titled = groups.size > 1 || name !== "";
+    if (titled && ui.folded.has("group:" + name)) continue;
+    list.sort((a, b) => (PHASES[a.phase] || PHASES.in_design).order - (PHASES[b.phase] || PHASES.in_design).order || numId(b.id) - numId(a.id));
+    const doneKey = "done:" + (name || "_");
+    const showDone = ui.open.has(doneKey) || Boolean(ui.query.trim());
+    for (const c of list) {
+      if (c.phase === "done" && !showDone) continue;
+      parts.push("feat:" + c.id);
+      if (ui.open.has(c.id)) {
+        for (const id of c.tasks || []) if (taskOf(id)) parts.push("trow:" + id);
+      }
+    }
+  }
+  if (ui.open.has("rejected") || Boolean(ui.query.trim())) {
+    for (const r of data.rejected || []) {
+      if (matches(r.id, r.title, r.reason)) parts.push("rejected:" + r.id);
+    }
+  }
+  return parts.join("|");
 }
 function clearStaleDrop() {
   if (!ui.dropped) return;
@@ -114,10 +154,10 @@ function renderNow() {
   updateTitle();
   syncSearchBar();
   const sameView = ui.view === renderedView;
-  const nextDevOrder = ui.view === "development" ? devOrderKey() : "";
-  const shouldFlip = sameView && (ui.view !== "development" || nextDevOrder !== renderedDevOrder);
+  const nextOrder = ui.view === "development" ? devOrderKey() : planOrderKey();
+  const shouldFlip = sameView && nextOrder !== renderedOrder;
   renderedView = ui.view;
-  renderedDevOrder = nextDevOrder;
+  renderedOrder = nextOrder;
   flipCards($("main"), shouldFlip, () =>
     keepingFocus($("main"), () => $("main").replaceChildren(
       ui.view === "planning" ? planningView() : developmentView())));
@@ -134,6 +174,7 @@ function syncSearchBar() {
 }
 let lastAtTick = 0;
 function tick() {
+  if (document.hidden) return;
   if (data) {
     const now = Date.now();
     if (now - lastAtTick >= 10000) {
@@ -213,21 +254,24 @@ function use(next) {
   changesById = new Map((data.changes || []).map((c) => [c.id, c]));
   updateTitle();
   if (hadData) notifyNeeded(prevNotices);
+  const sameChange = (a, b) => a === b || (Boolean(a && b)
+    && (a.digest !== undefined || b.digest !== undefined ? a.digest === b.digest : a.phase === b.phase && a.title === b.title));
+  const sameTask = (a, b) => a === b || (Boolean(a && b) && a.updated_at !== null && a.updated_at === b.updated_at
+    && a.state === b.state && (a.card && a.card.state) === (b.card && b.card.state));
   const openId = ui.drawer ? ui.drawer.id : null;
   for (const id of Object.keys(ui.design)) {
     if (!changesById.has(id) && id !== openId) { delete ui.design[id]; continue; }
-    if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
+    if (sameChange(before.get(id), changesById.get(id))) continue;
     // The open design stays on screen until its new text arrives.
     if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
   }
-  if (ui.drawer && ui.drawer.kind === "task" && semantic(tasksBefore.get(openId)) !== semantic(tasksById.get(openId))) {
-    fetchTimeline(openId);  // the old History stays on screen until the new one arrives
+  for (const id of Object.keys(ui.timelines)) {
+    if (!tasksById.has(id) && id !== openId) { delete ui.timelines[id]; continue; }
+    if (sameTask(tasksBefore.get(id), tasksById.get(id))) continue;
+    if (ui.drawer && ui.drawer.kind === "task" && ui.drawer.id === id) fetchTimeline(id); else delete ui.timelines[id];
   }
   for (const id of Object.keys(ui.tokens)) {
     if (!tasksById.has(id) && id !== openId) delete ui.tokens[id];
-  }
-  for (const id of Object.keys(ui.timelines)) {
-    if (!tasksById.has(id) && id !== openId) delete ui.timelines[id];
   }
   trimMap(ui.design, UI_CACHE_LIMIT, openId);
   trimMap(ui.tokens, UI_CACHE_LIMIT, openId);
@@ -253,12 +297,18 @@ async function fetchBoard() {
     let parsed = null;
     try { parsed = JSON.parse(await reply.text()); } catch (e) { parsed = null; }
     if (!reply.ok || !parsed) throw new Error((parsed && parsed.error) || reply.statusText || `HTTP ${reply.status}`);
-    failing = false; etag = reply.headers.get("ETag") || "";
+    const prevEtag = etag, nextEtag = (reply.headers && reply.headers.get("ETag")) || "";
+    failing = false; etag = nextEtag;
     banner(parsed);
-    const key = semantic(parsed), first = !data;
+    const first = !data;
     use(parsed);
     if (first) route();  // the link's #id, even when the polls before this one failed
-    if (key !== lastKey) { lastKey = key; render(); } else tick();
+    if (prevEtag && nextEtag) {
+      if (nextEtag !== prevEtag) render(); else tick();
+    } else {
+      const key = semantic(parsed);
+      if (key !== lastKey) { lastKey = key; render(); } else tick();
+    }
   } catch (error) {
     failing = true; etag = ""; tick();
     $("banner").hidden = false;
@@ -381,14 +431,16 @@ function applyStaticI18n() {
 }
 applyStaticI18n();
 setTheme(theme);
-if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
-else {
+if (EMBEDDED) {
+  use(EMBEDDED); route(); render(); setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+} else {
   poll(true);
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       clearTimeout(pollTimer);
       if (notifyActive() && !polling) pollTimer = setTimeout(poll, QUIET_MS);
-    } else poll(true);
+    } else { tick(); poll(true); }
   });
 }
