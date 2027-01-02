@@ -38,9 +38,10 @@ everyone.
    modules and the unit tier, one line each (about a minute). It fixes small things itself, or sends the worker
    a precise follow-up. Something unexpected found here (a wrong assumption, an older bug) is checked
    against real data before it is accepted.
-6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... --body ...` checks the title,
-   commits with an `Assisted-by` trailer naming the worker, pushes and opens the pull request from the
-   template: what and why, and each acceptance criterion with its proof.
+6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... [--body FILE] [--assisted-by ...]` checks the title,
+   commits if the tree has changes with an `Assisted-by` trailer naming the worker, pushes, and opens the pull request
+   (or prints its number if one already exists). Without `--body`, it builds the body from `.dev/report.md` following
+   the pull request template: what and why, `Closes #N`, and each acceptance criterion with its proof.
 7. **Land.** `uv run scripts/dev.py queue <pr>...` lands pull requests one at a time: up to date
    with `main`, the required checks green, squash-merged. It stops on a conflict or a red check, and
    reports macOS and Windows afterwards. Conflicts are resolved in the worktree, the touched tests are
