@@ -41,9 +41,14 @@ everyone.
 6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... --body ...` checks the title,
    commits with an `Assisted-by` trailer naming the worker, pushes and opens the pull request from the
    template: what and why, and each acceptance criterion with its proof.
-7. **Land.** `uv run scripts/dev.py queue <pr>...` lands pull requests one at a time: up to date
-   with `main`, the required checks green, squash-merged. It stops on a conflict or a red check, and
-   reports macOS and Windows afterwards. Conflicts are resolved in the worktree, the touched tests are
+7. **Land.** `uv run scripts/dev.py queue <pr>...` lands the pull requests as a set. Each one is
+   squash-merged as soon as its required checks are green, in whatever order that happens. A branch is
+   updated with `main` only when GitHub reports a conflict, or when a file the pull request changes was
+   also changed on `main` since the merge base. The queue does not wait for `main`'s CI between merges;
+   after the batch it reports that check, and macOS and Windows for each merge, without failing the run
+   for them. A conflict, a red check or a timeout stops only that pull request. `queue --detach` runs
+   this in a new session and logs it under `.dev/queue/`; `status` shows each run and its last line.
+   `--clean` removes merged worktrees. Conflicts are resolved in the worktree, the touched tests are
    run again, and the pull request goes back into the queue.
 8. **Clean and tell.** Remove merged worktrees and close the workers. Report to the person, pull
    request by pull request.
@@ -129,7 +134,7 @@ person's subscription.
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests or `main`), `status`, `check`,
+  `pr`, `queue` (`--clean`, `--detach`), `wait` (for checks of pull requests or `main`), `status`, `check`,
   `changelog`, `link`:
   - `read <worktree> [--lines N]` — print the last N non-empty lines from the worker's Orca terminal.
   - `rebase <worktree>` — rebase a worker's uncommitted work onto `origin/main` (auto-merging `i18n/*.json` keys).

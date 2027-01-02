@@ -36,9 +36,12 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
 6. **Pull request**: `uv run scripts/dev.py pr <worktree> --title ... --body ... --assisted-by ...`.
    The body follows the template: what and why for a user, each criterion with its proof, the
    worker named.
-7. **Land**: `uv run scripts/dev.py queue [--clean] <pr>:<worktree>...`. On a conflict:
-   `uv run scripts/dev.py rebase <worktree>`, resolve what it reports, run the touched tests again, push, queue again. On a red check: read the log,
-   fix, queue again.
+7. **Land**: `uv run scripts/dev.py queue [--clean] [--detach] <pr>:<worktree>...`. Ready pull
+   requests merge as their required checks go green; a branch is updated from `main` only when GitHub
+   reports a conflict or both sides changed the same file. One failure stops that pull request only.
+   `--detach` logs under `.dev/queue/` and returns; `status` shows the run and its last line. On a
+   conflict: `uv run scripts/dev.py rebase <worktree>`, resolve what it reports, run the touched tests
+   again, push, queue again. On a red check: read the log, fix, queue again.
 8. **Clean**: `uv run scripts/dev.py clean <worktree>` closes the worker and removes the merged
    worktree and branch (`uv run scripts/dev.py status` lists them).
 

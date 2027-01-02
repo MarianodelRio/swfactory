@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maintainer helper for running parallel workers, opening PRs, and landing them in order.
+"""Maintainer helper for running parallel workers, opening PRs, and landing the ones that are ready.
 
 Standard library only (Python 3.11+). Run from the main checkout or any linked worktree:
 
@@ -11,7 +11,7 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py rebase <worktree>
     uv run scripts/dev.py clean <worktree> [--force]
     uv run scripts/dev.py pr <worktree> --title T --body FILE [--assisted-by "Tool (model)"]
-    uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean]
+    uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean] [--detach]
     uv run scripts/dev.py wait [<pr>...] [--main]
     uv run scripts/dev.py status
     uv run scripts/dev.py check <worktree> [--no-unit]
@@ -723,70 +723,107 @@ def _required_checks(repo_name: str, main_root: Path, cfg: dict[str, Any]) -> li
     return [str(x) for x in configured] if isinstance(configured, list) else []
 
 
-def _wait_main_linux(
-    repo_name: str,
-    main_root: Path,
-    poll_seconds: float,
-    max_polls: int,
-) -> tuple[bool, str]:
+def _linux_conclusion(jobs: list[dict[str, Any]]) -> str:
+    linux_jobs = [
+        job for job in jobs
+        if job.get("name") == "build" or "ubuntu" in str(job.get("name", "")).lower()
+    ]
+    conclusions = [str(job.get("conclusion") or "") for job in linux_jobs]
+    if any(conclusion in ("failure", "cancelled", "timed_out") for conclusion in conclusions):
+        return "failure"
+    if linux_jobs and all(conclusion == "success" for conclusion in conclusions):
+        return "success"
+    return "pending"
+
+
+def _report_main_linux(repo_name: str, main_root: Path) -> None:
+    """One look at main's Linux CI. Printed, never a reason to stop the queue."""
     sha_res = _gh("api", f"repos/{repo_name}/commits/main", cwd=main_root)
-    if sha_res.returncode != 0 or not sha_res.stdout.strip():
-        return False, "cannot read main commit"
-    sha = str(json.loads(sha_res.stdout).get("sha", ""))
+    sha = ""
+    if sha_res.returncode == 0 and sha_res.stdout.strip():
+        sha = str(json.loads(sha_res.stdout).get("sha", ""))
     if not sha:
-        return False, "empty main sha"
-
-    for attempt in range(max_polls):
-        run_res = _gh(
-            "run", "list", "--branch", "main", "--workflow", "ci.yml",
-            "--commit", sha, "--json", "databaseId",
-            cwd=main_root,
-        )
-        if run_res.returncode == 0 and run_res.stdout.strip():
-            runs = json.loads(run_res.stdout)
-            if runs:
-                run_id = str(runs[0]["databaseId"])
-                view_res = _gh("run", "view", run_id, "--json", "jobs", cwd=main_root)
-                if view_res.returncode == 0 and view_res.stdout.strip():
-                    jobs = json.loads(view_res.stdout).get("jobs", [])
-                    linux_jobs = [
-                        j for j in jobs
-                        if j.get("name") == "build" or "ubuntu" in str(j.get("name", "")).lower()
-                    ]
-                    conclusions = [str(j.get("conclusion") or "") for j in linux_jobs]
-                    bad = [c for c in conclusions if c in ("failure", "cancelled", "timed_out")]
-                    if bad:
-                        return False, f"main {sha[:7]} {' '.join(conclusions)}"
-                    if linux_jobs and all(c == "success" for c in conclusions):
-                        print(f"main {sha[:7]} Linux green")
-                        return True, sha
-        if attempt + 1 < max_polls and poll_seconds > 0:
-            time.sleep(poll_seconds)
-    return False, f"main {sha[:7]} timeout"
+        print("main Linux: pending")
+        return
+    run_res = _gh(
+        "run", "list", "--branch", "main", "--workflow", "ci.yml",
+        "--commit", sha, "--json", "databaseId",
+        cwd=main_root,
+    )
+    runs = json.loads(run_res.stdout) if run_res.returncode == 0 and run_res.stdout.strip() else []
+    conclusion = "pending"
+    if runs:
+        view_res = _gh("run", "view", str(runs[0]["databaseId"]), "--json", "jobs", cwd=main_root)
+        if view_res.returncode == 0 and view_res.stdout.strip():
+            conclusion = _linux_conclusion(json.loads(view_res.stdout).get("jobs", []))
+    print(f"main {sha[:7]} Linux: {conclusion}")
 
 
-def _wait_pr_checks(
-    pr_num: str,
-    required: list[str],
-    main_root: Path,
-    poll_seconds: float,
-    max_polls: int,
-) -> tuple[bool, str]:
-    for attempt in range(max_polls):
-        res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
-        if res.stdout.strip():
-            checks = json.loads(res.stdout)
-            by_name = {str(c.get("name", "")): str(c.get("bucket", "")) for c in checks}
-            targets = required if required else list(by_name.keys())
-            failed = [name for name in targets if by_name.get(name) in ("fail", "cancel")]
-            if failed:
-                return False, f"#{pr_num} failed: {', '.join(failed)}"
-            if targets and all(by_name.get(name) in ("pass", "skipping") for name in targets):
-                print(f"#{pr_num} green (required)")
-                return True, ""
-        if attempt + 1 < max_polls and poll_seconds > 0:
-            time.sleep(poll_seconds)
-    return False, f"#{pr_num} checks timeout"
+def _pr_check_snapshot(pr_num: str, required: list[str], main_root: Path) -> tuple[str, str]:
+    """One look: ('pass'|'fail'|'pending', detail)."""
+    res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
+    if not res.stdout.strip():
+        return "pending", ""
+    checks = json.loads(res.stdout)
+    by_name = {str(check.get("name", "")): str(check.get("bucket", "")) for check in checks}
+    targets = required if required else list(by_name.keys())
+    if not targets:
+        return "pending", ""
+    failed = [name for name in targets if by_name.get(name) in ("fail", "cancel")]
+    if failed:
+        return "fail", ", ".join(failed)
+    if all(by_name.get(name) in ("pass", "skipping") for name in targets):
+        return "pass", ""
+    return "pending", ""
+
+
+def _diff_names(wt: Path, left: str, right: str) -> set[str]:
+    res = _git("diff", "--name-only", left, right, cwd=wt, check=False)
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def _sync_with_main(pr_num: str, wt: Path, main_root: Path) -> tuple[str, str]:
+    """Catch up with origin/main only when GitHub reports a conflict or the same file changed.
+
+    Returns ('current'|'updated'|'fail', detail). 'updated' means the branch was pushed, so its
+    checks start again and this round must not merge it.
+    """
+    view = _gh("pr", "view", pr_num, "--json", "mergeable,mergeStateStatus", cwd=main_root)
+    github_conflict = False
+    if view.returncode == 0 and view.stdout.strip():
+        data = json.loads(view.stdout)
+        mergeable = str(data.get("mergeable") or "").upper()
+        status = str(data.get("mergeStateStatus") or "").upper()
+        github_conflict = mergeable == "CONFLICTING" or status == "DIRTY"
+    fetch = _git("fetch", "-q", "origin", cwd=wt, check=False)
+    if fetch.returncode != 0:
+        return "fail", "git fetch failed"
+    ancestor = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=wt, check=False)
+    if ancestor.returncode == 0:
+        return "current", ""
+    base = _git("merge-base", "HEAD", "origin/main", cwd=wt, check=False)
+    overlap: set[str] = set()
+    if base.returncode == 0 and base.stdout.strip():
+        point = base.stdout.strip()
+        overlap = _diff_names(wt, point, "HEAD") & _diff_names(wt, point, "origin/main")
+    if not github_conflict and not overlap:
+        return "current", ""
+    merge_res = _git("merge", "--no-edit", "origin/main", cwd=wt, check=False)
+    if merge_res.returncode != 0:
+        conflicts = [
+            line.strip()
+            for line in _git("diff", "--name-only", "--diff-filter=U", cwd=wt, check=False).stdout.splitlines()
+            if line.strip()
+        ]
+        _git("merge", "--abort", cwd=wt, check=False)
+        detail = ", ".join(conflicts) if conflicts else (merge_res.stderr.strip() or "merge conflict")
+        return "fail", f"conflict in {detail}"
+    push_res = _git("push", "-q", cwd=wt, check=False)
+    if push_res.returncode != 0:
+        return "fail", "git push failed"
+    return "updated", ""
 
 
 _CI_FAILURE_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "action_required")
@@ -837,86 +874,194 @@ def _os_ci_summary(sha: str, main_root: Path) -> tuple[str, str]:
     return _reduce_ci_states(macos_states), _reduce_ci_states(windows_states)
 
 
-def cmd_queue(args: argparse.Namespace) -> int:
+class _QueueItem:
+    def __init__(self, pr: str, wt: Path | None) -> None:
+        self.pr = pr
+        self.wt = wt
+        self.state = "pending"
+        self.sha = ""
+        self.clean_failed = False
+
+
+def _queue_dir(main_root: Path) -> Path:
+    return main_root / ".dev" / "queue"
+
+
+def _process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        done = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True, text=True, check=False,
+        )
+        return str(pid) in done.stdout
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _queue_status_rows(main_root: Path) -> list[tuple[str, str, str]]:
+    queue_dir = _queue_dir(main_root)
+    if not queue_dir.is_dir():
+        return []
+    rows: list[tuple[str, str, str]] = []
+    for meta_path in sorted(queue_dir.glob("*.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        log_name = str(meta.get("log") or meta_path.with_suffix(".log").name)
+        pid = int(meta.get("pid") or 0)
+        state = "running" if _process_alive(pid) else "finished"
+        last = ""
+        log_path = queue_dir / log_name
+        if log_path.is_file():
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            lines = [line for line in text.splitlines() if line.strip()]
+            last = lines[-1] if lines else ""
+        rows.append((log_name, state, last or "(no output yet)"))
+    return rows
+
+
+def _fail_item(item: _QueueItem, reason: str) -> None:
+    item.state = "failed"
+    print(f"STOP #{item.pr}: {reason}")
+
+
+def _advance_queue_item(
+    item: _QueueItem,
+    *,
+    required: list[str],
+    main_root: Path,
+    cfg: dict[str, Any],
+    clean: bool,
+) -> None:
+    wt = item.wt
+    if wt is None or not wt.is_dir():
+        _fail_item(item, "worktree not found")
+        return
+    if _git("status", "--porcelain", cwd=wt).stdout.strip():
+        _fail_item(item, "dirty worktree")
+        return
+    action, detail = _sync_with_main(item.pr, wt, main_root)
+    if action == "fail":
+        _fail_item(item, detail)
+        return
+    if action == "updated":
+        return
+    if _git("status", "--porcelain", cwd=wt).stdout.strip():
+        _fail_item(item, "dirty worktree")
+        return
+    status, detail = _pr_check_snapshot(item.pr, required, main_root)
+    if status == "fail":
+        _fail_item(item, f"failed: {detail}")
+        return
+    if status != "pass":
+        return
+    head = _git("rev-parse", "HEAD", cwd=wt).stdout.strip()
+    merge_pr = _gh("pr", "merge", item.pr, "--squash", "--match-head-commit", head, cwd=main_root)
+    if merge_pr.returncode != 0:
+        err = (merge_pr.stderr or merge_pr.stdout).strip()
+        _fail_item(item, f"merge failed: {err}")
+        return
+    view = _gh("pr", "view", item.pr, "--json", "state,mergeCommit", cwd=main_root)
+    if view.returncode != 0 or not view.stdout.strip():
+        _fail_item(item, "could not verify merge")
+        return
+    data = json.loads(view.stdout)
+    if data.get("state") != "MERGED":
+        _fail_item(item, f"not merged (state={data.get('state')})")
+        return
+    item.sha = str((data.get("mergeCommit") or {}).get("oid") or head)
+    item.state = "merged"
+    print(f"MERGED {item.sha[:7]}")
+    if clean and _clean_worktree(wt, main_root, cfg, force=False) != 0:
+        item.clean_failed = True
+        print(f"STOP #{item.pr}: clean failed")
+
+
+def _run_queue(args: argparse.Namespace) -> int:
     current_root, main_root, _ = _repo_roots()
     cfg = _load_config(current_root, main_root)
     queue_cfg = cfg.get("queue", {})
     poll_seconds = float(queue_cfg.get("poll_seconds", 15))
     max_polls = int(queue_cfg.get("max_polls", 80))
-
     repo_name = _repo_name(main_root)
     required = _required_checks(repo_name, main_root, cfg)
-    merged: list[tuple[str, str]] = []
+    items = [
+        _QueueItem(pr, wt)
+        for pr, wt in (_parse_queue_item(raw, main_root, cfg) for raw in args.items)
+    ]
+    print(f"queue: {len(items)} pull requests")
 
-    for item in args.items:
-        pr_num, wt_path = _parse_queue_item(item, main_root, cfg)
-        print(f"== #{pr_num}")
-        if wt_path is None or not wt_path.is_dir():
-            print(f"STOP #{pr_num}: worktree not found")
-            return 1
+    for attempt in range(max_polls):
+        pending = [item for item in items if item.state == "pending"]
+        if not pending:
+            break
+        for item in pending:
+            _advance_queue_item(item, required=required, main_root=main_root, cfg=cfg, clean=bool(args.clean))
+        if not any(item.state == "pending" for item in items):
+            break
+        if attempt + 1 < max_polls and poll_seconds > 0:
+            time.sleep(poll_seconds)
+    else:
+        for item in items:
+            if item.state == "pending":
+                _fail_item(item, "checks timeout")
 
-        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
-            print(f"STOP #{pr_num}: dirty worktree")
-            return 1
+    for item in items:
+        if item.state == "merged" and item.sha:
+            macos, windows = _os_ci_summary(item.sha, main_root)
+            print(f"CI #{item.pr} {item.sha[:7]}: macos={macos} windows={windows}")
+    _report_main_linux(repo_name, main_root)
+    merged = sum(1 for item in items if item.state == "merged")
+    failed = sum(1 for item in items if item.state == "failed" or item.clean_failed)
+    print(f"summary: merged={merged} failed={failed}")
+    return 1 if failed else 0
 
-        _git("fetch", "-q", "origin", cwd=wt_path)
-        anc = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=wt_path, check=False)
-        if anc.returncode != 0:
-            merge_res = _git("merge", "--no-edit", "origin/main", cwd=wt_path, check=False)
-            if merge_res.returncode != 0:
-                conflicts = [
-                    line.strip()
-                    for line in _git("diff", "--name-only", "--diff-filter=U", cwd=wt_path).stdout.splitlines()
-                    if line.strip()
-                ]
-                detail = ", ".join(conflicts) if conflicts else (merge_res.stderr.strip() or "merge conflict")
-                print(f"STOP #{pr_num}: conflict in {detail}")
-                return 1
-            push_res = _git("push", "-q", cwd=wt_path, check=False)
-            if push_res.returncode != 0:
-                print(f"STOP #{pr_num}: git push failed")
-                return 1
 
-        ok, why = _wait_main_linux(repo_name, main_root, poll_seconds, max_polls)
-        if not ok:
-            print(f"STOP: {why}")
-            return 1
-
-        ok, why = _wait_pr_checks(pr_num, required, main_root, poll_seconds, max_polls)
-        if not ok:
-            print(f"STOP: {why}")
-            return 1
-
-        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
-            print(f"STOP #{pr_num}: dirty worktree")
-            return 1
-
-        head = _git("rev-parse", "HEAD", cwd=wt_path).stdout.strip()
-        merge_pr = _gh("pr", "merge", pr_num, "--squash", "--match-head-commit", head, cwd=main_root)
-        if merge_pr.returncode != 0:
-            err = (merge_pr.stderr or merge_pr.stdout).strip()
-            print(f"STOP #{pr_num}: merge failed: {err}")
-            return 1
-
-        view = _gh("pr", "view", pr_num, "--json", "state,mergeCommit", cwd=main_root)
-        if view.returncode != 0 or not view.stdout.strip():
-            print(f"STOP #{pr_num}: could not verify merge")
-            return 1
-        data = json.loads(view.stdout)
-        if data.get("state") != "MERGED":
-            print(f"STOP #{pr_num}: not merged (state={data.get('state')})")
-            return 1
-        merge_sha = str((data.get("mergeCommit") or {}).get("oid") or head)
-        print(f"MERGED {merge_sha[:7]}")
-        merged.append((pr_num, merge_sha))
-        if args.clean:
-            if _clean_worktree(wt_path, main_root, cfg, force=False) != 0:
-                return 1
-
-    for pr_num, sha in merged:
-        macos, windows = _os_ci_summary(sha, main_root)
-        print(f"CI #{pr_num} {sha[:7]}: macos={macos} windows={windows}")
+def _detach_queue(args: argparse.Namespace) -> int:
+    _, main_root, _ = _repo_roots()
+    log_dir = _queue_dir(main_root)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    log_path = log_dir / f"{stamp}-{os.getpid()}.log"
+    argv = [sys.executable, "-u", str(Path(__file__).resolve()), "queue", *args.items]
+    if args.clean:
+        argv.append("--clean")
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    cwd = Path.cwd()
+    log_f = log_path.open("w", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            flags = int(getattr(subprocess, "DETACHED_PROCESS", 0)) | int(
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+            proc = subprocess.Popen(
+                argv, cwd=cwd, stdout=log_f, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=env, close_fds=True, creationflags=flags,
+            )
+        else:
+            proc = subprocess.Popen(
+                argv, cwd=cwd, stdout=log_f, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=env, close_fds=True, start_new_session=True,
+            )
+    finally:
+        log_f.close()
+    meta = {"pid": proc.pid, "log": log_path.name}
+    log_path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    print(log_path)
     return 0
+
+
+def cmd_queue(args: argparse.Namespace) -> int:
+    if args.detach:
+        return _detach_queue(args)
+    return _run_queue(args)
 
 
 # ---------------------------------------------------------------------------
@@ -1097,6 +1242,13 @@ def cmd_status(_args: argparse.Namespace) -> int:
             print("  (no runs)")
     else:
         print("  (unavailable)")
+
+    print("Queues:")
+    rows = _queue_status_rows(main_root)
+    if not rows:
+        print("  (none)")
+    for name, state, last in rows:
+        print(f"  {name} {state}: {last}")
     return 0
 
 
@@ -1520,9 +1672,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr.add_argument("--assisted-by", help='Assisted-by trailer value, e.g. "Tool (model)"')
     p_pr.set_defaults(func=cmd_pr)
 
-    p_queue = sub.add_parser("queue", help="Land PRs one at a time in order")
+    p_queue = sub.add_parser("queue", help="Land PRs as soon as their required checks are green")
     p_queue.add_argument("items", nargs="+", help="PR numbers or <pr>:<worktree> pairs")
     p_queue.add_argument("--clean", action="store_true", help="Clean each worktree after its PR merges")
+    p_queue.add_argument(
+        "--detach", action="store_true",
+        help="Run in a new session, log under .dev/queue/, and return",
+    )
     p_queue.set_defaults(func=cmd_queue)
 
     p_wait = sub.add_parser("wait", help="Wait for PR checks and/or main CI, then print results")
