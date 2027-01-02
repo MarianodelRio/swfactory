@@ -145,7 +145,8 @@ def test_the_plan_lists_trust_and_changes_nothing(project, no_orca, agents, caps
     before = claude_json().read_text()
     data = plan(capsys)
     assert [(t["id"], t["files"]) for t in data["trust"]] == [
-        ("trust-claude", [str(claude_json())]), ("trust-codex", [str(codex_toml())])]
+        ("trust-claude", [str(claude_json())]), ("trust-codex", [str(codex_toml())]),
+        ("trust-grok", [str(Path.home() / ".grok" / "trusted_folders.toml")])]
     assert not any("does not trust" in w for w in data["warnings"])  # the plan item says it
     assert claude_json().read_text() == before and not codex_toml().exists()
 
@@ -155,7 +156,8 @@ def test_apply_trusts_with_a_backup_and_is_idempotent(project, no_orca, agents, 
     data = plan(capsys)
     out = apply(capsys, data["plan_id"])
     results = out["data"]["trust"]
-    assert [(r["id"], r["ok"]) for r in results] == [("trust-claude", True), ("trust-codex", True)]
+    assert [(r["id"], r["ok"]) for r in results] == [
+        ("trust-claude", True), ("trust-codex", True), ("trust-grok", True)]
     assert results[0]["backup"].startswith(".claude.json.swfactory-bak-")
     saved = json.loads(claude_json().read_text())
     assert saved["projects"][project.root.as_posix()] == {"hasTrustDialogAccepted": True}
@@ -172,7 +174,7 @@ def test_apply_trusts_with_a_backup_and_is_idempotent(project, no_orca, agents, 
 def test_an_excluded_trust_item_is_not_applied(project, no_orca, agents, capsys):
     data = plan(capsys)
     out = apply(capsys, data["plan_id"], "--exclude", "trust-claude")
-    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex"]
+    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex", "trust-grok"]
     assert not claude_json().exists()
     assert any("claude does not trust" in w for w in out["warnings"])  # doctor still says so
 
@@ -180,11 +182,11 @@ def test_an_excluded_trust_item_is_not_applied(project, no_orca, agents, capsys)
 def test_a_file_that_does_not_parse_is_left_alone_with_a_warning(project, no_orca, agents, capsys):
     claude_json().write_text("{broken")
     data = plan(capsys)
-    assert [t["id"] for t in data["trust"]] == ["trust-codex"]
+    assert [t["id"] for t in data["trust"]] == ["trust-codex", "trust-grok"]
     assert any("not valid JSON" in w for w in data["warnings"])
     out = apply(capsys, data["plan_id"])
     assert claude_json().read_text() == "{broken"
-    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex"]
+    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex", "trust-grok"]
 
 
 def test_orca_account_homes_are_trusted_too(project, fake_orca, agents, tmp_path, capsys):
@@ -236,7 +238,8 @@ def test_a_trust_failure_is_a_warning_and_the_rest_goes_on(project, no_orca, age
 
     monkeypatch.setattr(trust, "apply", failing)
     out = apply(capsys, plan(capsys)["plan_id"])
-    assert [(r["id"], r["ok"]) for r in out["data"]["trust"]] == [("trust-claude", False), ("trust-codex", True)]
+    assert [(r["id"], r["ok"]) for r in out["data"]["trust"]] == [
+        ("trust-claude", False), ("trust-codex", True), ("trust-grok", True)]
     assert any("trust claude failed: it cannot be written" in w for w in out["warnings"])
 
 

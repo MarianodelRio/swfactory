@@ -554,7 +554,7 @@ def test_doctor_warns_trust_and_permissions_only_for_configured_agents(project, 
     (project.root / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
 
     unconfigured = doctor(capsys)
-    assert set(unconfigured["trust"]) == {"claude", "codex"}
+    assert set(unconfigured["trust"]) == {"claude", "codex", "grok"}
     assert "antigravity" in unconfigured["permissions"]
     assert any("claude does not trust" in w for w in unconfigured["warnings"])
     assert any("skips permission prompts" in w for w in unconfigured["warnings"])

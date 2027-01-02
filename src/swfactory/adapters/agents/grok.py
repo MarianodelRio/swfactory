@@ -1,15 +1,19 @@
 """Grok Build (`grok`) provider adapter.
 
 Interactive only: `-p` / `--single` bills API credits, so launch arguments never include them.
-Hooks, trust, and `handle_event` are part 2.
+The global hook file is `hooks/swfactory.json` under `GROK_HOME` or `~/.grok`. Its commands do nothing
+unless `SWFACTORY_RUN` is set. There is no per-launch settings flag.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+import shlex
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -17,14 +21,18 @@ from typing import Any
 from urllib.parse import quote
 
 from swfactory.adapters.agents.base import (
+    HOOK_TIMEOUT,
     AgentProvider,
+    EventOutcome,
     Mcp,
     Settings,
+    TrustError,
     env_dir,
     is_number,
     text_limit_window,
 )
 from swfactory.core import clock, system
+from swfactory.core.output import redact_secrets
 from swfactory.domain.records import TaskSession
 
 # `grok models`: a bullet line, and the "Default model:" line above the list.
@@ -35,6 +43,17 @@ _LIMIT_MARKS = ("spending-limit", "rate-limit", "rate limit", "status 403")
 # The quota: `grok usage` answers only inside Grok, so it is read from the entry Grok logs when it fetches it.
 _BILLING = b"billing: fetched credits config"
 USAGE_TAIL_BYTES = 1 << 20  # the log only grows; its newest entries are at the end
+# The events the board reads. PreToolUse is only the design-approval guard (matcher `Bash`, which also
+# matches `run_terminal_command`); the rest carry session, tool, notification and stop facts.
+GROK_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "Notification", "Stop", "StopFailure", "SessionEnd",
+)
+TRUST_FILE = "trusted_folders.toml"
+ASK_REASON = "Approving or rejecting a design needs the person's explicit permission."
+_DESIGN = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
+_RUN_FIELDS = ("session_id", "transcript_path", "source", "tool_name", "tool_input",
+               "notification_type", "message", "last_assistant_message")
 
 _models_lock = threading.Lock()
 _cached_models: list[dict[str, Any]] | None = None
@@ -124,6 +143,148 @@ def _updates(folder: Path) -> list[Path]:
     return found
 
 
+def _quoted(value: str) -> str:
+    """A TOML basic string. JSON quoting is the same spelling."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _hook_command(program: list[str], event: str, windows: bool) -> str:
+    """The hook command: it runs `swfactory agent-event` only inside a swfactory run."""
+    argv = [*program, "agent-event", f"grok.{event}"]
+    if windows:
+        return f"if ($env:SWFACTORY_RUN) {{ {system.powershell(argv)} }}"
+    return f'if [ -n "$SWFACTORY_RUN" ]; then {shlex.join(argv)}; fi'
+
+
+def hook_text(program: list[str], windows: bool) -> str:
+    """The global hook file, redacted, with a trailing newline."""
+    hooks: dict[str, list[dict[str, Any]]] = {}
+    for event in GROK_EVENTS:
+        handler = {"type": "command", "command": _hook_command(program, event, windows), "timeout": HOOK_TIMEOUT}
+        entry: dict[str, Any] = {"hooks": [handler]}
+        if event == "PreToolUse":
+            entry = {"matcher": "Bash", **entry}
+        hooks[event] = [entry]
+    return redact_secrets(json.dumps({"hooks": hooks}, indent=2, ensure_ascii=False) + "\n")
+
+
+def _text(payload: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _tool_input(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    given = payload.get("tool_input")
+    if not isinstance(given, dict):
+        given = payload.get("toolInput")
+    return given if isinstance(given, dict) else None
+
+
+def _mapped(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Claude's snake_case keys from a Grok payload (camelCase, with those aliases when Grok sends them)."""
+    mapped: dict[str, Any] = {}
+    if (sid := _text(payload, "session_id", "sessionId")):
+        mapped["session_id"] = sid
+    if (path := _text(payload, "transcript_path", "transcriptPath")):
+        mapped["transcript_path"] = path
+    if (source := _text(payload, "source")):
+        mapped["source"] = source
+    if (tool := _text(payload, "tool_name", "toolName")):
+        mapped["tool_name"] = tool
+    if (given := _tool_input(payload)) is not None:
+        mapped["tool_input"] = given
+    if (kind := _text(payload, "notification_type", "notificationType")):
+        mapped["notification_type"] = kind
+    if (message := _text(payload, "message")):
+        mapped["message"] = message
+    if (last := _text(payload, "last_assistant_message", "lastAssistantMessage")):
+        mapped["last_assistant_message"] = last
+    return {key: mapped[key] for key in _RUN_FIELDS if key in mapped}
+
+
+def _command_text(payload: Mapping[str, Any]) -> str | None:
+    given = _tool_input(payload)
+    if given is None:
+        return None
+    command = given.get("command")
+    if not isinstance(command, str):
+        command = given.get("CommandLine")
+    return command if isinstance(command, str) else None
+
+
+def _folders(text: str | None, file: Path) -> dict[str, Any]:
+    try:
+        data = tomllib.loads(text or "")
+    except tomllib.TOMLDecodeError as exc:
+        raise TrustError(f"{file} is not valid TOML ({exc})") from exc
+    if not isinstance(data.get("folders", {}), dict):
+        raise TrustError(f"{file} has an unexpected shape")
+    return data
+
+
+def _folder_key(data: Mapping[str, Any], key: str) -> str | None:
+    folders = data.get("folders", {})
+    return next((name for name in folders if isinstance(name, str) and system.same_path(name, key)), None)
+
+
+def _already_trusted(data: Mapping[str, Any], key: str) -> bool:
+    found = _folder_key(data, key)
+    entry = data.get("folders", {}).get(found) if found is not None else None
+    return isinstance(entry, dict) and entry.get("trusted") is True
+
+
+def _set_trusted(body: str, found: str, file: Path, line_end: str) -> str:
+    spellings = {f"[folders.{_quoted(found)}]"}
+    if "'" not in found:
+        spellings.add(f"[folders.'{found}']")
+    lines = body.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) for spelling in spellings
+                  if line.strip().startswith(spelling) and line.strip()[len(spelling):].lstrip()[:1] in ("", "#")),
+                 None)
+    if start is None:
+        raise TrustError(f"{file} writes the folder {found} in a form that is not edited safely")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    level = next((i for i in range(start + 1, end) if re.match(r"\s*trusted\s*=", lines[i])), None)
+    if level is not None:
+        own = "\r\n" if lines[level].endswith("\r\n") else "\n" if lines[level].endswith("\n") else line_end
+        lines[level] = f"trusted = true{own}"
+    else:
+        if not lines[start].endswith("\n"):
+            lines[start] += line_end
+        lines.insert(start + 1, f"trusted = true{line_end}")
+    return "".join(lines)
+
+
+def set_grok_trust(text: str | None, key: str, file: Path) -> str | None:
+    """`text` (`trusted_folders.toml`) with `key` trusted, or None when it already is.
+
+    Only that folder's `trusted` flag changes. A missing table is appended; the rest of the file stays."""
+    data = _folders(text, file)
+    if _already_trusted(data, key):
+        return None
+    body = text or ""
+    line_end = "\r\n" if "\r\n" in body else "\n"
+    expected = copy.deepcopy(data)
+    found = _folder_key(data, key)
+    if found is None:
+        sep = ("" if body.endswith(("\n", "\r")) else line_end) + line_end if body.strip() else ""
+        new = f"{body}{sep}[folders.{_quoted(key)}]{line_end}trusted = true{line_end}"
+        name = key
+    else:
+        new = _set_trusted(body, found, file, line_end)
+        name = found
+    entry = expected.setdefault("folders", {}).setdefault(name, {})
+    if not isinstance(entry, dict):
+        raise TrustError(f"{file} has an unexpected value for the folder {name}")
+    entry["trusted"] = True
+    if _folders(new, file) != expected:
+        raise TrustError(f"{file} could not be edited safely")
+    return new
+
+
 class Grok(AgentProvider):
     """Grok Build (`grok`). The session id is chosen here; the program is interactive."""
 
@@ -136,6 +297,8 @@ class Grok(AgentProvider):
     supports_effort = True
     supports_prompt_file = True
     usage_source = "log"
+    trust_id = "trust-grok"
+    answers_without_run = ("PreToolUse",)  # the design-approval guard answers even when the run is already gone
 
     def home_dir(self, home: Path) -> Path:
         return env_dir("GROK_HOME") or home / ".grok"
@@ -150,7 +313,7 @@ class Grok(AgentProvider):
         options = ["--model", model] if model else []
         options += ["--reasoning-effort", effort] if effort else []
         if cwd is not None:
-            options += ["--cwd", str(cwd)]
+            options += ["--cwd", str(cwd), "--trust"]
         return options
 
     def _prompt(self, prompt: str, prompt_file: str | None) -> list[str]:
@@ -168,6 +331,74 @@ class Grok(AgentProvider):
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
                     mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
         return ["--resume", session_id, *self._options(model, effort, cwd), *self._prompt(prompt, prompt_file)]
+
+    def _hook_file(self, home: Path | None) -> Path:
+        return self.home_dir(home or Path.home()) / "hooks" / "swfactory.json"
+
+    def install_hooks(self, program: list[str], windows: bool, *, home: Path | None = None) -> Path | None:
+        path = self._hook_file(home)
+        text = hook_text(program, windows)
+        try:
+            current = path.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        if current == text:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        system.write_atomic(path, text)
+        return path
+
+    def prepare_launch(self, state: Path, program: list[str], windows: bool) -> None:
+        self.install_hooks(program, windows)
+
+    def hook_status(self, program: list[str], windows: bool, *, home: Path | None = None) -> dict[str, Any]:
+        path = self._hook_file(home)
+        try:
+            current = path.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        return {"path": str(path), "present": current is not None, "current": current == hook_text(program, windows)}
+
+    def handle_event(self, event: str, payload: dict[str, Any],
+                     *, current_state: str | None = None,
+                     transcript_path: str | None = None) -> EventOutcome:
+        mapped = _mapped(payload)
+        if event == "StopFailure":
+            error = _text(payload, "error") or ""
+            details = _text(payload, "error_details", "errorDetails") or ""
+            blob = f"{error}\n{details}\n{mapped.get('last_assistant_message', '')}".lower()
+            if error != "rate_limit" and any(mark in blob for mark in _LIMIT_MARKS):
+                error = "rate_limit"
+            failure: dict[str, Any] = {key: mapped[key] for key in ("session_id", "transcript_path") if key in mapped}
+            failure["error"] = error or "unknown"
+            shown = details or mapped.get("last_assistant_message")
+            if isinstance(shown, str) and shown:
+                failure["last_assistant_message"] = shown
+            return EventOutcome(record=("StopFailure", failure))
+        if event == "PreToolUse":
+            command = _command_text(payload)
+            if command and _DESIGN.search(command):
+                kept: dict[str, Any] = {key: mapped[key] for key in ("session_id", "transcript_path") if key in mapped}
+                return EventOutcome(response={"decision": "ask", "reason": ASK_REASON},
+                                    record=("PermissionRequest", kept))
+        return EventOutcome(record=(event, mapped))
+
+    def trust_files(self, account_homes: list[str]) -> list[Path]:
+        homes = [self.home_dir(Path.home()), *(Path(h) for h in account_homes if h)]
+        return list(dict.fromkeys(home / TRUST_FILE for home in homes))
+
+    def trust_key(self, main: Path) -> str:
+        try:
+            return str(main.resolve())
+        except OSError:
+            return str(main)
+
+    def edit_trust(self, text: str | None, key: str, file: Path) -> str | None:
+        return set_grok_trust(text, key, file)
+
+    def trust_fix_hint(self, main: Path) -> str:
+        file = self.home_dir(Path.home()) / TRUST_FILE
+        return (f"run /factory-init, or add [folders.{_quoted(self.trust_key(main))}] trusted = true to {file}")
 
     def session_files(self, home: Path, workspace: Path, registered: Sequence[TaskSession],
                       gaps: list[str], *, folders: list[Path] | None = None,

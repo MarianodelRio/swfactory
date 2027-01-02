@@ -46,12 +46,12 @@ def test_launch_and_resume_are_interactive(tmp_path: Path, monkeypatch: pytest.M
     launched = launch_argv("grok", "go", "grok-4.7", "high", "sid-1", cwd=tmp_path)
     assert launched == [
         "grok", "-s", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "high",
-        "--cwd", str(tmp_path), "--", "go",
+        "--cwd", str(tmp_path), "--trust", "--", "go",
     ]
     resumed = resume_argv("grok", "sid-1", "continue", "grok-4.7", "low", str(tmp_path))
     assert resumed == [
         "grok", "--resume", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "low",
-        "--cwd", str(tmp_path), "--", "continue",
+        "--cwd", str(tmp_path), "--trust", "--", "continue",
     ]
     filed = grok_adapter.Grok().launch_args("ignored", None, None, "sid-1", prompt_file=str(tmp_path / "p.md"))
     assert filed[-2:] == ["--prompt-file", str(tmp_path / "p.md")]
@@ -74,6 +74,7 @@ def test_a_long_prompt_is_passed_as_a_file(tmp_path: Path) -> None:
     argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
     side = (state / "runs" / f"{run['id']}.prompt.md").resolve()
     assert "--prompt-file" in argv and argv[argv.index("--prompt-file") + 1] == str(side)
+    assert "--trust" in argv and "--cwd" in argv
     assert "--" not in argv and not set(argv) & set(HEADLESS)
     assert "do the work" not in " ".join(argv)
     assert "do the work" in side.read_text(encoding="utf-8")
@@ -205,3 +206,161 @@ def test_quota_is_unknown_without_a_current_billing_entry(tmp_path: Path, monkey
     assert provider.local_usage(tmp_path) is None  # the period already ended
     log.write_text(_billing("9", (datetime.now(UTC) + timedelta(days=1)).isoformat()) + "\n", encoding="utf-8")
     assert provider.local_usage(tmp_path) is None  # not a number
+
+
+HOOK_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "Notification", "Stop", "StopFailure", "SessionEnd",
+)
+DESIGN = "swfactory design approve 12"
+
+
+def _grok_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> grok_adapter.Grok:
+    monkeypatch.setenv("GROK_HOME", str(home))
+    return grok_adapter.Grok()
+
+
+def test_launch_trusts_the_workspace_it_is_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SWFACTORY_GROK", raising=False)
+    launched = launch_argv("grok", "go", None, None, "sid-1", cwd=tmp_path)
+    assert launched[launched.index("--cwd") + 1] == str(tmp_path)
+    assert "--trust" in launched
+    assert launch_argv("grok", "go", None, None, "sid-1").count("--trust") == 0
+    resumed = resume_argv("grok", "sid-1", "continue", None, None, str(tmp_path))
+    assert "--trust" in resumed and "--cwd" in resumed
+
+
+def test_hook_file_guards_the_run_and_is_rewritten_only_when_it_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swfactory.adapters.agents.base import HOOK_TIMEOUT
+    from swfactory.core import system
+
+    provider = _grok_home(monkeypatch, tmp_path)
+    program = ["/opt/my tools/swfactory"]
+    writes: list[Path] = []
+    real = system.write_atomic
+
+    def spy(path: Path, text: str, **kwargs: object) -> None:
+        writes.append(path)
+        real(path, text, **kwargs)
+
+    monkeypatch.setattr(system, "write_atomic", spy)
+    provider.prepare_launch(tmp_path / "state", program, False)
+    path = tmp_path / "hooks" / "swfactory.json"
+    body = json.loads(path.read_text(encoding="utf-8"))
+    assert tuple(body["hooks"]) == HOOK_EVENTS
+    start = body["hooks"]["SessionStart"][0]["hooks"][0]
+    assert start == {
+        "type": "command",
+        "command": 'if [ -n "$SWFACTORY_RUN" ]; then \'/opt/my tools/swfactory\' agent-event grok.SessionStart; fi',
+        "timeout": HOOK_TIMEOUT,
+    }
+    assert body["hooks"]["PreToolUse"][0]["matcher"] == "Bash"
+    assert "grok.PreToolUse" in body["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    provider.prepare_launch(tmp_path / "state", program, False)
+    assert writes == [path]
+    provider.prepare_launch(tmp_path / "state", ["C:\\Program Files\\swfactory.exe"], True)
+    windows = json.loads(path.read_text(encoding="utf-8"))
+    command = windows["hooks"]["Stop"][0]["hooks"][0]["command"]
+    assert command.startswith("if ($env:SWFACTORY_RUN) { ")
+    assert "grok.Stop" in command and command.endswith(" }")
+    assert len(writes) == 2
+    status = provider.hook_status(program, False)
+    assert status == {"path": str(path), "present": True, "current": False}
+    assert provider.hook_status(["C:\\Program Files\\swfactory.exe"], True)["current"] is True
+
+
+def test_handle_event_maps_each_event_and_the_states_that_need_a_person(tmp_path: Path) -> None:
+    provider = grok_adapter.Grok()
+    run = make_run(tmp_path, tmp_path, "grok")
+
+    def apply(event: str, payload: dict[str, object]) -> dict[str, object]:
+        outcome = provider.handle_event(event, payload)
+        assert outcome.record is not None
+        runs.record_event(tmp_path, run["id"], outcome.record[0], outcome.record[1])
+        return outcome.record[1]
+
+    session = apply("SessionStart", {"sessionId": "sid-9", "transcriptPath": "/t/updates.jsonl", "source": "load"})
+    assert session == {"session_id": "sid-9", "transcript_path": "/t/updates.jsonl", "source": "load"}
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "starting"
+    apply("UserPromptSubmit", {"session_id": "sid-9"})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "working"
+    tool = apply("PostToolUse", {"toolName": "run_terminal_command", "session_id": "sid-9"})
+    assert tool["tool_name"] == "run_terminal_command"
+    asked = provider.handle_event("PreToolUse", {
+        "tool_name": "run_terminal_command", "tool_input": {"command": DESIGN}, "session_id": "sid-9",
+    })
+    assert asked.response == {
+        "decision": "ask",
+        "reason": "Approving or rejecting a design needs the person's explicit permission.",
+    }
+    assert asked.record is not None and asked.record[0] == "PermissionRequest"
+    runs.record_event(tmp_path, run["id"], *asked.record)
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "waiting"
+    ordinary = provider.handle_event("PreToolUse", {"tool_name": "read_file", "tool_input": {"path": "a"}})
+    assert ordinary.response is None and ordinary.record is not None and ordinary.record[0] == "PreToolUse"
+    note = apply("Notification", {"notificationType": "permission_prompt", "message": "Allow this command?"})
+    assert note["notification_type"] == "permission_prompt" and note["message"] == "Allow this command?"
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "waiting"
+    stopped = apply("Stop", {"lastAssistantMessage": "The change is ready."})
+    assert stopped["last_assistant_message"] == "The change is ready."
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "idle"
+    failed = apply("StopFailure", {
+        "error": "rate_limit", "errorDetails": SPENDING_LIMIT, "session_id": "sid-9",
+    })
+    assert failed["error"] == "rate_limit" and failed["last_assistant_message"] == SPENDING_LIMIT
+    limited = runs.read(tmp_path, run["id"])
+    assert limited["agent_state"] == "limited" and limited["error"] == "rate_limit"
+    assert provider.limit_window(str(limited["last_message"]), datetime(2027, 1, 2, tzinfo=UTC), None) == "session"
+    apply("SessionEnd", {"session_id": "sid-9"})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "limited"  # a limit outlives the session end
+    apply("UserPromptSubmit", {"session_id": "sid-9"})
+    idle = apply("Notification", {"notification_type": "idle_prompt", "message": "idle"})
+    assert idle["notification_type"] == "idle_prompt"
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "idle"
+    assert "PreToolUse" in provider.answers_without_run
+
+
+def test_trust_edit_is_idempotent_and_keeps_the_rest(tmp_path: Path) -> None:
+    import tomllib
+
+    provider = grok_adapter.Grok()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    key = provider.trust_key(repo)
+    other = tmp_path / "other"
+    original = (
+        f"[folders.\"{other}\"]\n"
+        "trusted = true\n"
+        "decided_at = 5\n"
+    )
+    file = tmp_path / "trusted_folders.toml"
+    edited = provider.edit_trust(original, key, file)
+    assert edited is not None
+    parsed = tomllib.loads(edited)
+    assert parsed["folders"][str(other)] == {"trusted": True, "decided_at": 5}
+    assert parsed["folders"][key] == {"trusted": True}
+    assert provider.edit_trust(edited, key, file) is None
+    assert "trusted_folders.toml" in provider.trust_fix_hint(repo)
+    assert provider.trust_files([]) == [Path.home() / ".grok" / "trusted_folders.toml"]
+
+
+def test_doctor_reports_the_hook_file(repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from swfactory.adapters.agents.commands import swfactory_program
+    from swfactory.app.init import init, trust
+    from swfactory.core import system
+
+    monkeypatch.chdir(repo.root)
+    home = tmp_path / "grok-home"
+    provider = _grok_home(monkeypatch, home)
+    monkeypatch.setattr(trust, "which", lambda name: "/bin/grok" if name == "grok" else None)
+    missing = init.doctor(repo.root, repo.root)
+    assert missing["hooks"]["grok"]["present"] is False
+    assert missing["hooks"]["grok"]["current"] is False
+    assert any("hook file" in warning for warning in missing["warnings"])
+    provider.install_hooks(swfactory_program(), system.WINDOWS, home=home)
+    found = init.doctor(repo.root, repo.root)
+    assert found["hooks"]["grok"]["present"] is True
+    assert found["hooks"]["grok"]["current"] is True
+    assert not any("hook file" in warning for warning in found["warnings"])
