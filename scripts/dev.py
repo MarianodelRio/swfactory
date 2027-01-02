@@ -5,7 +5,8 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
 
     uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
         [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
-    uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity] [--model M] [--read-only] [--brief FILE]
+    uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity|grok] [--model M]
+        [--read-only] [--brief FILE]
     uv run scripts/dev.py read <worktree> [--lines N]
     uv run scripts/dev.py rebase <worktree>
     uv run scripts/dev.py clean <worktree> [--force]
@@ -22,10 +23,11 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
     [worker]
       opener       = "terminal" | "orca"      (default: "terminal")
       worktrees    = "../<repo>-worktrees"    (for opener = "terminal")
-      agent        = "claude" | "codex" | "antigravity"
+      agent        = "claude" | "codex" | "antigravity" | "grok"
       model        = "<model-id>"
       orca         = "<path-to-orca>"         (default: "orca")
       agy_settings = "<path-to-json>"         (optional Antigravity settings template)
+      grok_rules   = "<path-to-json>"         (optional Grok deny rules, {"deny": [...]})
     [git]
       trailers     = ["Co-Authored-By: ..."]  (extra commit trailers for `pr`)
     [queue]
@@ -51,7 +53,7 @@ from pathlib import Path
 from typing import Any
 
 BRANCH_TYPES = ("feat", "fix", "docs", "test", "chore", "refactor", "perf")
-AGENTS = ("claude", "codex", "antigravity")
+AGENTS = ("claude", "codex", "antigravity", "grok")
 CHANGELOG_SECTIONS = ("Added", "Changed", "Fixed", "Removed")
 FRAGMENT_RE = re.compile(r"^(.+)\.(added|changed|fixed|removed)\.md$", re.IGNORECASE)
 ASSIGNMENT_PROMPT = "Read .dev/assignment.md and carry out the assignment."
@@ -289,6 +291,23 @@ def _load_agy_settings(wt_path: Path, main_root: Path, worker_cfg: dict[str, Any
     return json.dumps(expanded)
 
 
+def _grok_deny_rules(wt_path: Path, main_root: Path, worker_cfg: dict[str, Any], read_only: bool) -> list[str]:
+    """Grok's `--deny` rules for a worker: the repo's defaults, the person's own file if set, and in read-only
+    mode no edit in the worktree. Grok has no settings flag, so the rules go on the command line."""
+    default = main_root / "scripts" / "dev" / "grok-rules.json"
+    if not default.is_file():
+        default = Path(__file__).resolve().parent / "dev" / "grok-rules.json"
+    files = [default] + ([Path(str(worker_cfg["grok_rules"])).expanduser()] if worker_cfg.get("grok_rules") else [])
+    rules: list[str] = []
+    for path in files:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            rules += data.get("deny", []) + (data.get("read_only_deny", []) if read_only else [])
+    home, wt = str(Path.home()), str(wt_path.resolve())
+    expanded = (rule.replace("{HOME}", home).replace("{WORKTREE}", wt) for rule in rules)
+    return list(dict.fromkeys(expanded))
+
+
 def _build_agent_command(
     agent: str,
     model: str | None,
@@ -310,6 +329,13 @@ def _build_agent_command(
             cmd.extend(["--settings", settings])
         cmd.extend(["--prompt-interactive", ASSIGNMENT_PROMPT])
         return cmd
+    if agent == "grok":  # interactive only: `grok -p` bills API credits, not the person's subscription
+        cmd = ["grok", "--cwd", str(wt_path.resolve()), "--trust", "--always-approve"]
+        if model:
+            cmd.extend(["--model", model])
+        for rule in _grok_deny_rules(wt_path, main_root, worker_cfg, read_only):
+            cmd.extend(["--deny", rule])
+        return [*cmd, "--", ASSIGNMENT_PROMPT]
     raise ValueError(f"Unsupported agent: {agent}")
 
 
@@ -1457,7 +1483,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("worktree", help="Path to the worker worktree")
     p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
     p_launch.add_argument("--model", help="Model name/id")
-    p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity)")
+    p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity, Grok)")
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
     p_launch.set_defaults(func=cmd_launch)
 

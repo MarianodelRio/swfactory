@@ -121,6 +121,11 @@ What reviews of worker changes keep finding, besides the checks of `dev-review`:
 personal: the default worker agent and model, how a worker is opened, how many run at once and
 where worktrees go. Nothing personal goes into the repository.
 
+A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Antigravity and Grok run
+with deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`) and a `--read-only`
+mode for research and reviews. Grok always runs interactively: `grok -p` bills API credits, not the
+person's subscription.
+
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,

@@ -6,7 +6,7 @@
 opener = "terminal"
 # Directory for git worktrees when opener = "terminal" (default: ../<repo>-worktrees).
 # worktrees = "../swfactory-worktrees"
-# Default worker agent: "claude", "codex", or "antigravity".
+# Default worker agent: "claude", "codex", "antigravity" or "grok".
 agent = "claude"
 # Default model passed to the worker agent (optional).
 # model = "your-model-id"
@@ -14,6 +14,8 @@ agent = "claude"
 # orca = "/path/to/orca"
 # Optional JSON settings template for Antigravity (trustedWorkspaces is filled per worktree).
 # agy_settings = "/path/to/agy-settings.json"
+# Optional extra Grok deny rules, added to scripts/dev/grok-rules.json: {"deny": ["Read(/private/**)"]}.
+# grok_rules = "/path/to/grok-rules.json"
 
 [git]
 # Extra commit trailer lines added by `dev.py pr` (in addition to --assisted-by).
