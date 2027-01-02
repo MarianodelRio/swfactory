@@ -691,6 +691,33 @@ global.Notification = { permission: "default", requestPermission: () => promise 
 toggleNotify();
 if (!caught) throw new Error("a refused permission request is left unhandled");
 """),
+    ("tabs_follow_arrow_keys", """
+const els = {};
+document.getElementById = (id) => els[id] || (els[id] = new Element("div"));
+let focused = "";
+for (const view of ["planning", "development"]) {
+  const tab = document.getElementById("tab-" + view);
+  tab.dataset = { view };
+  tab.focus = () => { focused = view; };
+}
+window.scrollTo = () => {};
+planningView = developmentView = () => new Element("div");
+flipCards = () => {}; tick = () => {};
+data = { repo: "r", tasks: [], changes: [], ideas: [], counts: {}, providers: { installed: [] } };
+ui.view = "planning";
+for (const [key, want] of [["ArrowRight", "development"], ["ArrowRight", "planning"],
+    ["ArrowLeft", "development"], ["Home", "planning"], ["End", "development"]]) {
+  focused = "";
+  tabKeydown({ key, target: els["tab-" + ui.view], preventDefault: () => {} });
+  renderNow();
+  if (ui.view !== want || focused !== want) throw new Error(key + " went to " + ui.view);
+  for (const view of ["planning", "development"]) {
+    const attrs = els["tab-" + view].attrs;
+    if (attrs.tabindex !== (view === want ? "0" : "-1")) throw new Error(key + ": wrong tabindex on " + view);
+    if (attrs["aria-selected"] !== String(view === want)) throw new Error(key + ": wrong aria-selected on " + view);
+  }
+}
+"""),
 ]
 
 
@@ -820,3 +847,10 @@ def test_a_snapshot_with_a_placeholder_in_a_text_is_still_valid_json() -> None:
     line = next(line for line in html.splitlines() if line.startswith("const EMBEDDED = "))
     parsed = json.loads(line.removeprefix("const EMBEDDED = ").rstrip(";"))
     assert parsed == {"note": "see __BOARD_TOKEN__ in core.js"}
+
+@pytest.mark.integration
+def test_arrow_home_and_end_keys_move_between_the_tabs(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["tabs_follow_arrow_keys"]
+    assert err is None, err
