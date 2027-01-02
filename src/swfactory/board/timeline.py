@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory.board import audit as board_audit
+from swfactory.core import system
 from swfactory.core.languages import Said, say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.store.state import TaskStore
+
+_timeline_lock = threading.Lock()
+# (state dir, task id) -> (events.jsonl stamp, masked timeline). The directory is part of the key
+# so two repos that reuse a task id do not share a result when the stamp happens to match.
+_timeline_cache: dict[tuple[str, str], tuple[tuple[int, int] | None, dict[str, Any]]] = {}
 
 TIMELINE_EVENT_LIMIT = 500
 _TIMELINE_SKIP = frozenset({
@@ -309,24 +316,47 @@ def _build_rounds(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rounds
 
 
-def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
-    """A task's history as rounds of masked one-line steps, for `GET /api/timeline`."""
-    task_id = task_id.strip()
-    if not task_id:
-        raise FactoryError("invalid_task_id", "'task' is required", EXIT_USAGE)
-    if TaskStore(state_dir).read_task(task_id) is None:
-        raise FactoryError("task_not_found", f"no task '{task_id}'", EXIT_PRECONDITION)
-    path = state_dir / f"{task_id}.events.jsonl"
+def _redact(value: Any) -> Any:
+    """Mask secrets in strings, walking the value. Avoids a JSON dump/parse of the whole timeline."""
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {key: _redact(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    return value
+
+
+def _tail_event_lines(path: Path) -> tuple[list[str], bool]:
+    """The last `TIMELINE_EVENT_LIMIT` non-blank lines, oldest first, and whether older lines exist.
+
+    Stops once one extra line proves the file is longer, so a multi-MB prefix is not read. A line
+    that is not valid UTF-8 is skipped, the same as a line that is not JSON."""
+    kept: list[str] = []
+    truncated = False
+    try:
+        for raw in system.iter_tail_lines(path):
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeError:
+                continue
+            if not text.strip():
+                continue
+            if len(kept) == TIMELINE_EVENT_LIMIT:
+                truncated = True
+                break
+            kept.append(text)
+    except OSError:
+        return [], False
+    kept.reverse()
+    return kept, truncated
+
+
+def _timeline_from(path: Path) -> dict[str, Any]:
     truncated = False
     entries: list[dict[str, Any]] = []
     if path.is_file():
-        try:
-            lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
-        except (OSError, UnicodeError):
-            lines = []
-        if len(lines) > TIMELINE_EVENT_LIMIT:
-            lines = lines[-TIMELINE_EVENT_LIMIT:]
-            truncated = True
+        lines, truncated = _tail_event_lines(path)
         for line in lines:
             try:
                 parsed = json.loads(line)
@@ -339,5 +369,27 @@ def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
         notice = say("Older events not shown")
         result["notice"] = notice["text"]
         result["notice_msg"] = notice["msg"]
-    masked: dict[str, Any] = json.loads(redact_secrets(json.dumps(result)))
+    masked: dict[str, Any] = _redact(result)
     return masked
+
+
+def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
+    """A task's history as rounds of masked one-line steps, for `GET /api/timeline`.
+
+    Cached by `(state dir, task id, events.jsonl stamp)`. The events file is tail-read."""
+    task_id = task_id.strip()
+    if not task_id:
+        raise FactoryError("invalid_task_id", "'task' is required", EXIT_USAGE)
+    if TaskStore(state_dir).read_task(task_id) is None:
+        raise FactoryError("task_not_found", f"no task '{task_id}'", EXIT_PRECONDITION)
+    path = state_dir / f"{task_id}.events.jsonl"
+    stamp = system.file_stamp(path)
+    key = (str(state_dir), task_id)
+    with _timeline_lock:
+        hit = _timeline_cache.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+    result = _timeline_from(path)
+    with _timeline_lock:
+        _timeline_cache[key] = (stamp, result)
+    return result

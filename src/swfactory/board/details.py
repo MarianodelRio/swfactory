@@ -3,32 +3,50 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
 from swfactory.app.agents import tokens
 from swfactory.app.design import design
 from swfactory.app.task_context import Context
+from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, redact_secrets
 from swfactory.domain import design_model, design_parse
 from swfactory.store import designs
 from swfactory.store.state import TaskStore
 
+_design_lock = threading.Lock()
+# folder path -> (design.md stamp, masked reader payload), like `board/changes.py`'s stamp cache.
+_design_cache: dict[str, tuple[tuple[int, int] | None, dict[str, Any]]] = {}
+
 
 def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
-    """A change's `design.md`, masked, for the page's design reader."""
+    """A change's `design.md`, masked, for the page's design reader.
+
+    Cached by `(folder, design.md stamp)` so opening the same design again does not re-read or
+    re-parse it. A missing file is not cached."""
     change_id = design.full_id(change_id)
     folder = designs.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
     path = folder / "design.md" if folder else None
     if folder is None or path is None or not path.exists():
         raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
+    stamp = system.file_stamp(path)
+    key = str(folder)
+    with _design_lock:
+        hit = _design_cache.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
     meta = designs.read_change_meta(folder)
     text = meta.text or ""
     title = design_parse.TITLE.search(text)
-    return {"id": change_id, "title": redact_secrets(title.group(1).strip()) if title else change_id,
-            "markdown": redact_secrets(text),
-            "digest": meta.digest,  # what `approve` compares with
-            "summary": design_summary(text)}
+    result = {"id": change_id, "title": redact_secrets(title.group(1).strip()) if title else change_id,
+              "markdown": redact_secrets(text),
+              "digest": meta.digest,  # what `approve` compares with
+              "summary": design_summary(text)}
+    with _design_lock:
+        _design_cache[key] = (stamp, result)
+    return result
 
 
 def _line(value: Any, limit: int) -> str:
