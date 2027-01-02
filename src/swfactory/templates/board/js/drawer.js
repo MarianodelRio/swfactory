@@ -104,7 +104,11 @@ function ideaDrawer(idea) {
       h("span", { class: "meta" }, origin.agent ? [avatar(origin.agent), agentName(origin.agent)] : origin.task ? null : tr("You"),
         h("span", { title: fmtDateTime(idea.created_at) }, when(idea.created_at))),
       origin.task ? h("button", { class: "chip mono", type: "button", onclick: () => openTask(origin.task) }, origin.task) : null,
-      origin.file ? h("button", { class: "chip mono", type: "button", title: tr("Copy"), onclick: () => copy(origin.file) }, origin.file) : null),
+      origin.file ? h("button", { class: "chip mono", type: "button", title: tr("Copy"), onclick: () => copy(origin.file) }, origin.file) : null,
+      (() => {
+        const rid = findTeamRun("idea", idea.id, "designer", idea.agent && idea.agent.run_id);
+        return rid ? button(tr("Open in Team"), { cls: "sm ghost", key: "team-idea:" + idea.id, onclick: () => openInTeam(rid) }) : null;
+      })()),
     h("div", { class: "idea-full" }, idea.text),
     actions ? h("div", { class: "idea-actions" }, actions) : null);
 }
@@ -244,12 +248,17 @@ function tokensSection(task) {
 function agentsSection(task) {
   const agents = (task.runs || []).filter((r) => r.kind !== "subagent");
   if (!agents.length) return null;
+  const lastLead = agents.filter((r) => r.role === "lead").slice(-1)[0];
   return h("div", { class: "sec" }, h("h3", {}, tr("Agents")), h("div", { class: "agent-list" }, agents.map((r) => {
     const verifying = Boolean(task.verify_lock && r.role === "lead" && r.state === "idle");
     const stateLabel = verifying
       ? (task.verify_lock.state === "queued" ? tr("waiting for local checks") : tr("running local checks"))
       : AGENT_STATES[r.state] || r.state;
     const tone = verifying ? "blue" : agentTone(r.state);
+    const rawId = r.id || r.run;
+    const teamRunId = r === lastLead
+      ? findTeamRun("task", task.id, "lead", rawId)
+      : (r.role === "reviewer" ? findTeamRun("task", task.id, "reviewer", rawId) : null);
     return h("div", { class: "agent-card" },
       h("div", { class: "agent-top" },
         avatar(r.provider, { role: r.role ? trRole(r.role) : "" }),
@@ -260,7 +269,8 @@ function agentsSection(task) {
           h("div", { class: "agent-meta" },
             h("span", { class: `st ${tone}`, style: "font-size:12px" },
               h("i", { class: "dot", style: `background:${toneColor(tone)}` }), stateLabel),
-            r.since ? ["· ", tr("started"), " ", when(r.since)] : null))),
+            r.since ? ["· ", tr("started"), " ", when(r.since)] : null)),
+        teamRunId ? button(tr("Open in Team"), { cls: "sm ghost", key: "team-agent:" + teamRunId, onclick: () => openInTeam(teamRunId) }) : null),
       r.detail && ["waiting", "asking", "limited", "error", "setup_failed"].includes(r.state)
         ? h("div", { class: "dim ell", style: "font-size:12px", title: r.detail }, r.detail) : null);
   })));

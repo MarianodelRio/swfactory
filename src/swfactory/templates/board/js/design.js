@@ -67,12 +67,17 @@ function changeDrawer(change) {
   const fromTask = ui.drawer && ui.drawer.fromTask ? taskOf(ui.drawer.fromTask) : null;
   const ownTasks = (change.tasks || []).map(taskOf).filter(Boolean);
   const merged = ownTasks.filter((t) => t.state === "done").length;
-  const metaBar = (change.group || ownTasks.length) ? h("div", { class: "d-meta" },
+  const designerRunId = findTeamRun("change", change.id, "designer", null)
+    || (change.idea ? findTeamRun("idea", change.idea, "designer", null) : null)
+    || (change.agent && change.agent.run_id)
+    || null;
+  const metaBar = (change.group || ownTasks.length || designerRunId) ? h("div", { class: "d-meta" },
     change.group ? h("span", { class: "tag" }, change.group) : null,
     ownTasks.length ? h("span", { class: "faint num" }, tr("{merged}/{total} merged", { merged, total: ownTasks.length })) : null,
     ownTasks.map((t) => h("button", { class: "chip", type: "button", onclick: () => openTask(t.id) },
       h("i", { class: "dot", style: `background:${toneColor(cardTone(t.card))}` }),
-      h("span", { class: "mono" }, shortId(t.id))))) : null;
+      h("span", { class: "mono" }, shortId(t.id)))),
+    designerRunId ? button(tr("Open in Team"), { cls: "sm ghost", key: "team-change:" + change.id, onclick: () => openInTeam(designerRunId) }) : null) : null;
   return h("div", { class: "d-in" },
     h("div", { class: "d-top" },
       fromTask ? button(tr("← Back"), { cls: "sm ghost", style: "margin-left:0", onclick: () => openTask(fromTask.id) }) : null,

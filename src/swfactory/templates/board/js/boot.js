@@ -1,7 +1,13 @@
 // --- Render, routing and polling --------------------------------------------------------------------
-function switchView(view) { ui.view = view; setHash(); render(); window.scrollTo(0, 0); }
+function switchView(view) {
+  ui.view = view;
+  setHash();
+  render();
+  window.scrollTo(0, 0);
+  if (view === "team" && ui.teamRun && !EMBEDDED) fetchTeamRun(ui.teamRun);
+}
 function setHash() {
-  const hash = ui.drawer ? ui.drawer.id : ui.view;
+  const hash = ui.drawer ? ui.drawer.id : (ui.view === "team" ? teamHash() : ui.view);
   if (location.hash.slice(1) !== hash) history.replaceState(null, "", "#" + hash);
 }
 // What the page shows of a value: without the moments and counters that change on every read and are
@@ -99,13 +105,15 @@ function renderNow() {
     $("activity").hidden = !(data && data.pilot);
     if ($("activity").hidden && activityOpen) setActivityOpen(false);
   }
-  for (const view of ["planning", "development"]) {
+  for (const view of TAB_VIEWS) {
     if ($("tab-" + view)) {
       $("tab-"+view).setAttribute("aria-selected", String(ui.view===view));
       $("tab-"+view).setAttribute("tabindex", ui.view===view ? "0" : "-1");
     }
     if ($("count-" + view)) {
-      const n = (data.counts || {})[view] || 0;
+      const n = view === "team"
+        ? ((data.counts && data.counts.team !== undefined) ? data.counts.team : teamRosterRuns().filter((r) => r.attention).length)
+        : ((data.counts || {})[view] || 0);
       $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
       $("count-" + view).className = "count attn";
     }
@@ -120,7 +128,19 @@ function renderNow() {
   renderedDevOrder = nextDevOrder;
   flipCards($("main"), shouldFlip, () =>
     keepingFocus($("main"), () => $("main").replaceChildren(
-      ui.view === "planning" ? planningView() : developmentView())));
+      ui.view === "planning" ? planningView() : ui.view === "development" ? developmentView() : teamView())));
+  if (ui.view === "team" && ui.teamFocus) {
+    const want = ui.teamFocus;
+    ui.teamFocus = null;
+    if (want === "detail" && $("team-detail-heading")) $("team-detail-heading").focus({ preventScroll: true });
+    else if (want.startsWith("list:")) {
+      const target = [...$("main").querySelectorAll("[data-key]")].find((el) => el.dataset.key === "team-run:" + want.slice(5));
+      if (target) target.focus({ preventScroll: true });
+      else if ($("team-heading")) $("team-heading").focus({ preventScroll: true });
+    } else if ($("team-heading")) {
+      $("team-heading").focus({ preventScroll: true });
+    }
+  }
   if (ui.drawer) renderDrawer();
   if (configOpen) renderConfig();
   tick();
@@ -128,6 +148,7 @@ function renderNow() {
 function syncSearchBar() {
   const bar = $("search-bar"), input = $("search");
   if (!bar || !input) return;
+  if (ui.view === "team") { bar.hidden = true; return; }
   const active = Boolean(ui.query.trim()) || document.activeElement === input;
   bar.hidden = !active;
   syncSearchIcons();
@@ -248,7 +269,9 @@ async function fetchBoard() {
       headers: etag ? { "If-None-Match": etag } : {} });
     if (reply.status === 304) {  // nothing changed: nothing to parse or render
       if (failing) banner(data);
-      failing = false; tick(); return;
+      failing = false; tick();
+      if (ui.view === "team" && ui.teamRun) fetchTeamRun(ui.teamRun);
+      return;
     }
     let parsed = null;
     try { parsed = JSON.parse(await reply.text()); } catch (e) { parsed = null; }
@@ -259,6 +282,7 @@ async function fetchBoard() {
     use(parsed);
     if (first) route();  // the link's #id, even when the polls before this one failed
     if (key !== lastKey) { lastKey = key; render(); } else tick();
+    if (ui.view === "team" && ui.teamRun) fetchTeamRun(ui.teamRun);
   } catch (error) {
     failing = true; etag = ""; tick();
     $("banner").hidden = false;
@@ -270,6 +294,7 @@ async function fetchBoard() {
 const working = () => Boolean(data) && ((data.pilot && data.pilot.mode !== "copilot" && !data.pilot.paused)
   || (data.ideas || []).some((i) => i.state === "designing")
   || Boolean(data.analysis && data.analysis.agent && data.analysis.agent.active)
+  || teamRosterRuns().some((r) => r.liveness === "alive" && (r.state === "starting" || r.state === "working"))
   || data.tasks.some((t) =>
   waitsForMerge(t)  // a merge on GitHub shows within seconds
   || (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
@@ -292,6 +317,20 @@ function route() {
   let wanted = "";
   try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (e) { wanted = ""; }
   if (wanted === "planning" || wanted === "development") { ui.view = wanted; return; }
+  if (wanted === "team") { ui.view = "team"; ui.teamRun = null; ui.teamDirectorNew = false; return; }
+  if (wanted === "team/director") {
+    ui.view = "team";
+    const existing = teamRosterRuns().find((r) => r.role === "director");
+    if (existing) { ui.teamRun = existing.id; ui.teamDirectorNew = false; fetchTeamRun(existing.id); }
+    else { ui.teamRun = null; ui.teamDirectorNew = true; }
+    return;
+  }
+  if (wanted.startsWith("team/")) {
+    const runId = wanted.slice(5);
+    ui.view = "team"; ui.teamRun = runId; ui.teamDirectorNew = false;
+    fetchTeamRun(runId);
+    return;
+  }
   if (!wanted || !data) return;
   if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; openTask(wanted); }
   else if (changeOf(wanted)) { ui.view = "planning"; openChange(wanted); }
@@ -299,12 +338,13 @@ function route() {
 }
 
 function openSearch() {
+  if (ui.view === "team") return;
   if ($("search-bar")) $("search-bar").hidden = false;
   if ($("search")) $("search").focus();
 }
 
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
-const TAB_VIEWS = ["planning", "development"];
+const TAB_VIEWS = ["planning", "development", "team"];
 function tabKeydown(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const at = TAB_VIEWS.indexOf(event.target.dataset.view);
@@ -314,7 +354,8 @@ function tabKeydown(event) {
     Home: 0, End: count - 1 }[event.key];
   if (next === undefined) return;
   event.preventDefault();
-  $("tab-" + TAB_VIEWS[next]).focus();
+  const nextTab = $("tab-" + TAB_VIEWS[next]);
+  if (nextTab && nextTab.focus) nextTab.focus();
   switchView(TAB_VIEWS[next]);
 }
 if ($("tabs")) $("tabs").addEventListener("keydown", tabKeydown);
@@ -362,13 +403,16 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "/") { event.preventDefault(); openSearch(); }
   else if (event.key === "1") switchView("planning");
   else if (event.key === "2") switchView("development");
+  else if (event.key === "3") switchView("team");
 });
-window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
+function handleHistoryNav() {
   if (!data) return;
   if (configOpen) setConfigOpen(false);
   resetDrawerState();
   route(); render();
-});
+}
+window.addEventListener("hashchange", handleHistoryNav);
+window.addEventListener("popstate", handleHistoryNav);
 // Crossing 600 px (rotating, resizing) switches the layout and rebuilds the open sheet.
 function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; configKey = ""; if (data) render(); }
 phoneQuery.addEventListener("change", setPhone);
