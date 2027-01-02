@@ -159,7 +159,7 @@ def _staged_data() -> dict:
                 "blocked",
                 reason="design_change_requested",
                 title="Reorder waitlist after decline",
-                agent="claude",
+                agent="grok",
                 reviewer="codex",
                 branch="chg-1.6-reorder-waitlist",
                 liveness="dead",

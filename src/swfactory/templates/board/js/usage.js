@@ -55,6 +55,8 @@ function usagePanel() {
         ? tr("Claude Code has no local quota command; shown only when Orca is running")
         : u.provider === "codex"
         ? tr("Codex quota shows after its next session, or when Orca is running")
+        : u.provider === "grok"
+        ? tr("Grok quota shows after its next session")
         : tr("Antigravity quota unavailable (agy usage failed or not installed)");
       return h("div", { class: "usage-agent" }, head, h("div", { class: "usage-reason" }, reason));
     }

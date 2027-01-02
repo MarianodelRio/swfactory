@@ -212,6 +212,14 @@ USAGE = [
         "as_of": None,
         "usage_status": "not_available",
     },
+    {
+        "provider": "grok",
+        "session": None,
+        "weekly": None,
+        "source": None,
+        "as_of": None,
+        "usage_status": "not_available",
+    },
 ]
 
 
@@ -310,7 +318,7 @@ def board_json(state: dict[str, Any] = S):
         "path": "bookings-api",
         "base": "main",
         "generated_at": now(),
-        "sources": {"claude": "ok", "codex": "ok", "antigravity": "unavailable"},
+        "sources": {"claude": "ok", "codex": "ok", "antigravity": "unavailable", "grok": "unavailable"},
         "usage": USAGE,
         "counts": {
             "planning": sum(1 for item in (*changes, *ideas) if item["card"]["notify"]),
@@ -324,7 +332,7 @@ def board_json(state: dict[str, Any] = S):
         "rejected": [],
         "tasks": tasks,
         "approval_categories": [],
-        "providers": {"installed": ["claude", "codex"], "agent": "claude", "reviewer": "codex"},
+        "providers": {"installed": ["claude", "codex", "grok"], "agent": "claude", "reviewer": "codex"},
         "pilot": {"mode": "copilot", "paused": False, "max_running": 2, "max_running_source": "config",
                   "quota_threshold": 90, "running": 0, "next": None,
                   "engine": {"alive": True, "running": True, "last_tick_at": now(), "error": None},
