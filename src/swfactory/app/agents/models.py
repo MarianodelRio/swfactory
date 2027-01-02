@@ -8,7 +8,8 @@ scheme when it follows it: Claude's `claude-<family>-<major>-<minor>` ("opus 5.5
 `claude-opus-5-5`) and its aliases in lowercase (`Opus` is `opus`), and OpenAI's lowercase
 `gpt-<version>-<codename>` ("GPT 6.1 Sol" and "Sol 6.1" are both `gpt-6.1-sol`). Any other name is
 passed as the person wrote it (with spaces turned into dashes). A warning says so either way, unless Orca
-is not in use (there is no catalog to miss).
+is not in use (there is no catalog to miss). A provider that reports its own models (`local_models`)
+is used the same way when the catalog has none for it, and then there is no missing-catalog warning.
 
 Raises FactoryError with these codes (EXIT_USAGE):
 - model_unknown: the catalog lists the agent but no model matches; `details` lists them.
@@ -167,6 +168,8 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
     known, unreadable = read_catalog(home) if orca_used else (None, [])  # the file of an Orca no longer used is stale
     models = (known or {}).get(agent)
     provider = agent_providers.find(agent)
+    if not models and provider is not None:
+        models = provider.local_models()
     if not models:
         where = ("Orca's model catalog cannot be read" if known is None or agent in unreadable
                  else f"Orca's model catalog does not list {agent}")
@@ -219,32 +222,41 @@ def for_role(cfg: dict[str, Any], agent: str, role: str, home: Path,
 
 
 def list_models(home: Path, agent: str | None) -> tuple[dict[str, Any], list[str]]:
-    """`swfactory models`: what Orca's catalog lists, per agent, and warnings for what cannot be read."""
+    """`swfactory models`: what Orca's catalog lists, per agent, plus a provider's own list when the
+    catalog has none for it, and warnings for what cannot be read."""
     known, unreadable = read_catalog(home)
     wanted = [a for a in unreadable if agent is None or a == agent]
-    if known is None:
+    agents = {a: m for a, m in (known or {}).items() if agent is None or a == agent}
+    for provider in agent_providers.PROVIDERS:
+        if (agent is not None and provider.name != agent) or provider.name in agents:
+            continue
+        local = provider.local_models()
+        if local:
+            agents[provider.name] = local
+    if not agents and known is None:
         why = (f"Orca's model catalog cannot be read for {', '.join(wanted)}: its newest entry is compressed "
                "with zstd (needs Python 3.14 or newer) and `orca agent models` gave no answer"
                if wanted else "Orca's model catalog was not found or is not readable")
         return {"available": False, "agents": {}}, [why]
     warnings = [f"Orca's model catalog cannot be read for {', '.join(wanted)}: left out (zstd needs Python 3.14 "
                 "or newer, and `orca agent models` gave no answer)"] if wanted else []
-    return {"available": True, "agents": {a: m for a, m in known.items() if agent is None or a == agent}}, warnings
+    return {"available": True, "agents": agents}, warnings
 
 
 def unlisted_models(configured: dict[str, Any] | None, home: Path,
                     roles: tuple[str, ...] = config.MODEL_ROLES) -> list[str]:
     """Warnings for each configured `[models.*]` / `[agents]` model that Orca's catalog for that
     agent does not list (nor `resolve` accepts), with the closest listed id when there is a clear
-    one. Silent when there is no catalog for that agent."""
+    one. Silent when that agent has no catalog and does not report its own models."""
     if not configured:
         return []
-    known = catalog(home)
-    if not known:
-        return []
+    known = catalog(home) or {}
     warnings: list[str] = []
     for agent, table in configured.get("models", {}).items():
         agent_models = known.get(agent)
+        if not agent_models:
+            provider = agent_providers.find(agent)
+            agent_models = provider.local_models() if provider is not None else None
         if not agent_models or not isinstance(table, dict):
             continue
         ids = [m["id"] for m in agent_models]

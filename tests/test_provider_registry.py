@@ -18,20 +18,21 @@ from swfactory.adapters.agents.antigravity import Antigravity
 from swfactory.adapters.agents.base import EventOutcome
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
+from swfactory.adapters.agents.grok import Grok
 from swfactory.app.agents import events as agent_events
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.store import config, runs
 
 
 def test_registry_order_and_names() -> None:
-    assert agent_providers.names() == ("claude", "codex", "antigravity")
-    assert config.AGENT_NAMES == ("claude", "codex", "antigravity")
-    assert [type(p) for p in PROVIDERS] == [Claude, Codex, Antigravity]
+    assert agent_providers.names() == ("claude", "codex", "antigravity", "grok")
+    assert config.AGENT_NAMES == ("claude", "codex", "antigravity", "grok")
+    assert [type(p) for p in PROVIDERS] == [Claude, Codex, Antigravity, Grok]
     assert all(isinstance(p, AgentProvider) for p in PROVIDERS)
 
 
 def test_get_and_find() -> None:
-    for name in ("claude", "codex", "antigravity"):
+    for name in ("claude", "codex", "antigravity", "grok"):
         provider = get(name)
         assert provider.name == name
         assert find(name) is provider
@@ -64,7 +65,11 @@ def test_provider_identity_and_labels() -> None:
     assert (agy.name, agy.label, agy.program, agy.env_var) == (
         "antigravity", "Antigravity", "agy", "SWFACTORY_ANTIGRAVITY",
     )
-    assert names.NAMES == {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+    grok = get("grok")
+    assert (grok.name, grok.label, grok.program, grok.env_var) == (
+        "grok", "Grok", "grok", "SWFACTORY_GROK",
+    )
+    assert names.NAMES == {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "grok": "Grok"}
     assert config.AGENT_PROGRAMS == {"antigravity": "agy"}
 
 
@@ -86,6 +91,7 @@ def test_base_launch_and_hook_defaults_are_nothing(tmp_path: Path) -> None:
     base = AgentProvider()
     assert base.chooses_session_id is False
     assert base.supports_mcp is False
+    assert base.local_models() is None
     assert base.launch_args("go", "m", "high", "sid") == ["go"]
     assert base.resume_args("sid", "go", "m", "high", "/w") == ["go"]
     assert base.prompt_note("lead") is None
@@ -100,8 +106,11 @@ def test_provider_launch_flags_notes_and_warnings(tmp_path: Path) -> None:
     codex = get("codex")
     agy = get("antigravity")
 
-    assert (claude.chooses_session_id, codex.chooses_session_id, agy.chooses_session_id) == (True, False, False)
-    assert (claude.supports_mcp, codex.supports_mcp, agy.supports_mcp) == (True, False, False)
+    grok = get("grok")
+    assert (claude.chooses_session_id, codex.chooses_session_id, agy.chooses_session_id,
+            grok.chooses_session_id) == (True, False, False, True)
+    assert (claude.supports_mcp, codex.supports_mcp, agy.supports_mcp, grok.supports_mcp) == (True, False, False, False)
+    assert grok.supports_prompt_file is True and not claude.supports_prompt_file
 
     assert agy.prompt_note("lead") is not None
     assert "BypassSandbox: true" in (agy.prompt_note("lead") or "")
@@ -229,14 +238,16 @@ def test_provider_discovery_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert get("claude").home_dir(home) == home / ".claude"
     assert get("codex").home_dir(home) == home / ".codex"
     assert get("antigravity").home_dir(home) == home / ".gemini" / "antigravity-cli"
+    assert get("grok").home_dir(home) == home / ".grok"
 
-    for name in ("claude", "codex", "antigravity"):
+    for name in ("claude", "codex", "antigravity", "grok"):
         assert get(name).has_sessions(home) is False
 
     (home / ".claude" / "projects").mkdir(parents=True)
     (home / ".codex" / "sessions").mkdir(parents=True)
     (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
-    for name in ("claude", "codex", "antigravity"):
+    (home / ".grok" / "sessions").mkdir(parents=True)
+    for name in ("claude", "codex", "antigravity", "grok"):
         assert get(name).has_sessions(home) is True
 
     custom = tmp_path / "custom-codex"

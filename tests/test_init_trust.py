@@ -128,7 +128,7 @@ def test_no_agent_installed_nothing_to_trust(project, no_orca, monkeypatch, caps
 
 def test_doctor_reports_trust_per_agent_with_the_fix(project, no_orca, agents, capsys):
     report = doctor(capsys)
-    assert report["agents"] == {"claude": True, "codex": True, "antigravity": True}
+    assert report["agents"] == {"claude": True, "codex": True, "antigravity": True, "grok": True}
     assert report["trust"]["claude"]["state"] == "not_trusted"
     assert report["trust"]["claude"]["files"][0]["file"] == str(claude_json())
     assert "antigravity" not in report["trust"]  # its folder trust is given per launch: nothing to check

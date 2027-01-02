@@ -6,9 +6,10 @@ from swfactory.adapters.agents.antigravity import Antigravity
 from swfactory.adapters.agents.base import AgentProvider
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
+from swfactory.adapters.agents.grok import Grok
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
-PROVIDERS: tuple[AgentProvider, ...] = (Claude(), Codex(), Antigravity())
+PROVIDERS: tuple[AgentProvider, ...] = (Claude(), Codex(), Antigravity(), Grok())
 _BY_NAME: dict[str, AgentProvider] = {provider.name: provider for provider in PROVIDERS}
 
 __all__ = ["AgentProvider", "PROVIDERS", "find", "get", "names"]

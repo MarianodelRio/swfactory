@@ -220,6 +220,16 @@ def deliverable_prompt(root: Path, run_id: str, prompt: str) -> str:
             "Read that whole file before doing anything else and follow it exactly.")
 
 
+def deliver_prompt(root: Path, run_id: str, prompt: str, as_file: bool = False) -> tuple[str, str | None]:
+    """The command-line prompt, and a file path when `as_file` and the text is over `PROMPT_LIMIT`.
+
+    Otherwise the same as `deliverable_prompt` (a long prompt becomes a pointer sentence) and the path is
+    None. The provider decides `as_file`; this module does not know which agent it is."""
+    if as_file and len(prompt.encode("utf-8")) > PROMPT_LIMIT:
+        return "", str(put_long_prompt(root, run_id, prompt))
+    return deliverable_prompt(root, run_id, prompt), None
+
+
 def take_prompt(root: Path, run_id: str) -> str | None:
     """The prompt left by `put_prompt`, which is deleted by reading it; None if there is none."""
     path = _prompt_path(root, run_id)

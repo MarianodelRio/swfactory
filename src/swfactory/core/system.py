@@ -279,6 +279,24 @@ def check_batch_arguments(command: list[str], args: list[str]) -> None:
         raise FactoryError("unsafe_batch_arguments", message, EXIT_USAGE)
 
 
+def tool_output(command: list[str], args: list[str], timeout: float = 3.0) -> str | None:
+    """stdout of `command` plus `args`, or None when the program is missing, fails, or times out.
+
+    The same rules as `probe_version`: it does not start an agent session. Callers pass a read-only
+    subcommand such as `models`."""
+    if not command or not shutil.which(command[0]):
+        return None
+    try:
+        check_batch_arguments(command, args)
+        done = subprocess.run([*command, *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError, FactoryError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout
+
+
 def command_line(command: str) -> list[str] | str:
     """A configured check or acceptance command, ready for `subprocess.run` without a shell. On
     POSIX it is split like a shell would; on Windows the program is resolved on PATH (so `.exe`

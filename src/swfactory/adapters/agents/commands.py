@@ -1,7 +1,8 @@
 """The command line of each agent program: pure functions, no process is started here.
 
 `supervisor/launcher.py` runs what these return. The program comes from `system.tool_command`, so a test (or a
-person) can point `SWFACTORY_CLAUDE` / `SWFACTORY_CODEX` / `SWFACTORY_ANTIGRAVITY` at another program.
+person) can point `SWFACTORY_CLAUDE` / `SWFACTORY_CODEX` / `SWFACTORY_ANTIGRAVITY` / `SWFACTORY_GROK`
+at another program.
 
 Raises FactoryError `session_unknown` (EXIT_PRECONDITION) when a session cannot be resumed because
 its id is not known (Codex tells it only once it started).
@@ -54,21 +55,23 @@ def warnings(provider: str, mcp: Mcp = "all", cwd: str | Path | None = None) -> 
 
 def launch_argv(provider: str, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                 settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                mcp_file: str | Path | None = None) -> list[str]:
+                mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
     """A new interactive session that starts with `prompt`."""
     adapter = agent_providers.get(provider)
-    return [*program(provider), *adapter.launch_args(prompt, model, effort, session_id, settings, mcp, cwd, mcp_file)]
+    return [*program(provider), *adapter.launch_args(prompt, model, effort, session_id, settings, mcp, cwd,
+                                                     mcp_file, prompt_file)]
 
 
 def resume_argv(provider: str, session_id: str | None, prompt: str, model: str | None, effort: str | None,
                 cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                mcp_file: str | Path | None = None) -> list[str]:
+                mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
     """The same session again, continuing with `prompt`."""
     adapter = agent_providers.get(provider)
     if not session_id:
         raise FactoryError("session_unknown", f"the {provider} session id is not known yet, so it cannot be "
                            "resumed", EXIT_PRECONDITION)
-    return [*program(provider), *adapter.resume_args(session_id, prompt, model, effort, cwd, settings, mcp, mcp_file)]
+    return [*program(provider), *adapter.resume_args(session_id, prompt, model, effort, cwd, settings, mcp,
+                                                     mcp_file, prompt_file)]
 
 
 # ---- hooks

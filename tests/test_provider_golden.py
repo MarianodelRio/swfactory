@@ -26,7 +26,7 @@ def isolated_provider_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     set_home(monkeypatch, home)
-    for var in ("SWFACTORY_CLAUDE", "SWFACTORY_CODEX", "SWFACTORY_ANTIGRAVITY"):
+    for var in ("SWFACTORY_CLAUDE", "SWFACTORY_CODEX", "SWFACTORY_ANTIGRAVITY", "SWFACTORY_GROK"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -72,6 +72,15 @@ def test_launch_argv_golden_all_providers(tmp_path: Path) -> None:
         "--prompt-interactive", "go",
     ]
 
+    # Grok: interactive, session id chosen here; never -p/--single
+    assert agents.launch_argv("grok", "go", None, None, "sid-1") == ["grok", "-s", "sid-1", "--", "go"]
+    assert agents.launch_argv("grok", "go", "grok-4.7", "high", "sid-1", cwd=tmp_path) == [
+        "grok", "-s", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "high",
+        "--cwd", str(tmp_path), "--", "go",
+    ]
+    assert "-p" not in agents.launch_argv("grok", "go", None, None, "sid-1")
+    assert "--single" not in agents.launch_argv("grok", "go", None, None, "sid-1")
+
 
 def test_resume_argv_golden_all_providers(tmp_path: Path) -> None:
     (tmp_path / ".mcp.json").write_text(json.dumps({
@@ -108,8 +117,17 @@ def test_resume_argv_golden_all_providers(tmp_path: Path) -> None:
         "--add-dir", "/tmp/hooks", "--prompt-interactive", "continue",
     ]
 
+    # Grok
+    assert agents.resume_argv("grok", "sid-1", "continue", None, None, str(tmp_path)) == [
+        "grok", "--resume", "sid-1", "--cwd", str(tmp_path), "--", "continue",
+    ]
+    assert agents.resume_argv("grok", "sid-1", "continue", "grok-4.7", "low", str(tmp_path)) == [
+        "grok", "--resume", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "low",
+        "--cwd", str(tmp_path), "--", "continue",
+    ]
 
-@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity", "grok"])
 def test_resume_without_session_id_raises_session_unknown(provider: str) -> None:
     with pytest.raises(FactoryError) as exc:
         agents.resume_argv(provider, None, "continue", None, None, "/w")

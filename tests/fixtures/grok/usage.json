@@ -1,0 +1,12 @@
+{
+  "sessionId": "00000000-0000-4000-8000-000000000001",
+  "updatedAt": "2027-01-02T12:00:00.000000000+00:00",
+  "session": {
+    "inputTokens": 1000,
+    "outputTokens": 40,
+    "cachedReadTokens": 250,
+    "cacheCreationTokens": 15,
+    "reasoningTokens": 8,
+    "totalTokens": 1040
+  }
+}

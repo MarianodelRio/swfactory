@@ -456,12 +456,12 @@ class Antigravity(AgentProvider):
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
         return [*self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
         return ["--conversation", session_id, *self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def prompt_note(self, role: str) -> str | None:
