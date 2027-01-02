@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+import threading
 import time
 import zlib
 from collections.abc import Collection, Iterable, Mapping
@@ -50,6 +51,22 @@ from swfactory.store.state import parse as parse_stamp
 
 QUICK_OPEN_DAYS = 7
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+_INSTALLED_TTL = 60.0
+_installed_lock = threading.Lock()
+_installed_cache: tuple[float, tuple[str, ...]] | None = None
+
+
+def _installed_providers() -> list[str]:
+    """Installed agent providers, cached for `_INSTALLED_TTL` seconds to avoid `shutil.which` per poll."""
+    global _installed_cache
+    now_mono = time.monotonic()
+    with _installed_lock:
+        if _installed_cache is not None and now_mono - _installed_cache[0] < _INSTALLED_TTL:
+            return list(_installed_cache[1])
+    found = [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES)
+    with _installed_lock:
+        _installed_cache = (now_mono, tuple(found))
+    return found
 
 
 def _age_offset(task_id: str, ttl: float) -> float:
@@ -109,7 +126,10 @@ def _collect(ctx: Context, home: Path, *, fetch_usage: bool, orca_at: str | None
     with capture_errors(functools.partial(board_audit.log_failure, ctx.store.root)):
         for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
             stamps[task_id] = system.file_stamp(ctx.store.root / f"{task_id}.json")
-            records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
+            record = ctx.store.read_task(task_id)
+            if record is not None and (record["state"] in task_states.WORKING or task_states.limited(record)):
+                record = limits.refresh(task_id, ctx, home, run_index=run_index)
+            records[task_id] = record
     done_ids = {tid for tid, rec in records.items() if rec is not None and rec["state"] == "done"}
     _prune(ctx, catalog, done_ids)
     if fetch_remote:
@@ -171,7 +191,7 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], base: str | Non
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in cfg["approvals"]["categories"].items()],
-        "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
+        "providers": {"installed": _installed_providers(),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None,
                       "machine": {"lead": pilot_state["lead"], "reviewer": pilot_state["reviewer"]}},
         "config": {"git": {"cleanup": bool(cfg["git"]["cleanup"])}},
@@ -192,7 +212,8 @@ def _task_row(ctx: Context, home: Path, repo: RepoSnapshot, task: dict[str, Any]
     live = activity.liveness(record, ctx.store.root) if working and record else None
     missing = activity.workspace_missing(record) if active and record else False
     finished = record is not None and record["state"] == "to_merge"
-    row = _row(task, record, live, missing, cfg, ctx, stamps, heads, run_index, catalog=repo.catalog)
+    row = _row(task, record, live, missing, cfg, ctx, stamps, heads, run_index,
+               catalog=repo.catalog, records=repo.records)
     row["ci"] = row["code_scanning"] = None
     if finished and record and fetch_remote:
         row["ci"] = watch.ci(ctx, task["id"], record)
@@ -382,7 +403,8 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
          cfg: dict[str, Any], ctx: Context, stamps: tuple[Any, ...],
          heads: dict[Path, str] | None = None,
          run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-         catalog: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+         catalog: Mapping[str, Mapping[str, Any]] | None = None,
+         records: Mapping[str, State | None] | None = None) -> dict[str, Any]:
     """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
     (for an active task) workspace commit stay the same: the review gates cost several git calls.
     What Orca says and what depends on the clock is set every time."""
@@ -390,17 +412,24 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
 
     def compute() -> dict[str, Any]:
         row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged,
-                                   run_index=run_index, catalog=catalog)
+                                   run_index=run_index, catalog=catalog, records=records)
         row.update(_details(task, record))
         row.update(board_changes.intro(task, ctx))
         return row
 
-    if record is None:  # no git calls, and it depends on other tasks
-        return compute()
-    workspace = task_context.workspace_path(record) if record.get("workspace") else None
-    exists = workspace is not None and workspace.is_dir()
-    head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in task_views.ACTIVE else None
-    key = (*stamps, system.file_stamp(ctx.main_checkout / task["design"]), exists, head, task)
+    design_stamp = system.file_stamp(ctx.main_checkout / task["design"])
+    if record is None:
+        dep_states = tuple(
+            (dep, rec["state"] if (rec := (records or {}).get(dep)) is not None else None)
+            for dep in task.get("depends_on") or ()
+        )
+        key: tuple[Any, ...] = ("none", *stamps, design_stamp, task, dep_states)
+    else:
+        workspace = task_context.workspace_path(record) if record.get("workspace") else None
+        exists = workspace is not None and workspace.is_dir()
+        active = record["state"] in task_views.ACTIVE
+        head = _workspace_head(workspace, heads) if workspace and exists and active else None
+        key = (*stamps, design_stamp, exists, head, task)
     cache_key = (str(ctx.store.root), task["id"])
     cached = _rows.get(cache_key)
     if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
@@ -408,6 +437,8 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
         offset = _row_age_offset(task["id"]) if cached is None else 0.0
         _rows[cache_key] = (key, time.monotonic() - offset, row)
         return dict(row)
+    if record is None:
+        return dict(cached[2])
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint")
     return {**cached[2], "liveness": live, "broken_link": missing,

@@ -22,7 +22,7 @@ import re
 import threading
 from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory.core import system
 from swfactory.core.clock import iso as iso
@@ -84,6 +84,8 @@ def empty_state(task_id: str) -> State:
 TASK_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # one path component, never `..`
 _entered_at_lock = threading.Lock()
 _entered_at_cache: dict[tuple[str, str], tuple[int, int, str | None]] = {}
+_task_cache_lock = threading.Lock()
+_task_cache: dict[tuple[str, str], tuple[tuple[str, int, int], State | None]] = {}
 
 
 def prune_entered_at(root: Path, keep_ids: Collection[str], drop_ids: Collection[str] = ()) -> None:
@@ -132,14 +134,50 @@ class TaskStore:
     def read_task(self, task_id: str) -> State | None:
         """The current state, rebuilt from the events if the JSON is missing or corrupted; None if
         the task has no state at all."""
+        json_path = self._json(task_id)
+        key = (str(self.root), task_id)
         try:
-            state: State = json.loads(system.read_text(self._json(task_id)))
-            return state
+            st = json_path.stat()
         except FileNotFoundError:
-            if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
+            try:
+                dir_st = self.root.stat()
+            except FileNotFoundError:
+                with _task_cache_lock:
+                    _task_cache.pop(key, None)
                 return None
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
+            absent_stamp = ("absent", dir_st.st_mtime_ns, 0)
+            with _task_cache_lock:
+                hit = _task_cache.get(key)
+                if hit is not None and hit[0] == absent_stamp:
+                    return None
+            try:
+                ev_st = self._events(task_id).stat()
+            except FileNotFoundError:
+                with _task_cache_lock:
+                    _task_cache[key] = (absent_stamp, None)
+                return None
+            if ev_st.st_size == 0:
+                with _task_cache_lock:
+                    _task_cache.pop(key, None)
+                return None
+        else:
+            json_stamp = ("json", st.st_mtime_ns, st.st_size)
+            with _task_cache_lock:
+                hit = _task_cache.get(key)
+                if hit is not None and hit[0] == json_stamp and hit[1] is not None:
+                    return cast(State, dict(hit[1]))
+            try:
+                state: State = json.loads(system.read_text(json_path))
+                with _task_cache_lock:
+                    _task_cache[key] = (json_stamp, state)
+                return cast(State, dict(state))
+            except FileNotFoundError:
+                if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
+                    with _task_cache_lock:
+                        _task_cache.pop(key, None)
+                    return None
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                pass
         with self._locked(task_id):
             state = self.rebuild_from_events(task_id)
             self._write_json(task_id, state)
@@ -287,6 +325,8 @@ class TaskStore:
 
     def _write_json(self, task_id: str, state: State) -> None:
         system.write_atomic(self._json(task_id), redact_secrets(json.dumps(state, indent=2, ensure_ascii=False)) + "\n")
+        with _task_cache_lock:
+            _task_cache.pop((str(self.root), task_id), None)
 
     @contextlib.contextmanager
     def _locked(self, task_id: str) -> Iterator[Any]:
