@@ -222,11 +222,13 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/board":
             try:
                 want_gz = _accepts_gzip(self.headers.get("Accept-Encoding"))
-                body, etag, is_gz = state.snapshot_cache.get_encoded(want_gz)
+                body, etag, is_gz = state.snapshot_cache.get_encoded(False)
                 headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
                 if self.headers.get("If-None-Match") == etag:
                     return self._send(304, "application/json", b"", headers)
-                if is_gz:
+                if want_gz:
+                    body, etag, is_gz = state.snapshot_cache.get_encoded(True)
+                    headers["ETag"] = etag
                     headers["Content-Encoding"] = "gzip"
                 return self._send(200, "application/json", body, headers)
             except Exception as exc:  # the page shows it and keeps polling

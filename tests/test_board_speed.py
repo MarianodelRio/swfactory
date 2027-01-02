@@ -223,6 +223,51 @@ def test_snapshot_serves_the_last_board_and_recomputes_behind_it():
     assert compute.calls == 2  # no request, no computation: there is no loop
 
 
+def test_snapshot_encodes_outside_the_lock_and_gzips_only_when_the_body_is_sent():
+    clock, compute = [0.0], Computing()
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    counts = {"dumps": 0, "dumps_in_store": 0, "gzip": 0, "gzip_in_store": 0}
+    real_dumps, real_gzip = cache.json.dumps, cache.gzip.compress
+    orig_store = snapshot._store
+
+    def dumps(obj, *args, **kwargs):
+        counts["dumps"] += 1
+        return real_dumps(obj, *args, **kwargs)
+
+    def compress(data, compresslevel=9):
+        counts["gzip"] += 1
+        return real_gzip(data, compresslevel)
+
+    def store(*args, **kwargs):
+        dumps_before, gzip_before = counts["dumps"], counts["gzip"]
+        try:
+            return orig_store(*args, **kwargs)
+        finally:
+            counts["dumps_in_store"] += counts["dumps"] - dumps_before
+            counts["gzip_in_store"] += counts["gzip"] - gzip_before
+
+    snapshot._store = store  # type: ignore[method-assign]
+    cache.json.dumps = dumps  # type: ignore[method-assign]
+    cache.gzip.compress = compress  # type: ignore[method-assign]
+    try:
+        body, etag = snapshot.get()
+        assert counts["dumps"] >= 1 and counts["dumps_in_store"] == 0 and counts["gzip"] == 0
+        assert snapshot.get_encoded(False) == (body, etag, False) and counts["gzip"] == 0
+        gz, same, is_gz = snapshot.get_encoded(True)
+        assert is_gz and same == etag and gzip.decompress(gz) == body
+        assert counts["gzip"] == 1 and counts["gzip_in_store"] == 0
+        assert snapshot.get_encoded(True)[0] == gz and counts["gzip"] == 1
+        clock[0], compute.value = 100.0, 1
+        snapshot.get()
+        snapshot.close()
+        assert counts["gzip"] == 1 and counts["dumps_in_store"] == 0 and counts["gzip_in_store"] == 0
+        again, _, is_gz = snapshot.get_encoded(True)
+        assert is_gz and json.loads(gzip.decompress(again))["value"] == 1 and counts["gzip"] == 2
+    finally:
+        cache.json.dumps = real_dumps  # type: ignore[method-assign]
+        cache.gzip.compress = real_gzip  # type: ignore[method-assign]
+
+
 def test_snapshot_keeps_the_etag_while_only_the_time_changes_and_waits_after_an_action():
     clock, compute = [0.0], Computing()
     snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])

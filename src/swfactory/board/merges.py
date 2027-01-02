@@ -103,6 +103,20 @@ def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None =
         return len(due), [w for found in pool.map(ask, due) for w in found]
 
 
+def next_watch_due(root: str, records: Mapping[str, State | None], now: float) -> float:
+    """Earliest monotonic time a ready-to-merge pull request should be asked again.
+    `now` when one is already due; inf when none is waiting."""
+    nxt = float("inf")
+    for task_id, record in records.items():
+        if not _waits_for_merge(record):
+            continue
+        cached = _merge_checks.get((root, task_id))
+        if cached is None:
+            return now
+        nxt = min(nxt, cached[0] + MERGE_WAIT_SECONDS)
+    return nxt
+
+
 def results(root: str) -> dict[str, tuple[str | None, str | None]]:
     """The last merge-check outcome `(error, error_code)` per task, without timestamps."""
     return {
