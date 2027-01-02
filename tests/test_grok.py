@@ -1,0 +1,171 @@
+"""Grok Build (`grok`): launch, resume, sessions, tokens, limits, and local models."""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+from launcher_support import make_run, run_to_end
+
+from swfactory.adapters.agents import grok as grok_adapter
+from swfactory.adapters.agents.commands import launch_argv, resume_argv
+from swfactory.app.agents import models
+from swfactory.store import runs
+
+FIXTURES = Path(__file__).parent / "fixtures" / "grok"
+SPENDING_LIMIT = (
+    "API error (status 403 Forbidden): personal-team-blocked:spending-limit: "
+    "You have run out of credits or need a Grok subscription."
+)
+MODELS_TEXT = """You are logged in with grok.com.
+
+Default model: grok-4.7
+
+Available models:
+  * grok-4.7 (default)
+  - grok-4.7-build-fast
+  - grok-4.6
+  - grok-4.5
+"""
+HEADLESS = ("-p", "--single")
+
+
+def test_parse_models_marks_the_default() -> None:
+    parsed = grok_adapter.parse_models(MODELS_TEXT)
+    assert [m["id"] for m in parsed] == ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"]
+    assert [m["default"] for m in parsed] == [True, False, False, False]
+    assert all(m["efforts"] == [] and m["label"] == m["id"] for m in parsed)
+
+
+def test_launch_and_resume_are_interactive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SWFACTORY_GROK", raising=False)
+    launched = launch_argv("grok", "go", "grok-4.7", "high", "sid-1", cwd=tmp_path)
+    assert launched == [
+        "grok", "-s", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "high",
+        "--cwd", str(tmp_path), "--", "go",
+    ]
+    resumed = resume_argv("grok", "sid-1", "continue", "grok-4.7", "low", str(tmp_path))
+    assert resumed == [
+        "grok", "--resume", "sid-1", "--model", "grok-4.7", "--reasoning-effort", "low",
+        "--cwd", str(tmp_path), "--", "continue",
+    ]
+    filed = grok_adapter.Grok().launch_args("ignored", None, None, "sid-1", prompt_file=str(tmp_path / "p.md"))
+    assert filed[-2:] == ["--prompt-file", str(tmp_path / "p.md")]
+    for args in (launched, resumed, ["grok", *filed]):
+        assert not set(args) & set(HEADLESS)
+
+
+@pytest.mark.integration
+def test_a_long_prompt_is_passed_as_a_file(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    work = tmp_path / "work"
+    work.mkdir()
+    run = make_run(state, work, "grok")
+    long_prompt = "do the work " * 2500
+    assert len(long_prompt.encode("utf-8")) > runs.PROMPT_LIMIT
+    runs.put_prompt(state, run["id"], long_prompt)
+    seen = tmp_path / "seen.json"
+    done = run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen))
+    assert done.returncode == 0, done.stderr
+    argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
+    side = (state / "runs" / f"{run['id']}.prompt.md").resolve()
+    assert "--prompt-file" in argv and argv[argv.index("--prompt-file") + 1] == str(side)
+    assert "--" not in argv and not set(argv) & set(HEADLESS)
+    assert "do the work" not in " ".join(argv)
+    assert "do the work" in side.read_text(encoding="utf-8")
+
+
+def test_home_sessions_and_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    provider = grok_adapter.Grok()
+    assert provider.home_dir(home) == home / ".grok"
+    custom = tmp_path / "grok-home"
+    monkeypatch.setenv("GROK_HOME", str(custom))
+    assert provider.home_dir(home) == custom
+    assert provider.has_sessions(home) is False
+
+    workspace = tmp_path / "my work"
+    workspace.mkdir()
+    session = custom / "sessions" / quote(str(workspace), safe="") / "sid-1"
+    session.mkdir(parents=True)
+    (session / "updates.jsonl").write_text(FIXTURES.joinpath("updates.jsonl").read_text(encoding="utf-8"),
+                                           encoding="utf-8")
+    (session / "usage.json").write_text(FIXTURES.joinpath("usage.json").read_text(encoding="utf-8"),
+                                        encoding="utf-8")
+    assert provider.has_sessions(home) is True
+    assert provider.session_roots(home) == [custom / "sessions"]
+
+    gaps: list[str] = []
+    roots, children = provider.session_files(home, workspace, [], gaps)
+    assert children == [] and gaps == []
+    assert roots == [session / "updates.jsonl"]
+    assert provider.tokens(roots[0]) == {"new": 750, "cached": 250, "written": 15, "output": 40}
+
+    missing: list[str] = []
+    provider.session_files(home, workspace, [{"provider": "grok", "id": "gone", "role": "lead",
+                                              "parent": None, "attached_at": "2027-01-02T00:00:00Z"}], missing)
+    assert missing == ["registered Grok session gone is missing"]
+    assert provider.tokens(tmp_path / "no-such.jsonl") == {}
+
+
+def test_limit_window_recognises_spending_and_rate_limits() -> None:
+    seen = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
+    provider = grok_adapter.Grok()
+    assert provider.limit_window(SPENDING_LIMIT, seen, None) == "session"
+    assert provider.limit_window("API error (status 429): rate-limit: slow down", seen, None) == "session"
+    assert provider.limit_window("weekly rate limit reached", seen, None) == "weekly"
+    assert provider.limit_window("something else went wrong", seen, None) is None
+
+    task_runs = [
+        {"id": "r1", "provider": "grok", "attempt": 1, "last_event_at": "2027-01-02T12:05:00Z",
+         "agent_state": "limited", "last_message": SPENDING_LIMIT, "session_id": "sid-1"},
+        {"id": "r2", "provider": "claude", "attempt": 1, "last_event_at": "2027-01-02T12:06:00Z",
+         "agent_state": "limited", "last_message": "ignored"},
+    ]
+    found = provider.limit_sessions(Path("/unused"), Path("/unused"), {}, 0.0, task_runs=task_runs, attempt=1)
+    assert len(found) == 1
+    assert found[0]["id"] == "sid-1" and found[0]["limit"] == SPENDING_LIMIT
+    assert found[0]["at"] > seen - timedelta(hours=1)
+
+
+@pytest.mark.integration
+def test_local_models_come_from_grok_models_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = tmp_path / "fake_grok.py"
+    script.write_text(
+        "import os, pathlib, sys\n"
+        "path = pathlib.Path(os.environ['GROK_MODELS_COUNT'])\n"
+        "path.write_text(str(int(path.read_text() or '0') + 1))\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('grok 1.0.122 (6601fc1d2a9d) [stable]')\n"
+        "elif sys.argv[1:] == ['models']:\n"
+        "    print('''" + MODELS_TEXT + "''')\n"
+        "else:\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    count = tmp_path / "count"
+    count.write_text("0", encoding="utf-8")
+    monkeypatch.setenv("GROK_MODELS_COUNT", str(count))
+    monkeypatch.setenv("SWFACTORY_GROK", json.dumps([sys.executable, str(script)]))
+    grok_adapter.reset_models_cache()
+    provider = grok_adapter.Grok()
+    assert provider.probe_version(timeout=5.0) == {"found": True, "version": "1.0.122"}
+    first = provider.local_models(timeout=5.0)
+    second = provider.local_models(timeout=5.0)
+    assert first == second
+    assert first is not None and [m["id"] for m in first] == [
+        "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5",
+    ]
+    assert count.read_text(encoding="utf-8") == "2"  # --version once, models once
+
+    resolved, warnings = models.resolve("grok", "grok-4.6", "high", tmp_path, orca_used=False)
+    assert (resolved, warnings) == ("grok-4.6", [])
+    listed, list_warnings = models.list_models(tmp_path, "grok")
+    assert list_warnings == [] and listed["available"] is True
+    assert [m["id"] for m in listed["agents"]["grok"]] == [
+        "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5",
+    ]

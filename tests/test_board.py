@@ -104,7 +104,7 @@ def test_board_shows_columns_and_agents(working, home):
     assert (data["ideas"], data["groups"]) == ([], [])
     providers = data["providers"]  # nothing configured: the page offers the installed ones
     assert (providers["agent"], providers["reviewer"]) == (None, None)
-    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex", "antigravity"}
+    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex", "antigravity", "grok"}
     assert "activity" not in data
     assert "orca" not in data["sources"] and "hooks" not in data["sources"] and "orca_error" not in data
 
@@ -1209,7 +1209,8 @@ def test_antigravity_usage_on_the_board(working, home, fake_orca):
     assert agy["as_of"]
     assert agy["session"] == {"used_percent": 95, "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
     assert agy["weekly"] == {"used_percent": 20, "resets_at": weekly_reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
-    assert {u["provider"] for u in data["usage"] if u["usage_status"] == "not_available"} == {"claude", "codex"}
+    assert {u["provider"] for u in data["usage"] if u["usage_status"] == "not_available"} == {
+        "claude", "codex", "grok"}
 
 
 def test_agy_usage_without_orca_and_claude_not_available(working, home, tmp_path, monkeypatch):
@@ -1226,14 +1227,14 @@ def test_agy_usage_without_orca_and_claude_not_available(working, home, tmp_path
     monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", json.dumps([sys.executable, str(script)]))
     data = collect(working, home)
     by_provider = {entry["provider"]: entry for entry in data["usage"]}
-    assert set(by_provider) == {"claude", "codex", "antigravity"}
+    assert set(by_provider) == {"claude", "codex", "antigravity", "grok"}
     agy = by_provider["antigravity"]
     assert agy["source"] == "agy"
     assert agy["usage_status"] == "ok"
     assert agy["as_of"]
     assert agy["session"] == {"used_percent": 25, "resets_at": None}
     assert agy["weekly"] == {"used_percent": 60, "resets_at": "2026-12-26T00:00:00Z"}
-    for missing in ("claude", "codex"):
+    for missing in ("claude", "codex", "grok"):
         assert by_provider[missing] == {
             "provider": missing,
             "session": None,
