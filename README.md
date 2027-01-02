@@ -25,12 +25,21 @@ Agents say *done*. swfactory makes them show it. You approve each design; the ag
 by task in their own branches, test it, review each other's work and open a pull request with the
 evidence for every acceptance criterion.
 
-- **Autonomy you choose.** In **Copilot** you start each task and ask to merge it; in **Autopilot** the
-  factory starts tasks, resumes them after a usage limit, fixes a red CI once and merges them on its own.
-- **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
-  Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot.
+- **A pull request with proof.** Each acceptance criterion comes with the test or command that
+  proves it, and your checks ran before you see it.
+- **Checked by a second agent.** A reviewer agent, from another provider if you like, checks the
+  work, and what it finds is fixed before the pull request is ready.
+- **You stay in charge.** Nothing is approved without you. Nothing is merged without you, unless you
+  turn on Autopilot: then the factory also starts tasks, resumes them after a usage limit and merges.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex,
   Antigravity or Grok Build), in any terminal or in Orca, followed from a live board.
+
+**What you get at the end**, from [a real pull request](https://github.com/MarianodelRio/autobot/pull/130)
+in a production project (it writes in Spanish): three acceptance criteria verified, the checks passed,
+and a second agent's review that found a real bug, pressing the new button twice went back to the
+menu, fixed before merging.
+
+<img src="https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/example-pr.png" alt="The acceptance criteria and reviews of a pull request opened by swfactory" width="520">
 
 <!-- The board tour (docs/assets/board-tour.mp4, from scripts/dev/board_tour.py), uploaded on github.com:
      GitHub plays a github.com/user-attachments link on its own line; PyPI shows it as a link. -->
@@ -42,28 +51,42 @@ On your phone, the same board:
 
 ## Getting started
 
-You need Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it), Git 2.31+, and
-at least one agent: [Claude Code](https://claude.com/claude-code),
-[Codex](https://developers.openai.com/codex), [Antigravity](https://antigravity.google/) or
-[Grok Build](https://docs.grok.com/build/overview). Optional: [`gh`](https://cli.github.com/), to open pull requests, and
-[Orca](https://github.com/stablyai/orca).
+You need Git, [uv](https://docs.astral.sh/uv/) and one agent:
+[Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex),
+[Antigravity](https://antigravity.google/) or [Grok Build](https://docs.grok.com/build/overview).
 
 1. **Install** (once per machine):
 
    ```bash
-   uv tool install swfactory && swfactory install-skill
+   uv tool install swfactory
+   swfactory install-skill
    ```
 
-2. **Prepare the repository.** In a session of your agent at its root, run `/factory-init`.
-   It shows one plan and applies it after you confirm.
-3. **Open the board** with `/factory-board`, write an idea in Planning and press **Design**.
-   Approve the design, press **Send to To do**, press **Start** on a task in Development, and
-   merge its pull request when it is **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
+2. **Open a repository** in your agent: a clone of a small project of your own, or of a test
+   repository, that you can push to.
+3. **Prepare it** with `/factory-init`. Give it some minutes: it asks about every decision (it
+   usually takes 10–15 minutes), and the recommended answers are fine for a first try.
+   Confirm its plan, then ask the agent to commit and push what it wrote.
+4. **Make a small change** with `/factory-quick fix a typo in the README`. It runs your checks and
+   opens a pull request for you to merge.
+
+[Getting started](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/getting-started.md) has each step in detail.
+
+### Then: design a bigger change on the board
+
+Open the board with `/factory-board`, write an idea in Planning and press **Design**.
+Approve the design, press **Send to To do**, press **Start** on a task in Development, and
+merge its pull request when it is **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
 
 The board runs only on your machine (`127.0.0.1`). You can also do every step with the skills,
 in your agent's session.
 
-For a small change without a design, use `/factory-quick fix the typo in the login page`.
+### Requirements and options
+
+Linux, macOS or Windows, with Git 2.31+ and Python 3.11+ (uv provides it). Optional:
+[`gh`](https://cli.github.com/), to open pull requests, and [Orca](https://github.com/stablyai/orca).
+Versions, environment variables and `pipx` are in [Requirements](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/getting-started.md#requirements)
+and [Installing](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/getting-started.md#installing).
 
 Want your agent to do the install? See [Install with your agent](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/getting-started.md#install-with-your-agent).
 All skills are listed in [Skills](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/getting-started.md#skills).

@@ -5,6 +5,91 @@ What you need, how to install and upgrade swfactory, and the commands for your f
 You can talk to the agents in English or Spanish; what they write to the repository is in the
 language set by [`language.artifacts`](configuration.md) (English by default).
 
+## Try it: a first small change
+
+You need Git, [uv](https://docs.astral.sh/uv/) and one agent:
+[Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex),
+[Antigravity](https://antigravity.google/) or [Grok Build](https://docs.grok.com/build/overview).
+Everything else can wait ([Requirements](#requirements)).
+
+1. **Install** (once per machine):
+
+   ```bash
+   uv tool install swfactory
+   swfactory install-skill
+   ```
+
+   If `swfactory` is not found, run `uv tool update-shell` and open a new terminal.
+2. **Open a repository** in your agent: a clone of a small project of your own, or of a test
+   repository, with some code and a test or lint command. Use one you can push to, and not a fork of
+   someone else's project: the change ends in a push and a pull request.
+3. **Prepare it** with `/factory-init`. This is the long step: it studies the repository and asks
+   about every decision, which usually takes 10–15 minutes. The recommended answers are
+   fine for a first try. Confirm its plan, then ask the agent to commit and push what it wrote to
+   your base branch, or through a pull request you merge, if that branch requires one
+   ([Preparing a repository](init.md)).
+4. **Make a small change:**
+
+   ```
+   /factory-quick fix a typo in the README
+   ```
+
+   The agent works in a separate worktree, runs your checks, commits, pushes and opens a pull
+   request for you to merge ([Quick changes](build.md#quick-changes-factory-quick)). Without
+   [`gh`](https://cli.github.com/), it pushes the branch and you open the pull request.
+
+If your agent does not show `/factory-init` or `/factory-quick`, restart its session. If something
+fails, see [When something goes wrong](troubleshooting.md).
+
+## Your first change
+
+For anything bigger than a quick change: design it, approve it, build it. In an agent terminal at the
+root of your repository:
+
+1. **Prepare the repository** with `/factory-init`: answer its questions, review the plan, confirm
+   it once and commit
+   what it writes on the base branch ([Preparing a repository](init.md)).
+2. **Design a change** in your own words:
+
+   ```
+   /factory-design add weekly recurrence to bookings
+   ```
+
+   The agent researches the code, shows a short outline and waits for your OK, then writes
+   `design.md` ([Designing a change](design.md)).
+3. **Approve it** with an explicit message that names the change: `approve CHG-1` (Spanish works
+   too: `apruebo CHG-1`), plus the permission prompt.
+4. **Build a task** from your main session:
+
+   ```
+   /factory-build CHG-1.1 with claude, review claude
+   ```
+
+   swfactory creates the task's workspace and branch and launches the lead agent there
+   ([Building a task](build.md)).
+5. **Follow it** with `/factory-status` or `/factory-board` ([Following the work](status.md),
+   [The board](board.md)).
+6. **Review and merge the PR** once the task is `to_merge` (**Merge** on the board,
+   `swfactory task merge <task>`, or on GitHub; [Autopilot](pilot.md) merges it on its own when CI
+   and reviews pass); swfactory notices the merge and the task becomes `done`.
+
+The [life of a change](concepts.md#the-life-of-a-change) shows the whole flow in one diagram.
+
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `/factory-init` | Prepare or update a repository |
+| `/factory-design` | Design a change, with acceptance criteria and tasks, for your approval |
+| `/factory-build` | Build approved tasks, each in its own workspace |
+| `/factory-quick` | A small change, without a design |
+| `/factory-status` | How everything is going: notes, pauses, recovery, sync, cleanup |
+| `/factory-board` | The live board: Planning and Development tabs |
+| `/factory-deploy` | Check readiness and queue a review-gated deploy |
+| `/factory-swarm` | Fan research or a review out to parallel subagents |
+| `/factory-improve` | Evidence-based improvements to swfactory itself, from past sessions |
+| `/factory-help` | How it all works and what to do next |
+
 ## Requirements
 
 - Linux, macOS or Windows, with Git 2.31+ (see [platform support](limits.md#platforms)).
@@ -57,21 +142,6 @@ Install swfactory (https://github.com/MarianodelRio/swfactory) for this reposito
    I confirm.
 Never approve a design or merge anything on my behalf.
 ```
-
-## Skills
-
-| Skill | What it does |
-|---|---|
-| `/factory-init` | Prepare or update a repository |
-| `/factory-design` | Design a change, with acceptance criteria and tasks, for your approval |
-| `/factory-build` | Build approved tasks, each in its own workspace |
-| `/factory-quick` | A small change, without a design |
-| `/factory-status` | How everything is going: notes, pauses, recovery, sync, cleanup |
-| `/factory-board` | The live board: Planning and Development tabs |
-| `/factory-deploy` | Check readiness and queue a review-gated deploy |
-| `/factory-swarm` | Fan research or a review out to parallel subagents |
-| `/factory-improve` | Evidence-based improvements to swfactory itself, from past sessions |
-| `/factory-help` | How it all works and what to do next |
 
 ## Upgrading
 
@@ -151,39 +221,6 @@ warns about docs that still name an old skill or command (`/factory-implement`),
    - Review reports: each finding has a `kind` (no `type` or `deviations`), and runs name the
      approved design in `design_snapshot` instead of storing it.
 8. Nothing in `.factory/` is migrated: the schema is unchanged and old records still load.
-
-## Your first change
-
-In an agent terminal at the root of your repository:
-
-1. **Prepare the repository** with `/factory-init`: answer its questions, review the plan, confirm
-   it once and commit
-   what it writes on the base branch ([Preparing a repository](init.md)).
-2. **Design a change** in your own words:
-
-   ```
-   /factory-design add weekly recurrence to bookings
-   ```
-
-   The agent researches the code, shows a short outline and waits for your OK, then writes
-   `design.md` ([Designing a change](design.md)).
-3. **Approve it** with an explicit message that names the change: `approve CHG-1` (Spanish works
-   too: `apruebo CHG-1`), plus the permission prompt.
-4. **Build a task** from your main session:
-
-   ```
-   /factory-build CHG-1.1 with claude, review claude
-   ```
-
-   swfactory creates the task's workspace and branch and launches the lead agent there
-   ([Building a task](build.md)).
-5. **Follow it** with `/factory-status` or `/factory-board` ([Following the work](status.md),
-   [The board](board.md)).
-6. **Review and merge the PR** once the task is `to_merge` (**Merge** on the board,
-   `swfactory task merge <task>`, or on GitHub; [Autopilot](pilot.md) merges it on its own when CI
-   and reviews pass); swfactory notices the merge and the task becomes `done`.
-
-The [life of a change](concepts.md#the-life-of-a-change) shows the whole flow in one diagram.
 
 ---
 
