@@ -58,11 +58,12 @@ def test_pr_body_has_every_section(done, fake_gh, capsys):
     body = fake_gh.prs()[0]["body"]
     assert body.startswith("Weekly recurrence.")
     assert body.index("Weekly recurrence.") < body.index("CHG-0012")
-    for text in ("CHG-0012", "## Acceptance criteria", "AC-01", "Given a weekly booking", "verified",
+    for text in ("CHG-0012", "## Acceptance criteria", "| Criterion | How it was proved | Result | Commit |",
+                 "AC-01", "Given a weekly booking", "verified",
                  "AC-02", "Given the calendar", "manual", "Local checks: passed.",
                  "## Reviews", "Reviewed by claude", "pass", "## Memory", "Added ADR 0003"):
         assert text in body, text
-    for unwanted in ("## Pending", "## Changed outside the planned files", "shot.txt", "pytest", "history-review-1.F1"):
+    for unwanted in ("## Pending", "## Changed outside the planned files", "shot.txt", "history-review-1.F1"):
         assert unwanted not in body, unwanted
 
 
