@@ -90,7 +90,11 @@ class Jobs:
             watch.fetch_ci(ctx, after)
 
         self._run_job("watch.fetch_ci", fetch_ci)
-        self._run_job("team_kpis.refresh", lambda: team_kpis.refresh(self.main_checkout, self.state_dir))
+        def refresh_team_kpis() -> None:
+            # KPI availability is already surfaced in the Team tab (`status`); do not log to Pilot activity.
+            team_kpis.refresh(self.main_checkout, self.state_dir)
+
+        self._run_job("team_kpis.refresh", refresh_team_kpis)
         self._base = ctx.known_base() or self._base
         return self._snapshot(ctx, after) != before
 

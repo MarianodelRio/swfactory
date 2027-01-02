@@ -10,6 +10,7 @@ import pytest
 from conftest import set_home
 
 from swfactory.adapters import github
+from swfactory.app.pilot import pilot as app_pilot
 from swfactory.app.task_context import Context
 from swfactory.board import collect as board_collect
 from swfactory.board import jobs as board_jobs
@@ -603,3 +604,19 @@ def test_jobs_run_due_refreshes_team_kpis_and_triggers_on_change(
     assert len(changes) == 1
     assert team_kpis.prs_merged_7d(state_dir)["status"] == "current"
     assert team_kpis.prs_merged_7d(state_dir)["value"] == 1
+
+
+def test_jobs_run_due_team_kpis_failure_does_not_log_to_pilot_activity(
+    project: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_dir = project.root / ".factory" / "state"
+    jobs = board_jobs.Jobs(project.root, state_dir)
+
+    def fail_gh(_d: str, _c: Path) -> list[dict[str, Any]]:
+        raise FactoryError("gh_failed", "none of the git remotes point to GitHub")
+
+    monkeypatch.setattr(github, "merged_prs_since", fail_gh)
+    monkeypatch.setattr("swfactory.app.sync.fetch", lambda *_a, **_kw: [])
+    jobs.run_due()
+    assert team_kpis.prs_merged_7d(state_dir)["status"] == "unavailable"
+    assert app_pilot.activity_log(state_dir) == []
