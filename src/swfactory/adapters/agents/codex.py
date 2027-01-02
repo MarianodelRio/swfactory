@@ -441,7 +441,9 @@ class Codex(AgentProvider):
         arguments = ["--dangerously-bypass-hook-trust"]
         for event in CODEX_EVENTS:
             arguments += ["-c", f"hooks.{event}=" + _toml([{"hooks": [_codex_hook(program, event, windows)]}])]
-        return arguments
+        # Codex's sandbox writes only in the worktree; the run's `swfactory` commands and its review report
+        # write the main checkout's `.factory/state`.
+        return arguments + (["--add-dir", str(state)] if state is not None else [])
 
     def session_files(self, home: Path, workspace: Path, registered: Sequence[TaskSession],
                       gaps: list[str], *, folders: list[Path] | None = None,
