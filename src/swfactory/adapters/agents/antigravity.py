@@ -449,20 +449,54 @@ class Antigravity(AgentProvider):
     def home_dir(self, home: Path) -> Path:
         return home / ".gemini" / "antigravity-cli"
 
-    def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
+    def _read_only_deny(self, cwd: str | Path | None) -> list[str]:
+        rules = [f"write_file({cwd})" if cwd else "write_file(*)"]
+        rules += [
+            "command(git push)", "command(git commit)", "command(git merge)", "command(git rebase)",
+            "command(git reset)", "command(git checkout)", "command(git switch)", "command(git worktree)",
+            "command(git stash)", "command(orca)", "command(ssh)", "command(docker)", "command(sudo)",
+        ]
+        return rules
+
+    def _options(self, model: str | None, effort: str | None, settings: Settings,
+                 cwd: str | Path | None = None, read_only: bool = False) -> list[str]:
         options = ["--model", model] if model else []
         options += ["--effort", effort] if effort else []  # honoured since agy 1.1.10
-        return options + (settings if isinstance(settings, list) else [])
+        extra = list(settings) if isinstance(settings, list) else []
+        if read_only:
+            deny_rules = self._read_only_deny(cwd)
+            if "--settings" in extra:
+                idx = extra.index("--settings")
+                if idx + 1 < len(extra):
+                    try:
+                        parsed = json.loads(extra[idx + 1])
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    if isinstance(parsed, dict):
+                        perms = parsed.setdefault("permissions", {})
+                        if isinstance(perms, dict):
+                            deny = list(perms.get("deny") or [])
+                            for rule in deny_rules:
+                                if rule not in deny:
+                                    deny.append(rule)
+                            perms["deny"] = deny
+                            extra[idx + 1] = json.dumps(parsed, ensure_ascii=False)
+                            return options + extra
+            extra += ["--settings", json.dumps({"permissions": {"deny": deny_rules}}, ensure_ascii=False)]
+        return options + extra
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return [*self._options(model, effort, settings), "--prompt-interactive", prompt]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return [*self._options(model, effort, settings, cwd=cwd, read_only=read_only), "--prompt-interactive", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return ["--conversation", session_id, *self._options(model, effort, settings), "--prompt-interactive", prompt]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return ["--conversation", session_id, *self._options(model, effort, settings, cwd=cwd, read_only=read_only),
+                "--prompt-interactive", prompt]
 
     def prompt_note(self, role: str) -> str | None:
         if role in ("lead", "designer"):
@@ -476,7 +510,7 @@ class Antigravity(AgentProvider):
                 "In Antigravity, run `swfactory` and `gh` outside the sandbox "
                 "(BypassSandbox: true) from the start: inside it they cannot see the project's state."
             )
-        elif role == "reviewer":
+        elif role in ("reviewer", "director"):
             note = (
                 "Antigravity: run `swfactory` commands with `BypassSandbox: true`; "
                 "read diffs one file at a time (`agy` cuts long output)."

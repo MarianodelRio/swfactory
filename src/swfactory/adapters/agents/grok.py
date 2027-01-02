@@ -309,11 +309,21 @@ class Grok(AgentProvider):
     def session_roots(self, home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
         return [self.home_dir(home) / "sessions"]
 
-    def _options(self, model: str | None, effort: str | None, cwd: str | Path | None) -> list[str]:
+    def _options(self, model: str | None, effort: str | None, cwd: str | Path | None,
+                 read_only: bool = False) -> list[str]:
         options = ["--model", model] if model else []
         options += ["--reasoning-effort", effort] if effort else []
         if cwd is not None:
             options += ["--cwd", str(cwd), "--trust"]
+        if read_only:
+            rules = [
+                f"Edit({cwd}/**)" if cwd is not None else "Edit(**)",
+                "Bash(git push *)", "Bash(git commit *)", "Bash(git merge *)", "Bash(git rebase *)",
+                "Bash(git reset *)", "Bash(git checkout *)", "Bash(git switch *)", "Bash(git worktree *)",
+                "Bash(git stash *)", "Bash(orca *)", "Bash(ssh *)", "Bash(docker *)", "Bash(sudo *)",
+            ]
+            for rule in dict.fromkeys(rules):
+                options += ["--deny", rule]
         return options
 
     def _prompt(self, prompt: str, prompt_file: str | None) -> list[str]:
@@ -323,14 +333,17 @@ class Grok(AgentProvider):
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
         sid = ["-s", session_id] if session_id else []
-        return [*sid, *self._options(model, effort, cwd), *self._prompt(prompt, prompt_file)]
+        return [*sid, *self._options(model, effort, cwd, read_only=read_only), *self._prompt(prompt, prompt_file)]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
-        return ["--resume", session_id, *self._options(model, effort, cwd), *self._prompt(prompt, prompt_file)]
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None,
+                    read_only: bool = False) -> list[str]:
+        return ["--resume", session_id, *self._options(model, effort, cwd, read_only=read_only),
+                *self._prompt(prompt, prompt_file)]
 
     def _hook_file(self, home: Path | None) -> Path:
         return self.home_dir(home or Path.home()) / "hooks" / "swfactory.json"

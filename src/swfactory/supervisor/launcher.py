@@ -386,10 +386,10 @@ class Supervisor:
         run = self._read_run()
         try:
             mcp_file = _mcp_file(self.root, self.run_id, self.provider, run.get("mcp", "all"), self.cwd)
-            argv = agents.resume_argv(self.provider, run.get("session_id"), prompt,
-                                      run.get("model"), run.get("effort"), self.cwd,
-                                      _hook_settings(self.provider, self.root, self.cwd),
-                                      mcp=run.get("mcp", "all"), mcp_file=mcp_file)
+            argv = agents.resume_argv(
+                self.provider, run.get("session_id"), prompt, run.get("model"), run.get("effort"),
+                self.cwd, _hook_settings(self.provider, self.root, self.cwd), mcp=run.get("mcp", "all"),
+                mcp_file=mcp_file, read_only=run.get("role") == "director")
             if reply:  # before the agent is stopped: a text that cannot be passed leaves it as it is
                 try:
                     system.check_batch_arguments(argv, argv[1:])
@@ -685,11 +685,12 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
         hooks = _hook_settings(run["provider"], root, run["cwd"])
         mcp = run.get("mcp", "all")
         mcp_file = _mcp_file(root, run_id, run["provider"], mcp, run["cwd"])
+        ro = run.get("role") == "director"
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                      run["cwd"], hooks, mcp=mcp, mcp_file=mcp_file, prompt_file=prompt_file)
+                run["cwd"], hooks, mcp=mcp, mcp_file=mcp_file, prompt_file=prompt_file, read_only=ro)
         return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks,
-                                  mcp=mcp, cwd=run["cwd"], mcp_file=mcp_file, prompt_file=prompt_file)
+            mcp=mcp, cwd=run["cwd"], mcp_file=mcp_file, prompt_file=prompt_file, read_only=ro)
 
     return supervisor.run(first_argv, run)
 
