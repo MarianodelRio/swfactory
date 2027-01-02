@@ -32,9 +32,13 @@ everyone.
 4. **Launch.** `uv run scripts/dev.py launch <worktree> [--brief FILE]` starts the worker (in an
    Orca tab, a terminal or as a subagent, per `.dev.local.toml`). `--brief` replaces
    `.dev/assignment.md` (keeping the previous one as `.dev/assignment.<n>.md`) for a review or
-   follow-up. Independent issues run in parallel; never two workers in one worktree.
-5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. It runs
-   `uv run scripts/dev.py check <worktree>`: `ruff`, `mypy`, the template marks, the tests of the touched
+   follow-up. Independent issues run in parallel; never two workers in one worktree. Run
+   `uv run scripts/dev.py wait <worktree> [--timeout S]` in the background to block until the
+   worker finishes instead of polling.
+5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. Optionally,
+   `uv run scripts/dev.py review <worktree> --agent <provider>` launches a second, read-only
+   reviewer of another provider against `git diff origin/main`, writing findings to `.dev/review.md`.
+   The lead runs `uv run scripts/dev.py check <worktree>`: `ruff`, `mypy`, the template marks, the tests of the touched
    modules and the unit tier, one line each (about a minute). It fixes small things itself, or sends the worker
    a precise follow-up. Something unexpected found here (a wrong assumption, an older bug) is checked
    against real data before it is accepted.
@@ -129,8 +133,10 @@ person's subscription.
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests or `main`), `status`, `check`,
+  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests, `main`, or a worker worktree), `status`, `check`,
   `changelog`, `link`:
+  - `wait <worktree> [--timeout S]` — block until `.dev/report.md` is newer than the assignment or the Orca terminal is gone/idle, then print the report's first lines and `git status --short`.
+  - `review <worktree> --agent <provider> [--model M] [--same]` — launch a read-only second-provider reviewer against `git diff origin/main`, writing findings to `.dev/review.md`.
   - `read <worktree> [--lines N]` — print the last N non-empty lines from the worker's Orca terminal.
   - `rebase <worktree>` — rebase a worker's uncommitted work onto `origin/main` (auto-merging `i18n/*.json` keys).
   - `clean <worktree> [--force]` — close the saved Orca terminal, remove the worktree, and delete its merged branch.
