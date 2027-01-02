@@ -1,7 +1,7 @@
 # How swfactory compares
 
 Many open-source projects give coding agents a workflow. They overlap, and several combine well.
-This page is a short, honest map, as we understand each project in December 2026 — check their
+This page is a short, honest map, as we understand each project in January 2027 — check their
 own documentation, which changes fast, and open an issue if something here is wrong.
 
 ## In one line each
@@ -34,6 +34,14 @@ own documentation, which changes fast, and open an issue if something here is wr
   running a few agents. swfactory is that local tool for one person: no server or database, its
   state in the repository, and "done" means a design you approved, every criterion proven on the
   final commit, an independent review and a merged pull request.
+- **[Topping Out](https://github.com/kaithoughtarchitect/toppingout)**: the closest to swfactory we
+  know. You give one bot in Orca, the Superintendent, a measurable goal; it plans a board of jobs and
+  runs them one after the other, each with one strong model or a planner plus a cheaper builder, and
+  nothing merges before another company's model has inspected it. Without Orca you carry its orders
+  by hand. swfactory runs in any terminal, builds several tasks at once in their own worktrees, and
+  you drive it from its live board (on your phone too, through Orca mobile) over a CLI that keeps the
+  state in the repository. Topping Out does some things better: one chat for a whole goal, and the
+  split between an expensive model and a cheap one.
 
 ## What swfactory adds
 
@@ -65,6 +73,8 @@ swfactory focuses on what happens between your approval and the merge:
 - You want the agent to code more carefully, one session at a time → a skill pack such as
   Superpowers.
 - You mainly want good specs before coding → Spec Kit or OpenSpec.
+- You want to give one bot in Orca a measurable goal and let it run the jobs one by one, with a
+  planner and a cheaper builder and another company's model inspecting every merge → Topping Out.
 - A team shares agents and wants one hosted or self-hosted board, with roles and chat integrations
   → Multica.
 - You lead several agents on a real codebase and want "done" to mean approved, proven and
