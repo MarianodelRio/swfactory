@@ -25,12 +25,21 @@ Agents say *done*. swfactory makes them show it. You approve each design; the ag
 by task in their own branches, test it, review each other's work and open a pull request with the
 evidence for every acceptance criterion.
 
-- **Autonomy you choose.** In **Copilot** you start each task and ask to merge it; in **Autopilot** the
-  factory starts tasks, resumes them after a usage limit, fixes a red CI once and merges them on its own.
-- **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
-  Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot.
+- **A pull request with proof.** Each acceptance criterion comes with the test or command that
+  proves it, and your checks ran before you see it.
+- **Checked by a second agent.** A reviewer agent, from another provider if you like, checks the
+  work, and what it finds is fixed before the pull request is ready.
+- **You stay in charge.** Nothing is approved without you. Nothing is merged without you, unless you
+  turn on Autopilot: then the factory also starts tasks, resumes them after a usage limit and merges.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex,
   Antigravity or Grok Build), in any terminal or in Orca, followed from a live board.
+
+**What you get at the end**, from [a real pull request](https://github.com/MarianodelRio/autobot/pull/130)
+in a production project (it writes in Spanish): three acceptance criteria verified, the checks passed,
+and a second agent's review that found a real bug, pressing the new button twice went back to the
+menu, fixed before merging.
+
+<img src="https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/example-pr.png" alt="The acceptance criteria and reviews of a pull request opened by swfactory" width="520">
 
 <!-- The board tour (docs/assets/board-tour.mp4, from scripts/dev/board_tour.py), uploaded on github.com:
      GitHub plays a github.com/user-attachments link on its own line; PyPI shows it as a link. -->

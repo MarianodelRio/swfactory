@@ -331,7 +331,7 @@ def test_trust_edit_is_idempotent_and_keeps_the_rest(tmp_path: Path) -> None:
     key = provider.trust_key(repo)
     other = tmp_path / "other"
     original = (
-        f"[folders.\"{other}\"]\n"
+        f"[folders.{json.dumps(str(other))}]\n"  # a TOML basic string: Windows backslashes escaped
         "trusted = true\n"
         "decided_at = 5\n"
     )
