@@ -1,5 +1,10 @@
-"""Counting and invalidation tests for catalog reuse and awaiting-design caching."""
+"""Counting and invalidation tests for catalog reuse, awaiting-design caching, and detail routes."""
 
+import json
+import os
+from pathlib import Path
+
+import pytest
 import yaml
 from conftest import CHANGE, FOLDER
 from test_board_speed import collect, home, twenty, twenty_tasks_design  # noqa: F401
@@ -9,8 +14,13 @@ from swfactory.app.task import catalog as task_catalog
 from swfactory.app.task import status as task_status
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
+from swfactory.board import details, timeline
+from swfactory.core.output import FactoryError
 from swfactory.domain import design_parse
 from swfactory.store import designs
+from swfactory.store.state import TaskStore
+
+_TASK = "CHG-0007-01"
 
 
 def test_other_tasks_builds_catalog_once_per_collect(twenty, home, monkeypatch):  # noqa: F811
@@ -96,3 +106,155 @@ def test_awaiting_design_caches_tasks_and_draft_until_files_change(twenty, home,
     collect(repo, home)
     assert approved_calls == 1
     assert draft_calls == 1
+
+
+def _change(root: Path, change_id: str, body: str) -> task_context.Context:
+    folder = root / ".factory" / "changes" / change_id
+    folder.mkdir(parents=True)
+    (folder / "design.md").write_text(body, encoding="utf-8")
+    return task_context.Context(root, TaskStore(root / ".factory" / "state"))
+
+
+def _design_body(title: str) -> str:
+    task = f"- id: CHG-0007-01\n  title: {title}\n  depends_on: []\n  complexity: normal\n  review: true\n"
+    return f"# CHG-0007 — {title}\n\n## Goal and scope\n\n{title}.\n\n## Tasks\n```yaml\n{task}```\n"
+
+
+def test_design_text_is_cached_until_design_md_changes(tmp_path, monkeypatch):
+    details._design_cache.clear()
+    ctx = _change(tmp_path, "CHG-0007", _design_body("Ship the cache"))
+    reads = 0
+    real = designs.read_change_meta
+
+    def counted(folder):
+        nonlocal reads
+        reads += 1
+        return real(folder)
+
+    monkeypatch.setattr(designs, "read_change_meta", counted)
+    first = details.design_text(ctx, "chg-0007")
+    second = details.design_text(ctx, "CHG-0007")
+    assert second == first and reads == 1
+    assert first["summary"]["tasks"][0]["id"] == "CHG-0007-01"
+
+    design = tmp_path / ".factory" / "changes" / "CHG-0007" / "design.md"
+    design.write_text(_design_body("Ship the cache again"), encoding="utf-8")
+    third = details.design_text(ctx, "CHG-0007")
+    assert reads == 2 and "again" in third["markdown"] and third != first
+
+    design.unlink()
+    with pytest.raises(FactoryError):
+        details.design_text(ctx, "CHG-0007")
+
+
+def test_design_text_cache_does_not_cross_change_directories(tmp_path):
+    details._design_cache.clear()
+    left = _change(tmp_path / "left", "CHG-0007", _design_body("alpha title"))
+    right = _change(tmp_path / "right", "CHG-0007", _design_body("beta title!"))
+    # Same length and the same stamp would collide if the key were only the change id.
+    paths = (left.changes_dir / "CHG-0007" / "design.md", right.changes_dir / "CHG-0007" / "design.md")
+    assert paths[0].stat().st_size == paths[1].stat().st_size
+    for path in paths:
+        _same_stamp(path)
+    assert "alpha" in details.design_text(left, "CHG-0007")["markdown"]
+    assert "beta" in details.design_text(right, "CHG-0007")["markdown"]
+    assert "alpha" in details.design_text(left, "CHG-0007")["markdown"]
+
+
+def _same_stamp(path: Path) -> None:
+    """Give `path` a fixed mtime so two files can share a `(mtime_ns, size)` stamp."""
+    stamp = 1_700_000_000_000_000_000
+    os.utime(path, ns=(stamp, stamp))
+
+
+def _task_files(state: Path, task_id: str, events: list[str]) -> Path:
+    state.mkdir(parents=True, exist_ok=True)
+    (state / f"{task_id}.json").write_text("{}", encoding="utf-8")
+    path = state / f"{task_id}.events.jsonl"
+    path.write_text("".join(events), encoding="utf-8")
+    return path
+
+
+def _note(text: str, at: str = "2026-06-01T00:00:00Z") -> str:
+    return json.dumps({"at": at, "event": "note", "state": {"notes": [{"text": text, "at": at}]}}) + "\n"
+
+
+def test_timeline_is_cached_until_the_events_file_changes(tmp_path, monkeypatch):
+    timeline._timeline_cache.clear()
+    state = tmp_path / "state"
+    path = _task_files(state, _TASK, [_note("first note")])
+    reads = 0
+    real_open = Path.open
+
+    def counted_open(self, mode="r", *args, **kwargs):
+        nonlocal reads
+        if self == path:
+            reads += 1
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counted_open)
+    first = timeline.task_timeline(state, _TASK)
+    opened = reads
+    second = timeline.task_timeline(state, _TASK)
+    assert second == first and reads == opened and "first note" in json.dumps(first)
+
+    path.write_text(path.read_text(encoding="utf-8") + _note("second note", "2026-06-01T00:01:00Z"), encoding="utf-8")
+    after_write = reads
+    third = timeline.task_timeline(state, _TASK)
+    assert reads > after_write and "second note" in json.dumps(third)
+
+
+def test_timeline_cache_is_per_state_directory_even_with_the_same_stamp(tmp_path):
+    timeline._timeline_cache.clear()
+    left = _task_files(tmp_path / "a", _TASK, [_note("alpha note!")])
+    right = _task_files(tmp_path / "b", _TASK, [_note("beta note!!")])
+    assert left.stat().st_size == right.stat().st_size
+    _same_stamp(left)
+    _same_stamp(right)
+    assert "alpha" in json.dumps(timeline.task_timeline(left.parent, _TASK))
+    assert "beta" in json.dumps(timeline.task_timeline(right.parent, _TASK))
+
+
+def test_timeline_tails_a_long_log_and_still_masks_secrets(tmp_path, monkeypatch):
+    timeline._timeline_cache.clear()
+    secret = "sk-ant-api03-" + "a" * 32
+    marker = "PREFIX-MARKER-" + ("x" * 2_000_000)
+    lines = [marker + "\n"]
+    lines.extend(_note(f"old {i}") for i in range(520))
+    lines.append(_note(f"see {secret}", "2026-06-02T00:00:00Z"))
+    state = tmp_path / "state"
+    path = _task_files(state, _TASK, lines)
+    size = path.stat().st_size
+    read_bytes = 0
+    real_open = Path.open
+
+    def counting_open(self, mode="r", *args, **kwargs):
+        handle = real_open(self, mode, *args, **kwargs)
+        if self != path:
+            return handle
+
+        class _Count:
+            def read(self, n=-1):
+                nonlocal read_bytes
+                data = handle.read(n)
+                read_bytes += len(data)
+                return data
+
+            def seek(self, *seek_args, **seek_kwargs):
+                return handle.seek(*seek_args, **seek_kwargs)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exit_args):
+                handle.close()
+                return False
+
+        return _Count()
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    found = timeline.task_timeline(state, _TASK)
+    dumped = json.dumps(found)
+    assert found["truncated"] is True and marker not in dumped and secret not in dumped
+    assert "[redacted]" in dumped
+    assert read_bytes < size // 2
