@@ -697,6 +697,24 @@ def test_launch_grok_is_interactive_with_deny_rules_and_a_read_only_mode(dev_env
     assert edit_rule in res_read.stdout
 
 
+def test_launch_passes_the_effort_to_each_agent_and_the_model_only_to_its_agent(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/62-effort")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Do it.\n", encoding="utf-8")
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "terminal"\nagent = "antigravity"\nmodel = "gemini-x-medium"\neffort = "medium"\n',
+        encoding="utf-8")
+
+    grok = dev_env.run("launch", str(wt), "--agent", "grok").stdout
+    assert "--reasoning-effort medium" in grok and "gemini-x-medium" not in grok
+    claude = dev_env.run("launch", str(wt), "--agent", "claude", "--effort", "high").stdout
+    assert "--effort high" in claude and "gemini-x-medium" not in claude
+    codex = dev_env.run("launch", str(wt), "--agent", "codex").stdout
+    assert 'model_reasoning_effort=' in codex and "medium" in codex
+    agy = dev_env.run("launch", str(wt)).stdout
+    assert "gemini-x-medium" in agy and "--effort" not in agy and "reasoning" not in agy
+
+
 def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
     (dev_env.repo.root / ".dev.local.toml").write_text(
         "[queue]\npoll_seconds = 0\nmax_polls = 5\n",

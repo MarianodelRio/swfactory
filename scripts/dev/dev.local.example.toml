@@ -8,8 +8,10 @@ opener = "terminal"
 # worktrees = "../swfactory-worktrees"
 # Default worker agent: "claude", "codex", "antigravity" or "grok".
 agent = "claude"
-# Default model passed to the worker agent (optional).
+# Default model for the default agent (optional; another --agent uses its own default).
 # model = "your-model-id"
+# Reasoning effort for Claude, Codex and Grok workers (optional; Antigravity's is in its model name).
+# effort = "medium"
 # Path to the Orca CLI binary when opener = "orca" (default: "orca").
 # orca = "/path/to/orca"
 # Optional JSON settings template for Antigravity (trustedWorkspaces is filled per worktree).
