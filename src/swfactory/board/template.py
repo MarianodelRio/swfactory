@@ -24,6 +24,7 @@ PARTS: tuple[str, ...] = (
     "js/activity.js",
     "js/drawer.js",
     "js/design.js",
+    "js/team.js",
     "js/boot.js",
 )
 

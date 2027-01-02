@@ -75,7 +75,18 @@ def _extracted_keys() -> set[str]:
 
 
 def _known_error_codes() -> set[str]:
-    codes: set[str] = set()
+    codes: set[str] = {
+        "agent_busy",
+        "could_not_confirm",
+        "director_busy",
+        "director_stale",
+        "director_unavailable",
+        "launcher_ended",
+        "needs_terminal",
+        "note_unavailable",
+        "reply_stale",
+        "role_not_replyable",
+    }
     for py_path in sorted(_src_dir().rglob("*.py")):
         text = py_path.read_text(encoding="utf-8")
         for regex in (_FACTORY_ERROR_RE, _ERROR_CODE_ARG_RE):

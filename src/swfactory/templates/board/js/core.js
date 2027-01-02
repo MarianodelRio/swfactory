@@ -47,6 +47,7 @@ const ROLE_LABELS = {
   agent: tr("agent"),
   designer: tr("designer"),
   analyst: tr("analyst"),
+  director: tr("director"),
   subagent: tr("subagent"),
   validation: tr("validation"),
   review: tr("review"),
@@ -146,7 +147,8 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, activitySeen: "", group: "", query: "", pending: {}, armed: {}, design: {}, tokens: {}, timelines: {} };
+             quickMerged: false, activitySeen: "", group: "", query: "", pending: {}, armed: {}, design: {}, tokens: {}, timelines: {},
+             teamRun: null, teamDirectorNew: false, teamFocus: null, teamDetails: {}, teamDrafts: {}, teamComposer: {}, teamManual: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
