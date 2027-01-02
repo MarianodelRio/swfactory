@@ -71,6 +71,6 @@ All skills are listed in [Skills](https://github.com/MarianodelRio/swfactory/blo
 ## Learn more
 
 [User guide](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide.md) ·
-[How it compares](https://github.com/MarianodelRio/swfactory/blob/main/docs/comparison.md) · [FAQ](https://github.com/MarianodelRio/swfactory/blob/main/docs/faq.md) ·
+[Case study: 49 tasks in production](https://github.com/MarianodelRio/swfactory/blob/main/docs/case-study-autobot.md) · [How it compares](https://github.com/MarianodelRio/swfactory/blob/main/docs/comparison.md) · [FAQ](https://github.com/MarianodelRio/swfactory/blob/main/docs/faq.md) ·
 [Changelog](https://github.com/MarianodelRio/swfactory/blob/main/CHANGELOG.md) · [Roadmap](https://github.com/MarianodelRio/swfactory/blob/main/ROADMAP.md) ·
 [Contributing](https://github.com/MarianodelRio/swfactory/blob/main/CONTRIBUTING.md) · [MIT license](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)

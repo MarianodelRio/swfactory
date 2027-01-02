@@ -11,6 +11,7 @@
 - [User guide](guide.md) — how to install and use swfactory, one short page per topic.
 - [FAQ](faq.md) — short answers to the first questions people ask.
 - [Comparison](comparison.md) — how swfactory relates to other agent workflow tools.
+- [Case study](case-study-autobot.md) — 49 tasks of a production project in Autopilot: time, tokens, what kept it safe, what did not work.
 - [Internals](internals/index.md) — review, verification and measurement contracts (contributors).
 - [Maintaining](maintaining.md) — how the maintainer works: a lead session and parallel workers.
 - [Releasing](releasing.md) — how a version is published (maintainer).
