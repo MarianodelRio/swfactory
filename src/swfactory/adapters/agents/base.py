@@ -181,6 +181,7 @@ class AgentProvider:
     chooses_session_id: bool = False
     supports_mcp: bool = False
     supports_effort: bool = True
+    supports_prompt_file: bool = False  # a long prompt is a path (`--prompt-file`) instead of a pointer sentence
     repo_settings_file: str | None = None
     repo_settings_defaults: Mapping[str, Any] = MappingProxyType({})
     init_templates: Mapping[str, str] = MappingProxyType({})
@@ -195,6 +196,12 @@ class AgentProvider:
         """Whether the provider program is installed and its `--version`."""
         return system.probe_version(self.program, self.env_var, timeout)
 
+    def local_models(self, timeout: float = 3.0) -> list[dict[str, Any]] | None:
+        """Models this provider reports itself when Orca's catalog has none for it, or None.
+
+        The same shape as a catalog entry: `{id, label, default, efforts}`."""
+        return None
+
     def home_dir(self, home: Path) -> Path | None:
         """Default state/config folder for this provider under `home`, or None."""
         return None
@@ -206,13 +213,15 @@ class AgentProvider:
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None,
-                    mcp_file: str | Path | None = None) -> list[str]:
-        """Command-line arguments after `command()` for a new interactive session."""
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
+        """Command-line arguments after `command()` for a new interactive session.
+
+        `prompt_file`, when set, is a path the provider may pass instead of `prompt`."""
         return [prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all",
-                    mcp_file: str | Path | None = None) -> list[str]:
+                    mcp_file: str | Path | None = None, prompt_file: str | None = None) -> list[str]:
         """Command-line arguments after `command()` to resume an existing session."""
         return [prompt]
 

@@ -1,0 +1,1 @@
+{"timestamp": 0, "method": "session/update", "params": {"sessionId": "00000000-0000-4000-8000-000000000001", "update": {"sessionUpdate": "user_message_chunk", "content": {"text": "hello"}}}}

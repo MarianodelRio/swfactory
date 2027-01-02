@@ -69,13 +69,13 @@
     "route": "/api/tasks/launch",
     "status": 400,
     "code": "usage_error",
-    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'agent' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "launch: bad reviewer": {
     "route": "/api/tasks/launch",
     "status": 400,
     "code": "usage_error",
-    "message": "'reviewer' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'reviewer' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "launch: task wins over agent": {
     "route": "/api/tasks/launch",
@@ -87,7 +87,7 @@
     "route": "/api/tasks/launch",
     "status": 400,
     "code": "usage_error",
-    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'agent' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "approve-category: missing task": {
     "route": "/api/tasks/approve-category",
@@ -213,7 +213,7 @@
     "route": "/api/ideas/design",
     "status": 400,
     "code": "usage_error",
-    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'agent' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "design-idea: idea wins over agent": {
     "route": "/api/ideas/design",
@@ -231,7 +231,7 @@
     "route": "/api/improve/start",
     "status": 400,
     "code": "usage_error",
-    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'agent' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "pilot-mode: missing mode": {
     "route": "/api/pilot/mode",
@@ -279,13 +279,13 @@
     "route": "/api/config/agents",
     "status": 400,
     "code": "usage_error",
-    "message": "'lead' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'lead' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "config-agents: bad reviewer": {
     "route": "/api/config/agents",
     "status": 400,
     "code": "usage_error",
-    "message": "'reviewer' must be claude or codex or antigravity, not 'gpt'"
+    "message": "'reviewer' must be claude or codex or antigravity or grok, not 'gpt'"
   },
   "http: non-json content-type": {
     "route": "/api/tasks/launch",

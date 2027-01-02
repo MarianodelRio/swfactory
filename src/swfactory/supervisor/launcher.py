@@ -678,18 +678,18 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
         supervisor.session = str(uuid.uuid4())
 
     def first_argv() -> list[str]:
-        # The real prompt is in a side file the opener left (the record's copy is masked). It is read,
-        # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
-        prompt = runs.take_prompt(root, run_id) or run["prompt"]
-        prompt = runs.deliverable_prompt(root, run_id, prompt)
+        # Read once, after the run was claimed: a refused launcher leaves the side file for its owner.
+        raw = runs.take_prompt(root, run_id) or run["prompt"]
+        prompt, prompt_file = runs.deliver_prompt(
+            root, run_id, raw, agent_providers.get(run["provider"]).supports_prompt_file)
         hooks = _hook_settings(run["provider"], root, run["cwd"])
         mcp = run.get("mcp", "all")
         mcp_file = _mcp_file(root, run_id, run["provider"], mcp, run["cwd"])
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                      run["cwd"], hooks, mcp=mcp, mcp_file=mcp_file)
+                                      run["cwd"], hooks, mcp=mcp, mcp_file=mcp_file, prompt_file=prompt_file)
         return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks,
-                                  mcp=mcp, cwd=run["cwd"], mcp_file=mcp_file)
+                                  mcp=mcp, cwd=run["cwd"], mcp_file=mcp_file, prompt_file=prompt_file)
 
     return supervisor.run(first_argv, run)
 
