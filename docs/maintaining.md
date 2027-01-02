@@ -32,15 +32,20 @@ everyone.
 4. **Launch.** `uv run scripts/dev.py launch <worktree> [--brief FILE]` starts the worker (in an
    Orca tab, a terminal or as a subagent, per `.dev.local.toml`). `--brief` replaces
    `.dev/assignment.md` (keeping the previous one as `.dev/assignment.<n>.md`) for a review or
-   follow-up. Independent issues run in parallel; never two workers in one worktree.
-5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. It runs
-   `uv run scripts/dev.py check <worktree>`: `ruff`, `mypy`, the template marks, the tests of the touched
+   follow-up. Independent issues run in parallel; never two workers in one worktree. Run
+   `uv run scripts/dev.py wait <worktree> [--timeout S]` in the background to block until the
+   worker finishes instead of polling.
+5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. Optionally,
+   `uv run scripts/dev.py review <worktree> --agent <provider>` launches a second, read-only
+   reviewer of another provider against `git diff origin/main`, writing findings to `.dev/review.md`.
+   The lead runs `uv run scripts/dev.py check <worktree>`: `ruff`, `mypy`, the template marks, the tests of the touched
    modules and the unit tier, one line each (about a minute). It fixes small things itself, or sends the worker
    a precise follow-up. Something unexpected found here (a wrong assumption, an older bug) is checked
    against real data before it is accepted.
-6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... --body ...` checks the title,
-   commits with an `Assisted-by` trailer naming the worker, pushes and opens the pull request from the
-   template: what and why, and each acceptance criterion with its proof.
+6. **Pull request.** `uv run scripts/dev.py pr <worktree> --title ... [--body FILE] [--assisted-by ...]` checks the title,
+   commits if the tree has changes with an `Assisted-by` trailer naming the worker, pushes, and opens the pull request
+   (or prints its number if one already exists). Without `--body`, it builds the body from `.dev/report.md` following
+   the pull request template: what and why, `Closes #N`, and each acceptance criterion with its proof.
 7. **Land.** `uv run scripts/dev.py queue <pr>...` lands the pull requests as a set. Each one is
    squash-merged as soon as its required checks are green, in whatever order that happens. A branch is
    updated with `main` only when GitHub reports a conflict, or when a file the pull request changes was
@@ -126,16 +131,26 @@ What reviews of worker changes keep finding, besides the checks of `dev-review`:
 personal: the default worker agent and model, how a worker is opened, how many run at once and
 where worktrees go. Nothing personal goes into the repository.
 
-A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Antigravity and Grok run
-with deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`) and a `--read-only`
-mode for research and reviews. Grok always runs interactively: `grok -p` bills API credits, not the
-person's subscription.
+A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Codex runs interactively
+in the worktree with its workspace-write sandbox and `-a never` so approvals cannot stall it. Use
+`--read-only` for Codex, Antigravity or Grok research and review workers. Antigravity and Grok also
+use deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`). Grok always runs
+interactively: `grok -p` bills API credits, not the person's subscription.
+
+For the configured default agent, `[worker] model` selects the implementation model. When Codex is
+the default, `read_only_model` optionally selects a different model for `--read-only`; `--model` overrides either.
+The example selects `gpt-6.1-terra` and `gpt-6.2-sol` for Codex. When Codex effort is set by
+`--effort` or `[worker] effort`, launch writes an effort-specific `swfactory-effort-<effort>.config.toml`
+profile in `CODEX_HOME` (or `~/.codex`) and selects it with `-p`. A conflicting existing profile
+is left untouched and stops the launch. Codex requires a writable Codex home for this setting.
 
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue` (`--clean`, `--detach`), `wait` (for checks of pull requests or `main`), `status`, `check`,
+  `pr`, `queue` (`--clean`, `--detach`), `wait` (for checks of pull requests, `main`, or a worker worktree), `status`, `check`,
   `changelog`, `link`:
+  - `wait <worktree> [--timeout S]` — block until `.dev/report.md` is newer than the assignment or the Orca terminal is gone/idle, then print the report's first lines and `git status --short`.
+  - `review <worktree> --agent <provider> [--model M] [--same]` — launch a read-only second-provider reviewer against `git diff origin/main`, writing findings to `.dev/review.md`.
   - `read <worktree> [--lines N]` — print the last N non-empty lines from the worker's Orca terminal.
   - `rebase <worktree>` — rebase a worker's uncommitted work onto `origin/main` (auto-merging `i18n/*.json` keys).
   - `clean <worktree> [--force]` — close the saved Orca terminal, remove the worktree, and delete its merged branch.

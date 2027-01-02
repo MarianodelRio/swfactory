@@ -7,9 +7,11 @@ opener = "terminal"
 # Directory for git worktrees when opener = "terminal" (default: ../<repo>-worktrees).
 # worktrees = "../swfactory-worktrees"
 # Default worker agent: "claude", "codex", "antigravity" or "grok".
-agent = "claude"
+agent = "codex"
 # Default model for the default agent (optional; another --agent uses its own default).
-# model = "your-model-id"
+model = "gpt-6.1-terra"
+# Model for read-only Codex workers when Codex is the default agent (falls back to model).
+read_only_model = "gpt-6.2-sol"
 # Reasoning effort for Claude, Codex and Grok workers (optional; Antigravity's is in its model name).
 # effort = "medium"
 # Path to the Orca CLI binary when opener = "orca" (default: "orca").

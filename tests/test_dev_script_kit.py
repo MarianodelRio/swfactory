@@ -666,3 +666,124 @@ def test_moved_compares_ast_with_qualifiers_and_renames(kit_env: DevKitEnv) -> N
     assert res_diff.returncode == 1
     assert "changed bar" in res_diff.stdout
     assert "new extra" in res_diff.stdout
+
+
+def test_wait_worktree_report_newer_than_assignment(kit_env: DevKitEnv) -> None:
+    (kit_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "terminal"\npoll_seconds = 0.01\n',
+        encoding="utf-8",
+    )
+    wt = kit_env.repo.add_worktree("feat/90-wait-report")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    assign = wt / ".dev" / "assignment.md"
+    report = wt / ".dev" / "report.md"
+
+    assign.write_text("Build X\n", encoding="utf-8")
+    report.write_text("Old report\n", encoding="utf-8")
+    now = assign.stat().st_mtime
+    os.utime(report, (now - 10, now - 10))
+
+    # Stale report (older than assignment) must time out
+    res_timeout = kit_env.run("wait", str(wt), "--timeout", "0.05")
+    assert res_timeout.returncode != 0
+
+    # Fresh report newer than assignment -> done, prints first lines and git status --short
+    report_lines = [f"Report line {i}" for i in range(1, 16)]
+    report.write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+    os.utime(report, (now + 10, now + 10))
+    (wt / "changed.txt").write_text("hello\n", encoding="utf-8")
+
+    res_done = kit_env.run("wait", str(wt), "--timeout", "2")
+    assert res_done.returncode == 0, res_done.stdout + res_done.stderr
+    assert "done" in res_done.stdout.lower()
+    assert "Report line 1" in res_done.stdout
+    assert "Report line 15" not in res_done.stdout
+    assert "?? changed.txt" in res_done.stdout
+
+
+def test_wait_worktree_orca_terminal_idle_or_gone(kit_env: DevKitEnv) -> None:
+    (kit_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "orca"\npoll_seconds = 0.01\n',
+        encoding="utf-8",
+    )
+    wt = kit_env.repo.add_worktree("feat/91-wait-orca")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Build Y\n", encoding="utf-8")
+    (wt / "dirty.txt").write_text("wip\n", encoding="utf-8")
+
+    # Idle Orca terminal
+    (wt / ".dev" / "terminal").write_text("term_idle\n", encoding="utf-8")
+    kit_env.write_orca("terminals.json", {"term_idle": {"idle": True, "screen": "$ "}})
+    res_idle = kit_env.run("wait", str(wt), "--timeout", "2")
+    assert res_idle.returncode == 0, res_idle.stdout + res_idle.stderr
+    assert "done" in res_idle.stdout.lower()
+    assert "?? dirty.txt" in res_idle.stdout
+
+    # Gone Orca terminal (not in terminals.json -> terminal read exits 1)
+    (wt / ".dev" / "terminal").write_text("term_gone\n", encoding="utf-8")
+    res_gone = kit_env.run("wait", str(wt), "--timeout", "2")
+    assert res_gone.returncode == 0, res_gone.stdout + res_gone.stderr
+    assert "done" in res_gone.stdout.lower()
+    assert "?? dirty.txt" in res_gone.stdout
+
+
+def test_review_launches_readonly_other_provider_and_refuses_same(kit_env: DevKitEnv) -> None:
+    (kit_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "orca"\nagent = "claude"\n',
+        encoding="utf-8",
+    )
+    wt = kit_env.repo.add_worktree("feat/92-review")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Implement Z\n", encoding="utf-8")
+
+    # Copy dev-review skill into repo so brief builder reads it
+    skill_src = REPO_ROOT / ".agents" / "skills" / "dev-review"
+    skill_dst = kit_env.repo.root / ".claude" / "skills" / "dev-review"
+    (skill_dst / "references").mkdir(parents=True, exist_ok=True)
+    for rel in ("SKILL.md", "references/conformance.md", "references/quality.md"):
+        (skill_dst / rel).write_text((skill_src / rel).read_text(encoding="utf-8"), encoding="utf-8")
+
+    # Builder launch records .dev/agent and .dev/terminal
+    res_launch = kit_env.run("launch", str(wt), "--agent", "claude")
+    assert res_launch.returncode == 0, res_launch.stderr
+    assert (wt / ".dev" / "agent").read_text(encoding="utf-8").strip() == "claude"
+    assert (wt / ".dev" / "terminal").read_text(encoding="utf-8").strip() == "term_fake_1"
+
+    # Same provider refused without --same
+    calls_before = len(kit_env.orca_calls())
+    res_same = kit_env.run("review", str(wt), "--agent", "claude")
+    assert res_same.returncode != 0
+    assert len(kit_env.orca_calls()) == calls_before
+
+    # Different provider succeeds, opens its own terminal, keeps builder files untouched
+    res_codex = kit_env.run("review", str(wt), "--agent", "codex", "--model", "gpt-5.3-codex")
+    assert res_codex.returncode == 0, res_codex.stderr
+    assert (wt / ".dev" / "agent").read_text(encoding="utf-8").strip() == "claude"
+    assert (wt / ".dev" / "terminal").read_text(encoding="utf-8").strip() == "term_fake_1"
+    assert (wt / ".dev" / "assignment.md").read_text(encoding="utf-8") == "Implement Z\n"
+
+    brief = (wt / ".dev" / "review-brief.md").read_text(encoding="utf-8")
+    assert "git diff origin/main" in brief
+    assert ".dev/review.md" in brief
+    assert "Conformance" in brief and "Quality" in brief
+    assert "file:line" in brief
+
+    create_calls = [c for c in kit_env.orca_calls() if c[:2] == ["terminal", "create"]]
+    assert len(create_calls) == 2
+    review_cmd = create_calls[1][create_calls[1].index("--command") + 1]
+    assert "codex" in review_cmd and "gpt-5.3-codex" in review_cmd and ".dev/review-brief.md" in review_cmd
+
+    # --same allows reviewing with the same provider
+    res_override = kit_env.run("review", str(wt), "--agent", "claude", "--same")
+    assert res_override.returncode == 0, res_override.stderr
+
+    # Read-only mode verified via antigravity settings in terminal opener
+    (kit_env.repo.root / ".dev.local.toml").write_text('[worker]\nopener = "terminal"\n', encoding="utf-8")
+    agy_src = REPO_ROOT / "scripts" / "dev" / "antigravity-read.json"
+    (kit_env.repo.root / "scripts" / "dev").mkdir(parents=True, exist_ok=True)
+    (kit_env.repo.root / "scripts" / "dev" / "antigravity-read.json").write_text(
+        agy_src.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    res_agy = kit_env.run("review", str(wt), "--agent", "antigravity")
+    assert res_agy.returncode == 0, res_agy.stderr
+    assert "write_file" in res_agy.stdout and str(wt.resolve()) in res_agy.stdout
