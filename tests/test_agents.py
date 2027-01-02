@@ -135,6 +135,15 @@ def test_codex_hooks_escape_what_toml_needs_escaped():
     assert shlex.split(handler["command"]) == ['/a "b"/\\c', "agent-event", "Stop"]
 
 
+def test_codex_can_write_the_factory_state_it_is_launched_with(tmp_path):
+    state = tmp_path / ".factory" / "state"
+    settings = agents.hook_settings("codex", SPACED, windows=False, state=state)
+    assert settings[-2:] == ["--add-dir", str(state)]
+    resume = agents.resume_argv("codex", "s", "go", None, None, "/w", settings)
+    assert resume[resume.index("--add-dir") + 1] == str(state) and resume[-1] == "go"
+    assert "--add-dir" not in agents.hook_settings("codex", SPACED, windows=False)
+
+
 def test_hooks_for_an_unknown_provider_are_refused():
     with pytest.raises(FactoryError):
         agents.hook_settings("gemini", SPACED)
