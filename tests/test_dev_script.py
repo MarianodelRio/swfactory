@@ -110,6 +110,7 @@ if argv[:2] == ["pr", "view"]:
         "state": p.get("state", "OPEN"),
         "headRefName": p.get("head", ""),
         "mergeable": p.get("mergeable", "MERGEABLE"),
+        "mergeStateStatus": p.get("mergeStateStatus", "CLEAN"),
         "mergeCommit": {"oid": p["merge_sha"]} if p.get("merge_sha") else None,
     }
     print(json.dumps(out))
@@ -144,7 +145,7 @@ if argv[:2] == ["pr", "merge"]:
     if match and actual and match != actual:
         print("Head branch was modified", file=sys.stderr)
         sys.exit(1)
-    merge_sha = p.get("next_merge_sha") or f"merge{num:03d}" + "a" * 32
+    merge_sha = p.get("next_merge_sha") or f"merge{int(num):03d}" + "a" * 32
     p["state"] = "MERGED"
     p["merge_sha"] = merge_sha
     save("prs.json", prs)
@@ -291,6 +292,7 @@ class DevEnv:
 
     def run(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
+        env["CODEX_HOME"] = str(self.tmp / "codex-home")
         env["DEV_GH"] = json.dumps([sys.executable, str(self.gh_script)])
         env["DEV_ORCA"] = json.dumps([sys.executable, str(self.orca_script)])
         env["DEV_UV"] = json.dumps([sys.executable, str(self.uv_script)])
@@ -436,8 +438,8 @@ def test_queue_merges_in_order_and_reports_os_status(dev_env: DevEnv) -> None:
     ])
     dev_env.write_gh("runs.json", {
         main_sha: {"id": 100, "jobs": [
-            {"name": "build", "conclusion": "success"},
-            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "build", "conclusion": "failure"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "failure"},
         ]},
         merge1_sha: {"id": 101, "jobs": [
             {"name": "build", "conclusion": "success"},
@@ -458,6 +460,7 @@ def test_queue_merges_in_order_and_reports_os_status(dev_env: DevEnv) -> None:
     lines = res.stdout.splitlines()
     assert any(line.startswith("MERGED 1111111") for line in lines)
     assert any(line.startswith("MERGED 2222222") for line in lines)
+    assert "STOP" not in res.stdout
     # Non-blocking macOS/Windows summary at the end
     assert any("1111111" in line and "success" in line and "failure" in line for line in lines)
     assert any("2222222" in line and "pending" in line for line in lines)
@@ -671,9 +674,49 @@ def test_launch_passes_the_effort_to_each_agent_and_the_model_only_to_its_agent(
     claude = dev_env.run("launch", str(wt), "--agent", "claude", "--effort", "high").stdout
     assert "--effort high" in claude and "gemini-x-medium" not in claude
     codex = dev_env.run("launch", str(wt), "--agent", "codex").stdout
-    assert 'model_reasoning_effort=' in codex and "medium" in codex
+    assert "-p swfactory-effort-medium" in codex and " -c " not in codex
+    assert (dev_env.tmp / "codex-home" / "swfactory-effort-medium.config.toml").read_text() == (
+        'model_reasoning_effort = "medium"\n'
+    )
+    codex_high = dev_env.run("launch", str(wt), "--agent", "codex", "--effort", "high")
+    assert codex_high.returncode == 0 and "-p swfactory-effort-high" in codex_high.stdout
+    assert (dev_env.tmp / "codex-home" / "swfactory-effort-high.config.toml").read_text() == (
+        'model_reasoning_effort = "high"\n'
+    )
     agy = dev_env.run("launch", str(wt)).stdout
     assert "gemini-x-medium" in agy and "--effort" not in agy and "reasoning" not in agy
+
+
+def test_launch_codex_sandbox_and_role_models(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/63-codex")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Do it.\n", encoding="utf-8")
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nagent = "codex"\nmodel = "gpt-6.1-terra"\nread_only_model = "gpt-6.2-sol"\n',
+        encoding="utf-8",
+    )
+    for flags, sandbox, model in [((), "workspace-write", "gpt-6.1-terra"),
+                                  (("--read-only",), "read-only", "gpt-6.2-sol"),
+                                  (("--read-only", "--model", "custom"), "read-only", "custom")]:
+        result = dev_env.run("launch", str(wt), *flags)
+        assert result.returncode == 0, result.stderr
+        assert f"-s {sandbox}" in result.stdout and "-a never" in result.stdout
+        assert str(wt.resolve()) in result.stdout and f"--model {model}" in result.stdout
+        assert "--dangerously-bypass-approvals-and-sandbox" not in result.stdout
+        assert "--add-dir" not in result.stdout
+
+
+def test_codex_effort_profile_does_not_overwrite_existing_file(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/64-codex-profile")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Do it.\n", encoding="utf-8")
+    profile = dev_env.tmp / "codex-home" / "swfactory-effort-high.config.toml"
+    profile.parent.mkdir()
+    profile.write_text("custom config\n", encoding="utf-8")
+    result = dev_env.run("launch", str(wt), "--agent", "codex", "--effort", "high")
+    assert result.returncode != 0
+    assert "already exists with different contents" in result.stderr
+    assert profile.read_text(encoding="utf-8") == "custom config\n"
 
 
 def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
