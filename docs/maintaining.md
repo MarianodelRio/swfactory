@@ -121,10 +121,18 @@ What reviews of worker changes keep finding, besides the checks of `dev-review`:
 personal: the default worker agent and model, how a worker is opened, how many run at once and
 where worktrees go. Nothing personal goes into the repository.
 
-A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Antigravity and Grok run
-with deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`) and a `--read-only`
-mode for research and reviews. Grok always runs interactively: `grok -p` bills API credits, not the
-person's subscription.
+A worker can be Claude Code, Codex, Antigravity or Grok (`launch --agent`). Codex runs interactively
+in the worktree with its workspace-write sandbox and `-a never` so approvals cannot stall it. Use
+`--read-only` for Codex, Antigravity or Grok research and review workers. Antigravity and Grok also
+use deny rules (`scripts/dev/antigravity-*.json`, `scripts/dev/grok-rules.json`). Grok always runs
+interactively: `grok -p` bills API credits, not the person's subscription.
+
+For the configured default agent, `[worker] model` selects the implementation model. When Codex is
+the default, `read_only_model` optionally selects a different model for `--read-only`; `--model` overrides either.
+The example selects `gpt-6.1-terra` and `gpt-6.2-sol` for Codex. When Codex effort is set by
+`--effort` or `[worker] effort`, launch writes an effort-specific `swfactory-effort-<effort>.config.toml`
+profile in `CODEX_HOME` (or `~/.codex`) and selects it with `-p`. A conflicting existing profile
+is left untouched and stops the launch. Codex requires a writable Codex home for this setting.
 
 ## Tools
 

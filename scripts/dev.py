@@ -25,6 +25,7 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
       worktrees    = "../<repo>-worktrees"    (for opener = "terminal")
       agent        = "claude" | "codex" | "antigravity" | "grok"
       model        = "<model-id>"               (for the default agent only)
+      read_only_model = "<model-id>"           (for read-only Codex workers)
       effort       = "medium"                 (reasoning effort; Antigravity's is in its model name)
       orca         = "<path-to-orca>"         (default: "orca")
       agy_settings = "<path-to-json>"         (optional Antigravity settings template)
@@ -322,8 +323,24 @@ def _build_agent_command(
         return ["claude", *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
                 ASSIGNMENT_PROMPT]
     if agent == "codex":
-        return ["codex", *(["--model", model] if model else []),
-                *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), ASSIGNMENT_PROMPT]
+        profile = []
+        if effort:
+            if not re.fullmatch(r"[a-z0-9_-]+", effort):
+                raise ValueError("Invalid Codex effort: use lowercase letters, digits, hyphens or underscores")
+            codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+            codex_home.mkdir(parents=True, exist_ok=True)
+            name = f"swfactory-effort-{effort}"
+            path = codex_home / f"{name}.config.toml"
+            content = f"model_reasoning_effort = {json.dumps(effort)}\n"
+            try:
+                with path.open("x", encoding="utf-8") as file:
+                    file.write(content)
+            except FileExistsError:
+                if path.read_text(encoding="utf-8") != content:
+                    raise ValueError(f"Codex profile already exists with different contents: {path}") from None
+            profile = ["-p", name]
+        return ["codex", "-C", str(wt_path.resolve()), "-s", "read-only" if read_only else "workspace-write",
+                "-a", "never", *(["--model", model] if model else []), *profile, ASSIGNMENT_PROMPT]
     if agent == "antigravity":
         cmd = ["agy", "--mode", "auto"]
         if model:
@@ -372,6 +389,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
     agent = str(args.agent or worker_cfg.get("agent") or "claude")
     # The configured model belongs to the configured agent: another agent gets its own default.
     default_model = worker_cfg.get("model") if agent == str(worker_cfg.get("agent") or "claude") else None
+    if args.read_only and agent == "codex" and agent == str(worker_cfg.get("agent") or "claude"):
+        default_model = worker_cfg.get("read_only_model") or default_model
     model_raw = args.model if args.model is not None else default_model
     model = str(model_raw) if model_raw else None
     effort_raw = args.effort if args.effort is not None else worker_cfg.get("effort")
@@ -1495,7 +1514,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
     p_launch.add_argument("--model", help="Model name/id")
     p_launch.add_argument("--effort", help="Reasoning effort (low, medium, high...); not for Antigravity")
-    p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity, Grok)")
+    p_launch.add_argument("--read-only", action="store_true",
+                          help="Use read-only permissions (Codex, Antigravity, Grok)")
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
     p_launch.set_defaults(func=cmd_launch)
 
