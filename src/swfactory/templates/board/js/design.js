@@ -31,8 +31,8 @@ function designSummary(change, summary) {
         h("div", { class: "sum-title" }, h("span", { class: "mono" }, c.id), " ", c.text))))) : null);
 }
 // A <details> whose content is built only when it is open.
-function lazy(key, title, build) {
-  const box = h("details", { open: ui.open.has(key) ? true : null, ontoggle: () => {
+function lazy(key, title, build, cls) {
+  const box = h("details", { class: cls || null, open: ui.open.has(key) ? true : null, ontoggle: () => {
     if (box.open) { ui.open.add(key); fill(); } else ui.open.delete(key); } }, h("summary", {}, title));
   const fill = () => { if (!box.dataset.built) { box.dataset.built = "1"; box.append(...[].concat(build())); } };
   if (ui.open.has(key)) fill();
@@ -59,7 +59,7 @@ function changeDrawer(change) {
   const loaded = ui.design[change.id];
   const embeddedDesign = EMBEDDED && (EMBEDDED.designs || {})[change.id];
   const show = phone ? (text) => foldedDesign(change.id, text) : markdown;
-  const body = embeddedDesign ? show(embeddedDesign.markdown)
+  const body = () => embeddedDesign ? show(embeddedDesign.markdown)
     : EMBEDDED ? h("div", { class: "dim" }, tr("The design is in the repository:"), " ", h("span", { class: "mono" }, change.path || ".factory/changes"))
     : !loaded ? h("div", { class: "faint" }, tr("Loading the design…"))
     : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : show(loaded.markdown);
@@ -87,10 +87,8 @@ function changeDrawer(change) {
     approval && approval[0],
     summary ? designSummary(change, summary) : null,
     designActions(change),
-    summary ? h("details", { class: "full", open: ui.open.has("full:" + change.id) ? true : null, ontoggle: (e) => {
-      if (e.target.open) ui.open.add("full:" + change.id); else ui.open.delete("full:" + change.id); } },
-      h("summary", {}, tr("Read the full design")), h("div", { class: "md" }, body))
-      : h("div", { class: "md" }, body),
+    summary ? lazy("full:" + change.id, tr("Read the full design"), () => h("div", { class: "md" }, body()), "full")
+      : h("div", { class: "md" }, body()),
     approval && approval[1]);
 }
 // Markdown to DOM nodes (headings, paragraphs, lists, tables, blockquotes, hr, code, links, italic), never through innerHTML.

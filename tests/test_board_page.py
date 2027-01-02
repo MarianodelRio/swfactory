@@ -744,6 +744,95 @@ if (!panelText.includes("Grok quota shows after its next session")) {
   throw new Error("missing grok usage reason in: " + panelText);
 }
 """),
+    ("hidden_tab_skips_tick", """
+let qsaCalls = 0;
+document.querySelectorAll = () => { qsaCalls++; return []; };
+data = { repo: "r", tasks: [], changes: [], ideas: [], providers: { installed: ["claude"] }, usage: [] };
+configOpen = true;
+let configReplaces = 0;
+document.getElementById = (id) => id === "config-drawer"
+  ? { replaceChildren: () => { configReplaces++; }, contains: () => false, querySelectorAll: () => [] }
+  : new Element("div");
+document.hidden = true;
+lastAtTick = 0;
+tick();
+if (qsaCalls !== 0) throw new Error("tick() queried [data-at] while hidden");
+if (configReplaces !== 0) throw new Error("tick() rendered Config while hidden");
+document.hidden = false;
+tick();
+if (qsaCalls !== 1) throw new Error("tick() did not query [data-at] when visible");
+"""),
+    ("fetch_board_skips_semantic_when_etag_changes", """
+let replacerCalls = 0;
+const origStringify = JSON.stringify;
+JSON.stringify = (v, rep) => {
+  if (typeof rep === "function") replacerCalls++;
+  return origStringify(v, rep);
+};
+const board = { repo: "r", tasks: [], changes: [], ideas: [], counts: {}, providers: { installed: [] } };
+data = board;
+etag = "\\"e1\\"";
+let rendered = 0;
+render = () => { rendered++; };
+fetch = () => Promise.resolve({
+  ok: true, status: 200,
+  headers: { get: (h) => h === "ETag" ? "\\"e2\\"" : "" },
+  text: async () => origStringify(board),
+});
+await fetchBoard();
+if (replacerCalls !== 0) throw new Error("semantic() ran despite changed ETag: " + replacerCalls);
+if (rendered !== 1) throw new Error("render() did not run: " + rendered);
+"""),
+    ("desktop_change_drawer_lazily_parses_markdown", """
+Object.defineProperty(Element.prototype, "dataset", {
+  get() { return this._ds || (this._ds = {}); },
+});
+Element.prototype.addEventListener = function (type, fn) {
+  (this._listeners = this._listeners || {})[type] = fn;
+};
+let mdCalls = 0;
+const origMd = markdown;
+markdown = (text) => { mdCalls++; return origMd(text); };
+phone = false;
+const change = { id: "CHG-1", title: "Feat", phase: "awaiting_approval", tasks: [], card: mkCard("Design ready") };
+data = { repo: "r", tasks: [], changes: [change], ideas: [], counts: {}, providers: { installed: [] } };
+ui.design["CHG-1"] = { markdown: "# Title\\nBody", digest: "d1", summary: { goal: "g", tasks: [], criteria: [] } };
+const node = changeDrawer(change);
+if (mdCalls !== 0) throw new Error("markdown() ran eagerly while full details were closed: " + mdCalls);
+const findFull = (n) => n instanceof Element && n.tag === "DETAILS" && (n.attrs.class || "").includes("full")
+  ? n : (n && n.children || []).map(findFull).find(Boolean);
+const fullBox = findFull(node);
+if (!fullBox) throw new Error("missing details.full");
+fullBox.open = true;
+fullBox._listeners.toggle({ target: fullBox, currentTarget: fullBox });
+if (mdCalls !== 1) throw new Error("markdown() did not run when full details opened: " + mdCalls);
+"""),
+    ("open_task_caches_timeline_until_updated", """
+let fetches = 0;
+fetch = (url) => {
+  if (String(url).includes("api/timeline")) fetches++;
+  return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ rounds: [] }) });
+};
+const board = (updated_at) => ({
+  repo: "r",
+  tasks: [{ id: "T-1", change: "CHG-1", title: "Task", state: "in_progress", column: "in_progress",
+    updated_at, card: mkCard("Working"), runs: [], acceptance: { verified: 0, total: 0 } }],
+  changes: [], ideas: [], counts: {}, providers: { installed: [] },
+});
+renderDrawer = () => {};
+use(board("2027-01-01T00:00:00Z"));
+openTask("T-1");
+await new Promise((r) => setImmediate(r));
+ui.drawer = null;
+openTask("T-1");
+await new Promise((r) => setImmediate(r));
+if (fetches !== 1) throw new Error("expected cached timeline reuse, got fetches=" + fetches);
+ui.drawer = null;
+use(board("2027-01-01T00:01:00Z"));
+openTask("T-1");
+await new Promise((r) => setImmediate(r));
+if (fetches !== 2) throw new Error("expected timeline refetch after updated_at changed, got fetches=" + fetches);
+"""),
 ]
 
 
@@ -887,4 +976,36 @@ def test_grok_agent_mark_and_usage_text(
     _page_js_results: dict[str, str | None],
 ) -> None:
     err = _page_js_results["grok_agent_mark_and_usage_text"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_hidden_tab_skips_tick(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["hidden_tab_skips_tick"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_fetch_board_skips_semantic_when_etag_changes(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["fetch_board_skips_semantic_when_etag_changes"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_desktop_change_drawer_lazily_parses_markdown(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["desktop_change_drawer_lazily_parses_markdown"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_open_task_caches_timeline_until_updated(
+    _page_js_results: dict[str, str | None],
+) -> None:
+    err = _page_js_results["open_task_caches_timeline_until_updated"]
     assert err is None, err
