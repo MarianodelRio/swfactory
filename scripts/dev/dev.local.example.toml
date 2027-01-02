@@ -7,9 +7,11 @@ opener = "terminal"
 # Directory for git worktrees when opener = "terminal" (default: ../<repo>-worktrees).
 # worktrees = "../swfactory-worktrees"
 # Default worker agent: "claude", "codex", "antigravity" or "grok".
-agent = "claude"
+agent = "codex"
 # Default model for the default agent (optional; another --agent uses its own default).
-# model = "your-model-id"
+model = "gpt-6.1-terra"
+# Model for read-only Codex workers when Codex is the default agent (falls back to model).
+read_only_model = "gpt-6.2-sol"
 # Reasoning effort for Claude, Codex and Grok workers (optional; Antigravity's is in its model name).
 # effort = "medium"
 # Path to the Orca CLI binary when opener = "orca" (default: "orca").
@@ -18,6 +20,10 @@ agent = "claude"
 # agy_settings = "/path/to/agy-settings.json"
 # Optional extra Grok deny rules, added to scripts/dev/grok-rules.json: {"deny": ["Read(/private/**)"]}.
 # grok_rules = "/path/to/grok-rules.json"
+# Wait to launch a worker while free memory is below this MB (default: 1200).
+# min_free_mb = 1200
+# Wait to launch a worker while 1-minute load average exceeds this (default: 2 x cores).
+# max_load = 8.0
 
 [git]
 # Extra commit trailer lines added by `dev.py pr` (in addition to --assisted-by).

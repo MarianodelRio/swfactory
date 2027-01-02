@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +96,7 @@ if argv[:2] == ["pr", "view"]:
         "state": p.get("state", "OPEN"),
         "headRefName": p.get("head", ""),
         "mergeable": p.get("mergeable", "MERGEABLE"),
+        "mergeStateStatus": p.get("mergeStateStatus", "CLEAN"),
         "mergeCommit": {"oid": p["merge_sha"]} if p.get("merge_sha") else None,
     }
     print(json.dumps(out))
@@ -106,6 +109,12 @@ if argv[:2] == ["pr", "checks"]:
         print(f"no pull request {num}", file=sys.stderr)
         sys.exit(1)
     checks = found[0].get("checks", [])
+    if checks and isinstance(checks[0], list):
+        cur = checks[0]
+        if len(checks) > 1:
+            found[0]["checks"] = checks[1:]
+            save("prs.json", prs)
+        checks = cur
     print(json.dumps(checks))
     sys.exit(0)
 
@@ -121,7 +130,7 @@ if argv[:2] == ["pr", "merge"]:
     if match and actual and match != actual:
         print("Head branch was modified", file=sys.stderr)
         sys.exit(1)
-    merge_sha = p.get("next_merge_sha") or f"merge{num:03d}" + "a" * 32
+    merge_sha = p.get("next_merge_sha") or f"merge{int(num):03d}" + "a" * 32
     p["state"] = "MERGED"
     p["merge_sha"] = merge_sha
     save("prs.json", prs)
@@ -252,6 +261,10 @@ class DevKitEnv:
 
     def orca_calls(self) -> list[list[str]]:
         f = self.orca_dir / "calls.jsonl"
+        return [json.loads(line)["argv"] for line in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    def gh_calls(self) -> list[list[str]]:
+        f = self.gh_dir / "calls.jsonl"
         return [json.loads(line)["argv"] for line in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
 
 
@@ -413,6 +426,203 @@ def test_queue_clean_removes_worktree_after_merge(kit_env: DevKitEnv) -> None:
     res = kit_env.run("queue", f"80:{wt}", "--clean")
     assert res.returncode == 0, res.stdout + res.stderr
     assert not wt.exists()
+
+
+def _queue_toml(env: DevKitEnv, *, polls: int = 3, seconds: float = 0) -> None:
+    (env.repo.root / ".dev.local.toml").write_text(
+        f'[queue]\npoll_seconds = {seconds}\nmax_polls = {polls}\nrequired = ["build"]\n',
+        encoding="utf-8",
+    )
+
+
+def _pushed_branch(env: DevKitEnv, number: int, slug: str, filename: str, content: str) -> Path:
+    branch = f"feat/{number}-{slug}"
+    wt = env.repo.add_worktree(branch)
+    env.repo.commit(filename, content, slug, cwd=wt)
+    git("push", "-q", "-u", "origin", branch, cwd=wt)
+    return wt
+
+
+def _pr(number: int, branch: str, checks: Any, **extra: Any) -> dict[str, Any]:
+    return {"number": number, "head": branch, "state": "OPEN", "checks": checks, **extra}
+
+
+def _merged_numbers(env: DevKitEnv) -> list[str]:
+    return [call[2] for call in env.gh_calls() if call[:2] == ["pr", "merge"]]
+
+
+def _has_main(cwd: Path) -> bool:
+    done = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"],
+        cwd=cwd, capture_output=True, text=True, check=False,
+    )
+    return done.returncode == 0
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        done = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True, text=True, check=False,
+        )
+        return str(pid) in done.stdout
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _stop(pid: int) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(50):
+        if not _alive(pid):
+            return
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return
+
+
+def test_queue_merges_ready_prs_first_and_times_out_the_rest(kit_env: DevKitEnv) -> None:
+    _queue_toml(kit_env, polls=2)
+    early = _pushed_branch(kit_env, 11, "early", "early.txt", "e\n")
+    late = _pushed_branch(kit_env, 10, "late", "late.txt", "l\n")
+    stuck = _pushed_branch(kit_env, 12, "stuck", "stuck.txt", "s\n")
+    passed = [{"name": "build", "bucket": "pass"}]
+    kit_env.write_gh("prs.json", [
+        _pr(10, "feat/10-late", [[{"name": "build", "bucket": "pending"}], passed]),
+        _pr(11, "feat/11-early", passed),
+        _pr(12, "feat/12-stuck", [{"name": "build", "bucket": "pending"}]),
+    ])
+
+    res = kit_env.run("queue", f"10:{late}", f"11:{early}", f"12:{stuck}")
+    assert res.returncode == 1, res.stdout
+    assert _merged_numbers(kit_env) == ["11", "10"]
+    assert "checks timeout" in res.stdout
+    assert "summary: merged=2 failed=1" in res.stdout
+
+
+def test_queue_continues_after_conflict_and_red_check(kit_env: DevKitEnv) -> None:
+    _queue_toml(kit_env)
+    conflict = _pushed_branch(kit_env, 20, "conflict", "README.md", "branch\n")
+    red = _pushed_branch(kit_env, 30, "red", "red.txt", "r\n")
+    ready = _pushed_branch(kit_env, 21, "ready", "ready.txt", "ok\n")
+    kit_env.repo.commit("README.md", "main\n", "main edit", cwd=kit_env.repo.root)
+    git("push", "-q", "origin", "main", cwd=kit_env.repo.root)
+    passed = [{"name": "build", "bucket": "pass"}]
+    kit_env.write_gh("prs.json", [
+        _pr(20, "feat/20-conflict", passed),
+        _pr(30, "feat/30-red", [{"name": "build", "bucket": "fail"}]),
+        _pr(21, "feat/21-ready", passed),
+    ])
+
+    res = kit_env.run("queue", f"20:{conflict}", f"30:{red}", f"21:{ready}")
+    assert res.returncode == 1, res.stdout
+    assert _merged_numbers(kit_env) == ["21"]
+    assert "README.md" in res.stdout
+    assert "STOP #30" in res.stdout and "build" in res.stdout
+    assert not _has_main(ready)
+    assert "summary: merged=1 failed=2" in res.stdout
+
+
+def test_queue_catches_up_only_for_overlap_or_a_github_conflict(kit_env: DevKitEnv) -> None:
+    _queue_toml(kit_env)
+    kit_env.repo.commit("shared.txt", "a\nb\nc\n", "base shared")
+    git("push", "-q", "origin", "main", cwd=kit_env.repo.root)
+    overlap = _pushed_branch(kit_env, 40, "overlap", "shared.txt", "A\nb\nc\n")
+    flagged = _pushed_branch(kit_env, 41, "flagged", "flag.txt", "f\n")
+    kit_env.repo.commit("shared.txt", "a\nb\nC\n", "main shared", cwd=kit_env.repo.root)
+    kit_env.repo.commit("other.txt", "o\n", "main other", cwd=kit_env.repo.root)
+    git("push", "-q", "origin", "main", cwd=kit_env.repo.root)
+    passed = [{"name": "build", "bucket": "pass"}]
+    kit_env.write_gh("prs.json", [
+        _pr(40, "feat/40-overlap", passed),
+        _pr(41, "feat/41-flagged", passed, mergeable="CONFLICTING", mergeStateStatus="DIRTY"),
+    ])
+
+    res = kit_env.run("queue", f"40:{overlap}", f"41:{flagged}")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _merged_numbers(kit_env) == ["40", "41"]
+    assert _has_main(overlap)
+    assert _has_main(flagged)
+    viewed = [c for c in kit_env.gh_calls() if c[:3] == ["pr", "view", "41"]]
+    assert any("mergeable,mergeStateStatus" in c for c in viewed)
+
+
+def test_queue_reports_main_ci_without_blocking(kit_env: DevKitEnv) -> None:
+    _queue_toml(kit_env)
+    wt = _pushed_branch(kit_env, 50, "behind", "mine.txt", "m\n")
+    kit_env.repo.commit("theirs.txt", "t\n", "main only", cwd=kit_env.repo.root)
+    git("push", "-q", "origin", "main", cwd=kit_env.repo.root)
+    main_sha = git("rev-parse", "origin/main", cwd=kit_env.repo.root)
+    kit_env.write_gh("main_sha.json", {"sha": main_sha})
+    kit_env.write_gh("prs.json", [_pr(50, "feat/50-behind", [{"name": "build", "bucket": "pass"}])])
+    kit_env.write_gh("runs.json", {
+        main_sha: {"id": 500, "jobs": [{"name": "build", "conclusion": "failure"}]},
+    })
+
+    res = kit_env.run("queue", f"50:{wt}")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _merged_numbers(kit_env) == ["50"]
+    assert not _has_main(wt)
+    assert f"main {main_sha[:7]} Linux: failure" in res.stdout
+    assert "summary: merged=1 failed=0" in res.stdout
+
+
+def test_queue_detach_logs_and_status_shows_running_then_finished(kit_env: DevKitEnv) -> None:
+    _queue_toml(kit_env, polls=3, seconds=30)
+    wt = _pushed_branch(kit_env, 90, "detach", "detach.txt", "d\n")
+    kit_env.write_gh("prs.json", [
+        _pr(90, "feat/90-detach", [{"name": "build", "bucket": "pending"}]),
+    ])
+    started = time.monotonic()
+    res = kit_env.run("queue", f"90:{wt}", "--detach")
+    log: Path | None = None
+    try:
+        assert res.returncode == 0, res.stderr
+        assert time.monotonic() - started < 5
+        log = Path(res.stdout.strip())
+        meta = json.loads(log.with_suffix(".json").read_text(encoding="utf-8"))
+        pid = int(meta["pid"])
+        assert pid != os.getpid()
+        if hasattr(os, "getsid"):
+            assert os.getsid(pid) == pid
+        seen = ""
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            seen = kit_env.run("status").stdout
+            if log.name in seen and "running" in seen:
+                break
+            time.sleep(0.05)
+        assert log.name in seen and "running" in seen
+    finally:
+        if log is not None and log.with_suffix(".json").is_file():
+            _stop(int(json.loads(log.with_suffix(".json").read_text(encoding="utf-8"))["pid"]))
+
+    _queue_toml(kit_env, polls=2)
+    done = _pushed_branch(kit_env, 91, "done", "done.txt", "d\n")
+    kit_env.write_gh("prs.json", [_pr(91, "feat/91-done", [{"name": "build", "bucket": "pass"}])])
+    finished = kit_env.run("queue", f"91:{done}", "--detach")
+    assert finished.returncode == 0, finished.stderr
+    done_log = Path(finished.stdout.strip())
+    done_pid = int(json.loads(done_log.with_suffix(".json").read_text(encoding="utf-8"))["pid"])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and _alive(done_pid):
+        time.sleep(0.05)
+    assert not _alive(done_pid)
+    text = done_log.read_text(encoding="utf-8")
+    last = [line for line in text.splitlines() if line.strip()][-1]
+    status = kit_env.run("status").stdout
+    assert f"{done_log.name} finished: {last}" in status
+    assert "MERGED" in text and "summary: merged=1 failed=0" in text
 
 
 def test_moved_compares_ast_with_qualifiers_and_renames(kit_env: DevKitEnv) -> None:

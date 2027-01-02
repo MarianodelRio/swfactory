@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Maintainer helper for running parallel workers, opening PRs, and landing them in order.
+"""Maintainer helper for running parallel workers, opening PRs, and landing the ones that are ready.
 
 Standard library only (Python 3.11+). Run from the main checkout or any linked worktree:
 
     uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
         [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
     uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity|grok] [--model M]
-        [--effort E] [--read-only] [--brief FILE]
+        [--effort E] [--read-only] [--brief FILE] [--no-wait]
+    uv run scripts/dev.py start [<issue>|-] <slug> --brief FILE [--issue N]
+        [--type feat|fix|docs|test|chore|refactor|perf] [--agent A] [--model M]
+        [--effort E] [--read-only] [--no-wait]
     uv run scripts/dev.py review <worktree> --agent claude|codex|antigravity|grok [--model M]
         [--effort E] [--same]
     uv run scripts/dev.py read <worktree> [--lines N]
     uv run scripts/dev.py rebase <worktree>
     uv run scripts/dev.py clean <worktree> [--force]
     uv run scripts/dev.py pr <worktree> --title T [--body FILE] [--assisted-by "Tool (model)"]
-    uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean]
+    uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean] [--detach]
     uv run scripts/dev.py wait [<pr>...] [--main] | <worktree> [--timeout S]
     uv run scripts/dev.py status
+    uv run scripts/dev.py reports [--close-done]
     uv run scripts/dev.py check <worktree> [--no-unit]
     uv run scripts/dev.py changelog [--write]
     uv run scripts/dev.py link
@@ -27,10 +31,13 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
       worktrees    = "../<repo>-worktrees"    (for opener = "terminal")
       agent        = "claude" | "codex" | "antigravity" | "grok"
       model        = "<model-id>"               (for the default agent only)
+      read_only_model = "<model-id>"           (for read-only Codex workers)
       effort       = "medium"                 (reasoning effort; Antigravity's is in its model name)
       orca         = "<path-to-orca>"         (default: "orca")
       agy_settings = "<path-to-json>"         (optional Antigravity settings template)
       grok_rules   = "<path-to-json>"         (optional Grok deny rules, {"deny": [...]})
+      min_free_mb  = 1200                     (wait to launch while free memory is below this MB)
+      max_load     = 8.0                      (wait to launch while 1m load exceeds this; default 2x cores)
     [git]
       trailers     = ["Co-Authored-By: ..."]  (extra commit trailers for `pr`)
     [queue]
@@ -189,22 +196,37 @@ def _repo_name(main_root: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def cmd_assign(args: argparse.Namespace) -> int:
-    current_root, main_root, common_dir = _repo_roots()
-    cfg = _load_config(current_root, main_root)
+def _copy_tool_caches(main_root: Path, wt_path: Path) -> None:
+    for name in (".mypy_cache", ".ruff_cache"):
+        src = main_root / name
+        dst = wt_path / name
+        if src.is_dir() and not dst.exists():
+            try:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            except (OSError, shutil.Error):
+                pass
+
+
+def _assign_worktree(
+    args: argparse.Namespace,
+    current_root: Path,
+    main_root: Path,
+    common_dir: Path,
+    cfg: dict[str, Any],
+) -> Path | None:
     worker_cfg = cfg.get("worker", {})
     opener = str(worker_cfg.get("opener", "terminal"))
 
     if args.second is not None:
         if args.issue:
             print("Cannot specify both positional issue and --issue", file=sys.stderr)
-            return 1
+            return None
         issue = None if args.first == "-" else args.first
         slug = args.second
     else:
         if args.first == "-":
             print("Missing slug", file=sys.stderr)
-            return 1
+            return None
         issue = None if args.issue in (None, "-") else args.issue
         slug = args.first
 
@@ -228,7 +250,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
         )
         if res.returncode != 0:
             print(res.stderr or res.stdout or "orca worktree create failed", file=sys.stderr)
-            return 1
+            return None
         payload = json.loads(res.stdout)
         wt_path = Path(payload["result"]["worktree"]["path"]).resolve()
     else:
@@ -238,6 +260,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
         _git("worktree", "add", "-b", branch, str(wt_path), "origin/main", cwd=main_root)
 
     _uv("sync", "-q", cwd=wt_path)
+    _copy_tool_caches(main_root, wt_path)
 
     template = main_root / "scripts" / "dev" / "assignment.md"
     if not template.is_file():
@@ -249,14 +272,22 @@ def cmd_assign(args: argparse.Namespace) -> int:
         brief_path = Path(args.brief)
         if not brief_path.is_file():
             print(f"Brief file not found: {brief_path}", file=sys.stderr)
-            return 1
+            return None
         parts.append(brief_path.read_text(encoding="utf-8").rstrip())
 
     assignment_file = wt_path / ".dev" / "assignment.md"
     assignment_file.parent.mkdir(parents=True, exist_ok=True)
     assignment_file.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     _ensure_git_exclude(common_dir, ".dev/")
+    return wt_path
 
+
+def cmd_assign(args: argparse.Namespace) -> int:
+    current_root, main_root, common_dir = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    wt_path = _assign_worktree(args, current_root, main_root, common_dir, cfg)
+    if wt_path is None:
+        return 1
     print(str(wt_path))
     return 0
 
@@ -327,8 +358,24 @@ def _build_agent_command(
         return ["claude", *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
                 prompt]
     if agent == "codex":
-        return ["codex", *(["--model", model] if model else []),
-                *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), prompt]
+        profile = []
+        if effort:
+            if not re.fullmatch(r"[a-z0-9_-]+", effort):
+                raise ValueError("Invalid Codex effort: use lowercase letters, digits, hyphens or underscores")
+            codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+            codex_home.mkdir(parents=True, exist_ok=True)
+            name = f"swfactory-effort-{effort}"
+            path = codex_home / f"{name}.config.toml"
+            content = f"model_reasoning_effort = {json.dumps(effort)}\n"
+            try:
+                with path.open("x", encoding="utf-8") as file:
+                    file.write(content)
+            except FileExistsError:
+                if path.read_text(encoding="utf-8") != content:
+                    raise ValueError(f"Codex profile already exists with different contents: {path}") from None
+            profile = ["-p", name]
+        return ["codex", "-C", str(wt_path.resolve()), "-s", "read-only" if read_only else "workspace-write",
+                "-a", "never", *(["--model", model] if model else []), *profile, prompt]
     if agent == "antigravity":
         cmd = ["agy", "--mode", "auto"]
         if model:
@@ -350,6 +397,59 @@ def _build_agent_command(
     raise ValueError(f"Unsupported agent: {agent}")
 
 
+def _free_memory_mb(proc_dir: Path = Path("/proc")) -> float | None:
+    meminfo = proc_dir / "meminfo"
+    try:
+        text = meminfo.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    mem_free_kb: int | None = None
+    for line in text.splitlines():
+        if line.startswith("MemAvailable:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1]) / 1024.0
+        elif line.startswith("MemFree:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                mem_free_kb = int(parts[1])
+    return mem_free_kb / 1024.0 if mem_free_kb is not None else None
+
+
+def _load_avg_1m(proc_dir: Path = Path("/proc")) -> float | None:
+    loadavg = proc_dir / "loadavg"
+    try:
+        first = loadavg.read_text(encoding="utf-8").split()[0]
+        return float(first)
+    except (OSError, IndexError, ValueError):
+        pass
+    if hasattr(os, "getloadavg"):
+        try:
+            return float(os.getloadavg()[0])
+        except OSError:
+            return None
+    return None
+
+
+def _wait_for_resources(worker_cfg: dict[str, Any], *, proc_dir: Path = Path("/proc")) -> None:
+    min_free_mb = float(worker_cfg.get("min_free_mb", 1200))
+    default_max_load = float(2 * (os.cpu_count() or 1))
+    max_load = float(worker_cfg.get("max_load", default_max_load))
+    poll_seconds = float(worker_cfg.get("resource_poll_seconds", 5))
+    while True:
+        reasons: list[str] = []
+        free_mb = _free_memory_mb(proc_dir)
+        if free_mb is not None and free_mb < min_free_mb:
+            reasons.append(f"free memory {free_mb:.0f} MB < {min_free_mb:.0f} MB")
+        load_1m = _load_avg_1m(proc_dir)
+        if load_1m is not None and load_1m > max_load:
+            reasons.append(f"1m load {load_1m:.2f} > {max_load:.2f}")
+        if not reasons:
+            return
+        print(f"Waiting for resources: {', '.join(reasons)}", file=sys.stderr, flush=True)
+        time.sleep(poll_seconds)
+
+
 def _launch_worker(
     wt_path: Path,
     main_root: Path,
@@ -366,7 +466,10 @@ def _launch_worker(
     worker_cfg = cfg.get("worker", {})
     opener = str(worker_cfg.get("opener", "terminal"))
     # The configured model belongs to the configured agent: another agent gets its own default.
-    default_model = worker_cfg.get("model") if agent == str(worker_cfg.get("agent") or "claude") else None
+    configured = str(worker_cfg.get("agent") or "claude")
+    default_model = worker_cfg.get("model") if agent == configured else None
+    if read_only and agent == "codex" and agent == configured:
+        default_model = worker_cfg.get("read_only_model") or default_model
     model_raw = model_arg if model_arg is not None else default_model
     model = str(model_raw) if model_raw else None
     effort_raw = effort_arg if effort_arg is not None else worker_cfg.get("effort")
@@ -381,6 +484,11 @@ def _launch_worker(
         agent_file = wt_path / ".dev" / "agent"
         agent_file.parent.mkdir(parents=True, exist_ok=True)
         agent_file.write_text(f"{agent}\n", encoding="utf-8")
+        ro_file = wt_path / ".dev" / "read-only"
+        if read_only:
+            ro_file.write_text("1\n", encoding="utf-8")
+        else:
+            ro_file.unlink(missing_ok=True)
 
     if opener == "orca":
         res = _orca(
@@ -431,6 +539,33 @@ def cmd_launch(args: argparse.Namespace) -> int:
         print(f"Assignment file not found: {assignment}", file=sys.stderr)
         return 1
 
+    if not getattr(args, "no_wait", False):
+        _wait_for_resources(worker_cfg)
+    agent = str(args.agent or worker_cfg.get("agent") or "claude")
+    return _launch_worker(
+        wt_path,
+        main_root,
+        cfg,
+        agent=agent,
+        model_arg=args.model,
+        effort_arg=args.effort,
+        read_only=bool(args.read_only),
+        prompt=ASSIGNMENT_PROMPT,
+        title=wt_path.name,
+        record_builder=True,
+    )
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    current_root, main_root, common_dir = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worker_cfg = cfg.get("worker", {})
+    wt_path = _assign_worktree(args, current_root, main_root, common_dir, cfg)
+    if wt_path is None:
+        return 1
+    if not getattr(args, "no_wait", False):
+        _wait_for_resources(worker_cfg)
+    print(str(wt_path))
     agent = str(args.agent or worker_cfg.get("agent") or "claude")
     return _launch_worker(
         wt_path,
@@ -918,70 +1053,107 @@ def _required_checks(repo_name: str, main_root: Path, cfg: dict[str, Any]) -> li
     return [str(x) for x in configured] if isinstance(configured, list) else []
 
 
-def _wait_main_linux(
-    repo_name: str,
-    main_root: Path,
-    poll_seconds: float,
-    max_polls: int,
-) -> tuple[bool, str]:
+def _linux_conclusion(jobs: list[dict[str, Any]]) -> str:
+    linux_jobs = [
+        job for job in jobs
+        if job.get("name") == "build" or "ubuntu" in str(job.get("name", "")).lower()
+    ]
+    conclusions = [str(job.get("conclusion") or "") for job in linux_jobs]
+    if any(conclusion in ("failure", "cancelled", "timed_out") for conclusion in conclusions):
+        return "failure"
+    if linux_jobs and all(conclusion == "success" for conclusion in conclusions):
+        return "success"
+    return "pending"
+
+
+def _report_main_linux(repo_name: str, main_root: Path) -> None:
+    """One look at main's Linux CI. Printed, never a reason to stop the queue."""
     sha_res = _gh("api", f"repos/{repo_name}/commits/main", cwd=main_root)
-    if sha_res.returncode != 0 or not sha_res.stdout.strip():
-        return False, "cannot read main commit"
-    sha = str(json.loads(sha_res.stdout).get("sha", ""))
+    sha = ""
+    if sha_res.returncode == 0 and sha_res.stdout.strip():
+        sha = str(json.loads(sha_res.stdout).get("sha", ""))
     if not sha:
-        return False, "empty main sha"
-
-    for attempt in range(max_polls):
-        run_res = _gh(
-            "run", "list", "--branch", "main", "--workflow", "ci.yml",
-            "--commit", sha, "--json", "databaseId",
-            cwd=main_root,
-        )
-        if run_res.returncode == 0 and run_res.stdout.strip():
-            runs = json.loads(run_res.stdout)
-            if runs:
-                run_id = str(runs[0]["databaseId"])
-                view_res = _gh("run", "view", run_id, "--json", "jobs", cwd=main_root)
-                if view_res.returncode == 0 and view_res.stdout.strip():
-                    jobs = json.loads(view_res.stdout).get("jobs", [])
-                    linux_jobs = [
-                        j for j in jobs
-                        if j.get("name") == "build" or "ubuntu" in str(j.get("name", "")).lower()
-                    ]
-                    conclusions = [str(j.get("conclusion") or "") for j in linux_jobs]
-                    bad = [c for c in conclusions if c in ("failure", "cancelled", "timed_out")]
-                    if bad:
-                        return False, f"main {sha[:7]} {' '.join(conclusions)}"
-                    if linux_jobs and all(c == "success" for c in conclusions):
-                        print(f"main {sha[:7]} Linux green")
-                        return True, sha
-        if attempt + 1 < max_polls and poll_seconds > 0:
-            time.sleep(poll_seconds)
-    return False, f"main {sha[:7]} timeout"
+        print("main Linux: pending")
+        return
+    run_res = _gh(
+        "run", "list", "--branch", "main", "--workflow", "ci.yml",
+        "--commit", sha, "--json", "databaseId",
+        cwd=main_root,
+    )
+    runs = json.loads(run_res.stdout) if run_res.returncode == 0 and run_res.stdout.strip() else []
+    conclusion = "pending"
+    if runs:
+        view_res = _gh("run", "view", str(runs[0]["databaseId"]), "--json", "jobs", cwd=main_root)
+        if view_res.returncode == 0 and view_res.stdout.strip():
+            conclusion = _linux_conclusion(json.loads(view_res.stdout).get("jobs", []))
+    print(f"main {sha[:7]} Linux: {conclusion}")
 
 
-def _wait_pr_checks(
-    pr_num: str,
-    required: list[str],
-    main_root: Path,
-    poll_seconds: float,
-    max_polls: int,
-) -> tuple[bool, str]:
-    for attempt in range(max_polls):
-        res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
-        if res.stdout.strip():
-            checks = json.loads(res.stdout)
-            by_name = {str(c.get("name", "")): str(c.get("bucket", "")) for c in checks}
-            targets = required if required else list(by_name.keys())
-            failed = [name for name in targets if by_name.get(name) in ("fail", "cancel")]
-            if failed:
-                return False, f"#{pr_num} failed: {', '.join(failed)}"
-            if targets and all(by_name.get(name) in ("pass", "skipping") for name in targets):
-                print(f"#{pr_num} green (required)")
-                return True, ""
-        if attempt + 1 < max_polls and poll_seconds > 0:
-            time.sleep(poll_seconds)
-    return False, f"#{pr_num} checks timeout"
+def _pr_check_snapshot(pr_num: str, required: list[str], main_root: Path) -> tuple[str, str]:
+    """One look: ('pass'|'fail'|'pending', detail)."""
+    res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
+    if not res.stdout.strip():
+        return "pending", ""
+    checks = json.loads(res.stdout)
+    by_name = {str(check.get("name", "")): str(check.get("bucket", "")) for check in checks}
+    targets = required if required else list(by_name.keys())
+    if not targets:
+        return "pending", ""
+    failed = [name for name in targets if by_name.get(name) in ("fail", "cancel")]
+    if failed:
+        return "fail", ", ".join(failed)
+    if all(by_name.get(name) in ("pass", "skipping") for name in targets):
+        return "pass", ""
+    return "pending", ""
+
+
+def _diff_names(wt: Path, left: str, right: str) -> set[str]:
+    res = _git("diff", "--name-only", left, right, cwd=wt, check=False)
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def _sync_with_main(pr_num: str, wt: Path, main_root: Path) -> tuple[str, str]:
+    """Catch up with origin/main only when GitHub reports a conflict or the same file changed.
+
+    Returns ('current'|'updated'|'fail', detail). 'updated' means the branch was pushed, so its
+    checks start again and this round must not merge it.
+    """
+    view = _gh("pr", "view", pr_num, "--json", "mergeable,mergeStateStatus", cwd=main_root)
+    github_conflict = False
+    if view.returncode == 0 and view.stdout.strip():
+        data = json.loads(view.stdout)
+        mergeable = str(data.get("mergeable") or "").upper()
+        status = str(data.get("mergeStateStatus") or "").upper()
+        github_conflict = mergeable == "CONFLICTING" or status == "DIRTY"
+    fetch = _git("fetch", "-q", "origin", cwd=wt, check=False)
+    if fetch.returncode != 0:
+        return "fail", "git fetch failed"
+    ancestor = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=wt, check=False)
+    if ancestor.returncode == 0:
+        return "current", ""
+    base = _git("merge-base", "HEAD", "origin/main", cwd=wt, check=False)
+    overlap: set[str] = set()
+    if base.returncode == 0 and base.stdout.strip():
+        point = base.stdout.strip()
+        overlap = _diff_names(wt, point, "HEAD") & _diff_names(wt, point, "origin/main")
+    if not github_conflict and not overlap:
+        return "current", ""
+    merge_res = _git("merge", "--no-edit", "origin/main", cwd=wt, check=False)
+    if merge_res.returncode != 0:
+        conflicts = [
+            line.strip()
+            for line in _git("diff", "--name-only", "--diff-filter=U", cwd=wt, check=False).stdout.splitlines()
+            if line.strip()
+        ]
+        _git("merge", "--abort", cwd=wt, check=False)
+        detail = ", ".join(conflicts) if conflicts else (merge_res.stderr.strip() or "merge conflict")
+        return "fail", f"conflict in {detail}"
+    push_res = _git("push", "-q", cwd=wt, check=False)
+    if push_res.returncode != 0:
+        return "fail", "git push failed"
+    return "updated", ""
 
 
 _CI_FAILURE_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "action_required")
@@ -1032,86 +1204,194 @@ def _os_ci_summary(sha: str, main_root: Path) -> tuple[str, str]:
     return _reduce_ci_states(macos_states), _reduce_ci_states(windows_states)
 
 
-def cmd_queue(args: argparse.Namespace) -> int:
+class _QueueItem:
+    def __init__(self, pr: str, wt: Path | None) -> None:
+        self.pr = pr
+        self.wt = wt
+        self.state = "pending"
+        self.sha = ""
+        self.clean_failed = False
+
+
+def _queue_dir(main_root: Path) -> Path:
+    return main_root / ".dev" / "queue"
+
+
+def _process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        done = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True, text=True, check=False,
+        )
+        return str(pid) in done.stdout
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _queue_status_rows(main_root: Path) -> list[tuple[str, str, str]]:
+    queue_dir = _queue_dir(main_root)
+    if not queue_dir.is_dir():
+        return []
+    rows: list[tuple[str, str, str]] = []
+    for meta_path in sorted(queue_dir.glob("*.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        log_name = str(meta.get("log") or meta_path.with_suffix(".log").name)
+        pid = int(meta.get("pid") or 0)
+        state = "running" if _process_alive(pid) else "finished"
+        last = ""
+        log_path = queue_dir / log_name
+        if log_path.is_file():
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            lines = [line for line in text.splitlines() if line.strip()]
+            last = lines[-1] if lines else ""
+        rows.append((log_name, state, last or "(no output yet)"))
+    return rows
+
+
+def _fail_item(item: _QueueItem, reason: str) -> None:
+    item.state = "failed"
+    print(f"STOP #{item.pr}: {reason}")
+
+
+def _advance_queue_item(
+    item: _QueueItem,
+    *,
+    required: list[str],
+    main_root: Path,
+    cfg: dict[str, Any],
+    clean: bool,
+) -> None:
+    wt = item.wt
+    if wt is None or not wt.is_dir():
+        _fail_item(item, "worktree not found")
+        return
+    if _git("status", "--porcelain", cwd=wt).stdout.strip():
+        _fail_item(item, "dirty worktree")
+        return
+    action, detail = _sync_with_main(item.pr, wt, main_root)
+    if action == "fail":
+        _fail_item(item, detail)
+        return
+    if action == "updated":
+        return
+    if _git("status", "--porcelain", cwd=wt).stdout.strip():
+        _fail_item(item, "dirty worktree")
+        return
+    status, detail = _pr_check_snapshot(item.pr, required, main_root)
+    if status == "fail":
+        _fail_item(item, f"failed: {detail}")
+        return
+    if status != "pass":
+        return
+    head = _git("rev-parse", "HEAD", cwd=wt).stdout.strip()
+    merge_pr = _gh("pr", "merge", item.pr, "--squash", "--match-head-commit", head, cwd=main_root)
+    if merge_pr.returncode != 0:
+        err = (merge_pr.stderr or merge_pr.stdout).strip()
+        _fail_item(item, f"merge failed: {err}")
+        return
+    view = _gh("pr", "view", item.pr, "--json", "state,mergeCommit", cwd=main_root)
+    if view.returncode != 0 or not view.stdout.strip():
+        _fail_item(item, "could not verify merge")
+        return
+    data = json.loads(view.stdout)
+    if data.get("state") != "MERGED":
+        _fail_item(item, f"not merged (state={data.get('state')})")
+        return
+    item.sha = str((data.get("mergeCommit") or {}).get("oid") or head)
+    item.state = "merged"
+    print(f"MERGED {item.sha[:7]}")
+    if clean and _clean_worktree(wt, main_root, cfg, force=False) != 0:
+        item.clean_failed = True
+        print(f"STOP #{item.pr}: clean failed")
+
+
+def _run_queue(args: argparse.Namespace) -> int:
     current_root, main_root, _ = _repo_roots()
     cfg = _load_config(current_root, main_root)
     queue_cfg = cfg.get("queue", {})
     poll_seconds = float(queue_cfg.get("poll_seconds", 15))
     max_polls = int(queue_cfg.get("max_polls", 80))
-
     repo_name = _repo_name(main_root)
     required = _required_checks(repo_name, main_root, cfg)
-    merged: list[tuple[str, str]] = []
+    items = [
+        _QueueItem(pr, wt)
+        for pr, wt in (_parse_queue_item(raw, main_root, cfg) for raw in args.items)
+    ]
+    print(f"queue: {len(items)} pull requests")
 
-    for item in args.items:
-        pr_num, wt_path = _parse_queue_item(item, main_root, cfg)
-        print(f"== #{pr_num}")
-        if wt_path is None or not wt_path.is_dir():
-            print(f"STOP #{pr_num}: worktree not found")
-            return 1
+    for attempt in range(max_polls):
+        pending = [item for item in items if item.state == "pending"]
+        if not pending:
+            break
+        for item in pending:
+            _advance_queue_item(item, required=required, main_root=main_root, cfg=cfg, clean=bool(args.clean))
+        if not any(item.state == "pending" for item in items):
+            break
+        if attempt + 1 < max_polls and poll_seconds > 0:
+            time.sleep(poll_seconds)
+    else:
+        for item in items:
+            if item.state == "pending":
+                _fail_item(item, "checks timeout")
 
-        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
-            print(f"STOP #{pr_num}: dirty worktree")
-            return 1
+    for item in items:
+        if item.state == "merged" and item.sha:
+            macos, windows = _os_ci_summary(item.sha, main_root)
+            print(f"CI #{item.pr} {item.sha[:7]}: macos={macos} windows={windows}")
+    _report_main_linux(repo_name, main_root)
+    merged = sum(1 for item in items if item.state == "merged")
+    failed = sum(1 for item in items if item.state == "failed" or item.clean_failed)
+    print(f"summary: merged={merged} failed={failed}")
+    return 1 if failed else 0
 
-        _git("fetch", "-q", "origin", cwd=wt_path)
-        anc = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=wt_path, check=False)
-        if anc.returncode != 0:
-            merge_res = _git("merge", "--no-edit", "origin/main", cwd=wt_path, check=False)
-            if merge_res.returncode != 0:
-                conflicts = [
-                    line.strip()
-                    for line in _git("diff", "--name-only", "--diff-filter=U", cwd=wt_path).stdout.splitlines()
-                    if line.strip()
-                ]
-                detail = ", ".join(conflicts) if conflicts else (merge_res.stderr.strip() or "merge conflict")
-                print(f"STOP #{pr_num}: conflict in {detail}")
-                return 1
-            push_res = _git("push", "-q", cwd=wt_path, check=False)
-            if push_res.returncode != 0:
-                print(f"STOP #{pr_num}: git push failed")
-                return 1
 
-        ok, why = _wait_main_linux(repo_name, main_root, poll_seconds, max_polls)
-        if not ok:
-            print(f"STOP: {why}")
-            return 1
-
-        ok, why = _wait_pr_checks(pr_num, required, main_root, poll_seconds, max_polls)
-        if not ok:
-            print(f"STOP: {why}")
-            return 1
-
-        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
-            print(f"STOP #{pr_num}: dirty worktree")
-            return 1
-
-        head = _git("rev-parse", "HEAD", cwd=wt_path).stdout.strip()
-        merge_pr = _gh("pr", "merge", pr_num, "--squash", "--match-head-commit", head, cwd=main_root)
-        if merge_pr.returncode != 0:
-            err = (merge_pr.stderr or merge_pr.stdout).strip()
-            print(f"STOP #{pr_num}: merge failed: {err}")
-            return 1
-
-        view = _gh("pr", "view", pr_num, "--json", "state,mergeCommit", cwd=main_root)
-        if view.returncode != 0 or not view.stdout.strip():
-            print(f"STOP #{pr_num}: could not verify merge")
-            return 1
-        data = json.loads(view.stdout)
-        if data.get("state") != "MERGED":
-            print(f"STOP #{pr_num}: not merged (state={data.get('state')})")
-            return 1
-        merge_sha = str((data.get("mergeCommit") or {}).get("oid") or head)
-        print(f"MERGED {merge_sha[:7]}")
-        merged.append((pr_num, merge_sha))
-        if args.clean:
-            if _clean_worktree(wt_path, main_root, cfg, force=False) != 0:
-                return 1
-
-    for pr_num, sha in merged:
-        macos, windows = _os_ci_summary(sha, main_root)
-        print(f"CI #{pr_num} {sha[:7]}: macos={macos} windows={windows}")
+def _detach_queue(args: argparse.Namespace) -> int:
+    _, main_root, _ = _repo_roots()
+    log_dir = _queue_dir(main_root)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    log_path = log_dir / f"{stamp}-{os.getpid()}.log"
+    argv = [sys.executable, "-u", str(Path(__file__).resolve()), "queue", *args.items]
+    if args.clean:
+        argv.append("--clean")
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    cwd = Path.cwd()
+    log_f = log_path.open("w", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            flags = int(getattr(subprocess, "DETACHED_PROCESS", 0)) | int(
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+            proc = subprocess.Popen(
+                argv, cwd=cwd, stdout=log_f, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=env, close_fds=True, creationflags=flags,
+            )
+        else:
+            proc = subprocess.Popen(
+                argv, cwd=cwd, stdout=log_f, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=env, close_fds=True, start_new_session=True,
+            )
+    finally:
+        log_f.close()
+    meta = {"pid": proc.pid, "log": log_path.name}
+    log_path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    print(log_path)
     return 0
+
+
+def cmd_queue(args: argparse.Namespace) -> int:
+    if args.detach:
+        return _detach_queue(args)
+    return _run_queue(args)
 
 
 # ---------------------------------------------------------------------------
@@ -1189,6 +1469,14 @@ def _orca_terminal_done(wt_path: Path, cfg: dict[str, Any], main_root: Path) -> 
     return None
 
 
+def _report_ready(wt_path: Path) -> bool:
+    report_file = wt_path / ".dev" / "report.md"
+    assign_file = wt_path / ".dev" / "assignment.md"
+    return report_file.is_file() and (
+        not assign_file.is_file() or report_file.stat().st_mtime_ns > assign_file.stat().st_mtime_ns
+    )
+
+
 def _wait_worktree(wt_path: Path, timeout: float | None, cfg: dict[str, Any], main_root: Path) -> int:
     if not wt_path.is_dir():
         print(f"Worktree not found: {wt_path}", file=sys.stderr)
@@ -1198,12 +1486,9 @@ def _wait_worktree(wt_path: Path, timeout: float | None, cfg: dict[str, Any], ma
     poll_seconds = float(worker_cfg.get("poll_seconds", queue_cfg.get("poll_seconds", 2)))
     deadline = time.monotonic() + timeout if timeout is not None else None
     report_file = wt_path / ".dev" / "report.md"
-    assign_file = wt_path / ".dev" / "assignment.md"
 
     while True:
-        report_done = report_file.is_file() and (
-            not assign_file.is_file() or report_file.stat().st_mtime_ns > assign_file.stat().st_mtime_ns
-        )
+        report_done = _report_ready(wt_path)
         term_reason = None if report_done else _orca_terminal_done(wt_path, cfg, main_root)
         if report_done or term_reason:
             reason = "report.md" if report_done else term_reason
@@ -1369,6 +1654,71 @@ def cmd_status(_args: argparse.Namespace) -> int:
             print("  (no runs)")
     else:
         print("  (unavailable)")
+
+    print("Queues:")
+    rows = _queue_status_rows(main_root)
+    if not rows:
+        print("  (none)")
+    for name, state, last in rows:
+        print(f"  {name} {state}: {last}")
+    return 0
+
+
+def cmd_reports(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worktrees = [wt for wt in _list_worktrees(main_root) if wt[0] != main_root]
+    if not worktrees:
+        print("(none)")
+        return 0
+
+    close_done = bool(getattr(args, "close_done", False))
+    for path, branch in worktrees:
+        agent_file = path / ".dev" / "agent"
+        agent = agent_file.read_text(encoding="utf-8").strip() if agent_file.is_file() else "-"
+        ready = _report_ready(path)
+        is_ro = (path / ".dev" / "read-only").is_file()
+
+        pr_info: dict[str, Any] | None = None
+        if branch:
+            res = _gh(
+                "pr", "list", "--head", branch, "--state", "all",
+                "--json", "number,state,statusCheckRollup",
+                cwd=main_root,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                found = json.loads(res.stdout)
+                if found:
+                    pr_info = found[0]
+
+        if pr_info is not None:
+            num = pr_info.get("number")
+            pr_state = str(pr_info.get("state", "")).upper()
+            if pr_state == "MERGED":
+                status = f"PR #{num} merged"
+            else:
+                ci = _summarize_rollup(pr_info.get("statusCheckRollup") or [])
+                status = f"PR #{num} {pr_state.lower()} ({ci})"
+        elif ready:
+            status = "report ready"
+        else:
+            done_reason = _orca_terminal_done(path, cfg, main_root)
+            status = done_reason if done_reason else "running"
+
+        closed_note = ""
+        if close_done and ready and is_ro:
+            term_file = path / ".dev" / "terminal"
+            handle = term_file.read_text(encoding="utf-8").strip() if term_file.is_file() else ""
+            if handle:
+                close_res = _orca(
+                    "terminal", "close", "--terminal", handle, "--json",
+                    cfg=cfg, cwd=main_root, check=False,
+                )
+                if close_res.returncode == 0:
+                    term_file.unlink(missing_ok=True)
+                    closed_note = " [closed]"
+
+        print(f"{path.name}\t{agent}\t{status}{closed_note}")
     return 0
 
 
@@ -1767,9 +2117,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
     p_launch.add_argument("--model", help="Model name/id")
     p_launch.add_argument("--effort", help="Reasoning effort (low, medium, high...); not for Antigravity")
-    p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity, Grok)")
+    p_launch.add_argument("--read-only", action="store_true",
+                          help="Use read-only permissions (Codex, Antigravity, Grok)")
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
+    p_launch.add_argument("--no-wait", action="store_true", help="Skip the memory and load guard before launching")
     p_launch.set_defaults(func=cmd_launch)
+
+    p_start = sub.add_parser("start", help="Assign a worktree, wait for resources, and launch a worker")
+    p_start.add_argument("first", metavar="issue_or_slug", help="Issue number (or '-' for none), or slug")
+    p_start.add_argument("second", nargs="?", metavar="slug", help="Short kebab-case slug when issue is given")
+    p_start.add_argument("--issue", help="Issue number")
+    p_start.add_argument("--type", choices=BRANCH_TYPES, default="feat", help="Branch type (default: feat)")
+    p_start.add_argument("--brief", required=True, help="Path to a markdown brief appended to the shared rules")
+    p_start.add_argument("--agent", choices=AGENTS, help="Worker agent")
+    p_start.add_argument("--model", help="Model name/id")
+    p_start.add_argument("--effort", help="Reasoning effort (low, medium, high...); not for Antigravity")
+    p_start.add_argument("--read-only", action="store_true",
+                         help="Use read-only permissions (Codex, Antigravity, Grok)")
+    p_start.add_argument("--no-wait", action="store_true", help="Skip the memory and load guard before launching")
+    p_start.set_defaults(func=cmd_start)
 
     p_review = sub.add_parser("review", help="Launch a read-only second-provider reviewer on a worktree")
     p_review.add_argument("worktree", help="Path to the worker worktree")
@@ -1800,9 +2166,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr.add_argument("--assisted-by", help='Assisted-by trailer value, e.g. "Tool (model)"')
     p_pr.set_defaults(func=cmd_pr)
 
-    p_queue = sub.add_parser("queue", help="Land PRs one at a time in order")
+    p_queue = sub.add_parser("queue", help="Land PRs as soon as their required checks are green")
     p_queue.add_argument("items", nargs="+", help="PR numbers or <pr>:<worktree> pairs")
     p_queue.add_argument("--clean", action="store_true", help="Clean each worktree after its PR merges")
+    p_queue.add_argument(
+        "--detach", action="store_true",
+        help="Run in a new session, log under .dev/queue/, and return",
+    )
     p_queue.set_defaults(func=cmd_queue)
 
     p_wait = sub.add_parser("wait", help="Wait for PR checks, main CI, or a worker worktree, then print results")
@@ -1813,6 +2183,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="Show open PRs, worktrees, and main CI")
     p_status.set_defaults(func=cmd_status)
+
+    p_reports = sub.add_parser("reports", help="Show one-line worker report and PR status per worktree")
+    p_reports.add_argument(
+        "--close-done", action="store_true",
+        help="Close Orca terminals of read-only workers whose .dev/report.md is ready",
+    )
+    p_reports.set_defaults(func=cmd_reports)
 
     p_check = sub.add_parser("check", help="Run ruff, mypy, marks, the touched tests and the unit tier on a worktree")
     p_check.add_argument("worktree", help="Path to the worker worktree")
