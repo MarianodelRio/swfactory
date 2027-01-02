@@ -34,6 +34,7 @@ from swfactory.board import audit as board_audit
 from swfactory.board import changes as board_changes
 from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
+from swfactory.board import team as board_team
 from swfactory.board import usage, watch
 from swfactory.core import system
 from swfactory.core.languages import say
@@ -67,19 +68,21 @@ SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when
 
 def collect(ctx: Context, home: Path, *, fetch_usage: bool = True, orca_at: str | None = None,
             local_usage: dict[str, dict[str, Any]] | None = None,
-            active_action: tuple[str, str] | None = None, fetch_remote: bool = True) -> dict[str, Any]:
+            active_action: tuple[str, str] | None = None, fetch_remote: bool = True,
+            team_capability: board_team.CapabilityFn | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately, and
     passes `fetch_remote=False` to show what its jobs last got from GitHub instead of asking, and
     `fetch_usage=False` to show the usage it already has instead of asking each provider's command."""
     with system.caching_process_starts():
         return _collect(ctx, home, fetch_usage=fetch_usage, orca_at=orca_at, local_usage=local_usage,
-                        active_action=active_action, fetch_remote=fetch_remote)
+                        active_action=active_action, fetch_remote=fetch_remote,
+                        team_capability=team_capability)
 
 
 def _collect(ctx: Context, home: Path, *, fetch_usage: bool, orca_at: str | None,
              local_usage: dict[str, dict[str, Any]] | None, active_action: tuple[str, str] | None,
-             fetch_remote: bool) -> dict[str, Any]:
+             fetch_remote: bool, team_capability: board_team.CapabilityFn | None) -> dict[str, Any]:
     cfg = ctx.config()
     base = ctx.base()
     plan_error: str | None = None
@@ -117,7 +120,7 @@ def _collect(ctx: Context, home: Path, *, fetch_usage: bool, orca_at: str | None
     with git.reading():
         return _collect_read(ctx, home, cfg, base, plan, plan_error, todo, accounts, orca_stamp,
                              local_usage, active_action, fetch_remote, transcripts, design_errors, catalog,
-                             run_index, stamps, records)
+                             run_index, stamps, records, team_capability=team_capability)
 
 
 def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], base: str | None,
@@ -126,7 +129,8 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], base: str | Non
                   active_action: tuple[str, str] | None, fetch_remote: bool, transcripts: dict[str, list[Path]],
                   design_errors: list[str], catalog: dict[str, dict[str, Any]],
                   run_index: dict[tuple[str, str], list[runs.Run]],
-                  stamps: dict[str, tuple[int, int] | None], records: dict[str, State | None]) -> dict[str, Any]:
+                  stamps: dict[str, tuple[int, int] | None], records: dict[str, State | None], *,
+                  team_capability: board_team.CapabilityFn | None = None) -> dict[str, Any]:
     shared = (system.file_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
@@ -177,6 +181,18 @@ def _collect_read(ctx: Context, home: Path, cfg: dict[str, Any], base: str | Non
         "config": {"git": {"cleanup": bool(cfg["git"]["cleanup"])}},
         "analysis": improve_run.board_state(run_index),
         "pilot": app_pilot.board_payload(ctx, rows, usage_list, repo, active_action=active_action),
+        "team": board_team.board_payload(
+            ctx,
+            run_index,
+            records=records,
+            waiting_review_tasks={
+                row["id"]
+                for row in rows
+                if (row["review_status"] or {}).get("review") in ("running", "pending")
+                and row["state"] in ("in_review", "to_merge")
+            },
+            capability=team_capability,
+        ),
     }
 
 

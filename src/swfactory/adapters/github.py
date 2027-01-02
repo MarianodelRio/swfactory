@@ -324,3 +324,21 @@ def gh_authenticated(cwd: Path, timeout: float | None = None) -> bool:
             raise
         return False
     return True
+
+
+MERGED_PR_SEARCH_LIMIT = 1000
+
+
+def merged_prs_since(since_date: str, cwd: Path, timeout: float | None = NETWORK_TIMEOUT, *,
+                     limit: int = MERGED_PR_SEARCH_LIMIT) -> list[dict[str, Any]]:
+    """Merged pull requests in the checkout repository with `merged:>=YYYY-MM-DD`."""
+    raw = _gh(
+        ["pr", "list", "--state", "merged", "--search", f"merged:>={since_date}",
+         "--limit", str(limit), "--json", "number,mergedAt"],
+        cwd,
+        timeout,
+    )
+    found = json.loads(raw or "[]")
+    if not isinstance(found, list):
+        raise ValueError("gh pr list returned non-list JSON")
+    return found
