@@ -940,3 +940,49 @@ def test_sensitive_cache_entries_computed_together_expire_across_polls(twenty, h
     assert sum(per_poll) == ACTIVE
     assert max(per_poll) < sum(per_poll), f"all sensitive entries expired in one poll: {per_poll}"
 
+
+def test_warm_collect_caches_task_reads_unstarted_rows_limits_and_installed(twenty, home, monkeypatch):  # noqa: F811
+    repo, store, _ = twenty
+    board_collect._rows.clear()
+    board_collect._installed_cache = None
+    clock = [1000.0]
+    monkeypatch.setattr(board_collect.time, "monotonic", lambda: clock[0])
+
+    reads, row_calls, limit_calls, installed_calls = [], [], [], []
+    real_read_text = system.read_text
+    real_task_row = task_status.task_row
+    from swfactory.app.agents import limits
+    from swfactory.app.init import trust
+    real_refresh = limits.refresh
+    real_installed = trust.installed
+
+    monkeypatch.setattr(system, "read_text",
+                        lambda p: (reads.append(p) if p.parent == store.root and p.name.startswith(CHANGE) else None)
+                        or real_read_text(p))
+    monkeypatch.setattr(task_status, "task_row",
+                        lambda *a, **kw: row_calls.append(a[0]["id"]) or real_task_row(*a, **kw))
+    monkeypatch.setattr(limits, "refresh", lambda tid, *a, **kw: limit_calls.append(tid) or real_refresh(tid, *a, **kw))
+    monkeypatch.setattr(trust, "installed", lambda a: installed_calls.append(a) or real_installed(a))
+
+    first = collect(repo, home)
+    assert len(limit_calls) == ACTIVE  # only WORKING/limited tasks, not done/to_merge/unstarted
+    assert installed_calls  # populated on cold collect
+
+    for lst in (reads, row_calls, limit_calls, installed_calls):
+        lst.clear()
+    clock[0] += 2.0
+    second = collect(repo, home)
+    assert stable(second) == stable(first)
+    assert reads == []  # TaskStore.read_task stamp-cached
+    assert row_calls == []  # unstarted (record is None) rows cached too
+    assert len(limit_calls) == ACTIVE
+    assert installed_calls == []  # trust.installed cached within 60s TTL
+
+    clock[0] += 61.0
+    collect(repo, home)
+    assert installed_calls  # refreshed after 60s TTL
+
+    # Updating a task invalidates read_task cache immediately
+    store.update_task(f"{CHANGE}-01", lambda s: {**s, "blocked_reason": "check"}, "x")
+    assert store.read_task(f"{CHANGE}-01")["blocked_reason"] == "check"
+

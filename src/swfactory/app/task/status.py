@@ -163,10 +163,11 @@ def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], l
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
              cfg: dict[str, Any], ctx: Context, review_status: bool = True,
              run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
-             catalog: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+             catalog: Mapping[str, Mapping[str, Any]] | None = None,
+             records: Mapping[str, State | None] | None = None) -> dict[str, Any]:
     """One task as `status` shows it, from its record and what Orca said about it. `review_status`
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
-    row = task_views.view(task, ctx)
+    row = task_views.view(task, ctx, record=record, records=records)
     statuses = _review_status.gates(task, record, cfg, ctx, catalog=catalog) if record and review_status else None
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint") if record else None

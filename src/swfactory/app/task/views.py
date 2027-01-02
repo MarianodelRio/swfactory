@@ -15,6 +15,7 @@ from swfactory.store import runs
 from swfactory.store.state import State, parse
 
 ACTIVE = ("in_progress", "in_review", "blocked", "interrupted")
+_MISSING: Any = object()
 
 
 def base_name(ctx: Context, ask: bool) -> str:
@@ -22,12 +23,14 @@ def base_name(ctx: Context, ask: bool) -> str:
     return (ctx.base() if ask else ctx.known_base()) or "the base branch"
 
 
-def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]:
+def view(task: dict[str, Any], ctx: Context, ask: bool = True, record: Any = _MISSING,
+         records: Mapping[str, State | None] | None = None) -> dict[str, Any]:
     """The task with its state and the reason it is not ready. Without `ask`, Orca is not asked
     for the base branch's name."""
-    record = ctx.store.read_task(task["id"])
-    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
-    workspace = record.get("workspace") if record else None
+    actual: State | None = ctx.store.read_task(task["id"]) if record is _MISSING else record
+    state, reason = ((actual["state"], actual.get("blocked_reason"))
+                     if actual is not None else _computed(task, ctx, ask, records=records))
+    workspace = actual.get("workspace") if actual is not None else None
     return {
         "id": task["id"],
         "title": redact_secrets(str(task["title"])) if task.get("title") is not None else None,
@@ -53,13 +56,14 @@ def task_state(task: Mapping[str, Any], record: State | None, records: Mapping[s
     return "ready"
 
 
-def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str, str | None]:
+def _computed(task: dict[str, Any], ctx: Context, ask: bool = True,
+              records: Mapping[str, State | None] | None = None) -> tuple[str, str | None]:
     """`pending` or `ready` for a task without a state file: approval valid and every dependency
     `done` (merged into the base branch)."""
     if not task["approved"]:
         return "pending", f"{task['change']} is awaiting approval"
     for dep in task.get("depends_on", []):
-        record = ctx.store.read_task(dep)
+        record = records.get(dep) if records is not None else ctx.store.read_task(dep)
         if record is not None and record["state"] == "to_merge":
             return "pending", f"waiting for {dep} to be merged into {base_name(ctx, ask)}"
         if record is None or record["state"] != "done":
