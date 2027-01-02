@@ -100,7 +100,10 @@ function renderNow() {
     if ($("activity").hidden && activityOpen) setActivityOpen(false);
   }
   for (const view of ["planning", "development"]) {
-    if ($("tab-" + view)) $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
+    if ($("tab-" + view)) {
+      $("tab-"+view).setAttribute("aria-selected", String(ui.view===view));
+      $("tab-"+view).setAttribute("tabindex", ui.view===view ? "0" : "-1");
+    }
     if ($("count-" + view)) {
       const n = (data.counts || {})[view] || 0;
       $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
@@ -301,6 +304,20 @@ function openSearch() {
 }
 
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
+const TAB_VIEWS = ["planning", "development"];
+function tabKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const at = TAB_VIEWS.indexOf(event.target.dataset.view);
+  if (at < 0) return;
+  const count = TAB_VIEWS.length;
+  const next = { ArrowLeft: (at + count - 1) % count, ArrowRight: (at + 1) % count,
+    Home: 0, End: count - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  $("tab-" + TAB_VIEWS[next]).focus();
+  switchView(TAB_VIEWS[next]);
+}
+if ($("tabs")) $("tabs").addEventListener("keydown", tabKeydown);
 $("scrim").addEventListener("click", () => { if (configOpen) setConfigOpen(false); if (ui.drawer) closeDrawer(); });
 let searching = 0;
 function syncSearchIcons() {

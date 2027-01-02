@@ -25,9 +25,9 @@
     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" fill="#D97757" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="8" y="3" width="4" height="10" rx="2" fill="#4285F4" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="14" y="3" width="4" height="6" rx="2" fill="#FFFFFF" style="stroke:var(--n8)" stroke-width="0.6"/></svg>
     <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span>
   </div>
-  <nav role="tablist" aria-label="Views" data-i18n-aria-label="Views">
-    <button class="tab" role="tab" id="tab-planning" aria-selected="true" data-view="planning"><span data-i18n="Planning">Planning</span> <span class="count" id="count-planning" hidden></span></button>
-    <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development"><span data-i18n="Development">Development</span> <span class="count" id="count-development" hidden></span></button>
+  <nav id="tabs" role="tablist" aria-label="Views" data-i18n-aria-label="Views">
+    <button class="tab" role="tab" id="tab-planning" tabindex="0" aria-controls="main" aria-selected="true" data-view="planning"><span data-i18n="Planning">Planning</span> <span class="count" id="count-planning" hidden></span></button>
+    <button class="tab" role="tab" id="tab-development" tabindex="-1" aria-controls="main" aria-selected="false" data-view="development"><span data-i18n="Development">Development</span> <span class="count" id="count-development" hidden></span></button>
   </nav>
   <div class="spacer"></div>
   <div class="hdr-right">
