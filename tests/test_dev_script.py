@@ -262,6 +262,7 @@ def _setup_repo_files(repo: Repo) -> None:
         Path("scripts/dev/assignment.md"),
         Path("scripts/dev/antigravity-write.json"),
         Path("scripts/dev/antigravity-read.json"),
+        Path("scripts/dev/grok-rules.json"),
     ):
         src = REPO_ROOT / rel
         if src.exists():
@@ -671,6 +672,29 @@ def test_launch_antigravity_uses_write_and_read_only_settings(dev_env: DevEnv) -
     assert res_read.returncode == 0, res_read.stderr
     assert "--settings" in res_read.stdout
     assert write_rule in res_read.stdout
+
+
+def test_launch_grok_is_interactive_with_deny_rules_and_a_read_only_mode(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/61-grok")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Review the code.\n", encoding="utf-8")
+    extra = dev_env.repo.root / "my-grok-rules.json"
+    extra.write_text(json.dumps({"deny": ["Read({HOME}/private/**)"]}), encoding="utf-8")
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        f'[worker]\nopener = "terminal"\ngrok_rules = {json.dumps(str(extra))}\n', encoding="utf-8")
+
+    res_write = dev_env.run("launch", str(wt), "--agent", "grok", "--model", "grok-4.7")
+    assert res_write.returncode == 0, res_write.stderr
+    out = res_write.stdout
+    assert "grok" in out and "--always-approve" in out and "--trust" in out and "grok-4.7" in out
+    assert "-p" not in out.split() and "--single" not in out  # headless bills API credits, not the plan
+    assert "Bash(git push *)" in out and "private/**)" in out
+    edit_rule = f"Edit({wt.resolve()}/**)"
+    assert edit_rule not in out
+
+    res_read = dev_env.run("launch", str(wt), "--agent", "grok", "--read-only")
+    assert res_read.returncode == 0, res_read.stderr
+    assert edit_rule in res_read.stdout
 
 
 def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
