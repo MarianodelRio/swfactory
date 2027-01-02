@@ -10,7 +10,7 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py read <worktree> [--lines N]
     uv run scripts/dev.py rebase <worktree>
     uv run scripts/dev.py clean <worktree> [--force]
-    uv run scripts/dev.py pr <worktree> --title T --body FILE [--assisted-by "Tool (model)"]
+    uv run scripts/dev.py pr <worktree> --title T [--body FILE] [--assisted-by "Tool (model)"]
     uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean]
     uv run scripts/dev.py wait [<pr>...] [--main]
     uv run scripts/dev.py status
@@ -48,6 +48,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -600,6 +601,66 @@ def cmd_clean(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _parse_report_sections(text: str) -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        m = re.match(r"^#{1,3}\s+(.+?)\s*$", line)
+        if m:
+            current = m.group(1).strip().lower()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def _build_pr_body(report_text: str, branch: str, trailers: list[str]) -> str:
+    sections = _parse_report_sections(report_text)
+    what = next(
+        (sections[k] for k in ("what and why", "what & why", "summary") if sections.get(k)),
+        "",
+    )
+    if not what:
+        what = report_text.strip()
+
+    issue_match = re.match(r"^[a-z]+/(\d+)(?:-|$)", branch)
+    if issue_match:
+        closes_line = f"Closes #{issue_match.group(1)}"
+        if closes_line.lower() not in what.lower():
+            what = f"{what}\n\n{closes_line}" if what else closes_line
+
+    evidence = next(
+        (
+            sections[k]
+            for k in ("evidence per criterion", "how it was verified", "evidence", "verification")
+            if sections.get(k)
+        ),
+        "",
+    )
+
+    parts = [f"## What and why\n\n{what}"]
+    if evidence:
+        parts.append(f"## How it was verified\n\n{evidence}")
+    if trailers:
+        disclosure = "\n".join(f"- {line}" for line in trailers)
+        parts.append(f"## AI disclosure\n\n{disclosure}")
+    return "\n\n".join(parts) + "\n"
+
+
+def _existing_pr_number(branch: str, cwd: Path) -> str | None:
+    if not branch:
+        return None
+    res = _gh("pr", "list", "--head", branch, "--state", "open", "--json", "number", cwd=cwd)
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    items = json.loads(res.stdout)
+    if isinstance(items, list) and items and isinstance(items[0], dict):
+        num = items[0].get("number")
+        if num is not None:
+            return str(int(num))
+    return None
+
+
 def cmd_pr(args: argparse.Namespace) -> int:
     current_root, main_root, _ = _repo_roots()
     cfg = _load_config(current_root, main_root)
@@ -618,46 +679,76 @@ def cmd_pr(args: argparse.Namespace) -> int:
         print(msg or "Invalid pull request title", file=sys.stderr)
         return 1
 
-    body_path = Path(args.body).resolve()
-    if not body_path.is_file():
-        print(f"Body file not found: {body_path}", file=sys.stderr)
-        return 1
-
-    _git("add", "-A", cwd=wt_path)
-
     trailers: list[str] = []
     if args.assisted_by:
         trailers.append(f"Assisted-by: {args.assisted_by}")
     for line in cfg.get("git", {}).get("trailers", []):
         trailers.append(str(line))
 
-    commit_args = ["commit", "-q", "-m", args.title]
-    if trailers:
-        commit_args.extend(["-m", "\n".join(trailers)])
-    commit_res = _git(*commit_args, cwd=wt_path, check=False)
-    if commit_res.returncode != 0:
-        print(commit_res.stderr or commit_res.stdout or "git commit failed", file=sys.stderr)
-        return 1
+    branch = _git("branch", "--show-current", cwd=wt_path).stdout.strip()
+    body_path: Path | None = None
+    generated_body: str | None = None
+    if args.body:
+        body_path = Path(args.body).resolve()
+        if not body_path.is_file():
+            print(f"Body file not found: {body_path}", file=sys.stderr)
+            return 1
+    else:
+        report_path = wt_path / ".dev" / "report.md"
+        if not report_path.is_file():
+            print(f"Neither --body nor {report_path} exists", file=sys.stderr)
+            return 1
+        generated_body = _build_pr_body(report_path.read_text(encoding="utf-8"), branch, trailers)
+
+    _git("add", "-A", cwd=wt_path)
+    if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
+        commit_args = ["commit", "-q", "-m", args.title]
+        if trailers:
+            commit_args.extend(["-m", "\n".join(trailers)])
+        commit_res = _git(*commit_args, cwd=wt_path, check=False)
+        if commit_res.returncode != 0:
+            print(commit_res.stderr or commit_res.stdout or "git commit failed", file=sys.stderr)
+            return 1
 
     push_res = _git("push", "-q", "-u", "origin", "HEAD", cwd=wt_path, check=False)
     if push_res.returncode != 0:
         print(push_res.stderr or push_res.stdout or "git push failed", file=sys.stderr)
         return 1
 
-    pr_res = _gh(
-        "pr", "create",
-        "--base", "main",
-        "--title", args.title,
-        "--body-file", str(body_path),
-        cwd=wt_path,
-    )
+    existing_num = _existing_pr_number(branch, wt_path)
+    if existing_num is not None:
+        print(existing_num)
+        return 0
+
+    if generated_body is not None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_body = Path(tmpdir) / "pr_body.md"
+            tmp_body.write_text(generated_body, encoding="utf-8")
+            pr_res = _gh(
+                "pr", "create",
+                "--base", "main",
+                "--title", args.title,
+                "--body-file", str(tmp_body),
+                cwd=wt_path,
+            )
+    else:
+        pr_res = _gh(
+            "pr", "create",
+            "--base", "main",
+            "--title", args.title,
+            "--body-file", str(body_path),
+            cwd=wt_path,
+        )
     if pr_res.returncode != 0:
         print(pr_res.stderr or pr_res.stdout or "gh pr create failed", file=sys.stderr)
         return 1
 
-    url = pr_res.stdout.strip().splitlines()[-1].strip()
-    pr_number = url.rstrip("/").rsplit("/", 1)[-1]
-    print(pr_number)
+    match = re.search(r"pull/(\d+)", pr_res.stdout)
+    if not match:
+        detail = pr_res.stdout.strip() or "(empty)"
+        print(f"Could not parse PR number from gh output: {detail}", file=sys.stderr)
+        return 1
+    print(match.group(1))
     return 0
 
 
@@ -1516,7 +1607,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr = sub.add_parser("pr", help="Check title, commit with trailers, push, and open a PR")
     p_pr.add_argument("worktree", help="Path to the worker worktree")
     p_pr.add_argument("--title", required=True, help="Pull request title (Conventional Commits)")
-    p_pr.add_argument("--body", required=True, help="Path to the PR body markdown file")
+    p_pr.add_argument("--body", help="Path to the PR body markdown file (defaults to .dev/report.md)")
     p_pr.add_argument("--assisted-by", help='Assisted-by trailer value, e.g. "Tool (model)"')
     p_pr.set_defaults(func=cmd_pr)
 
